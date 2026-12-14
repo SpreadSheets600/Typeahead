@@ -1,2 +1,7 @@
 /target
 *.db
+/train/data/
+/train/.venv/
+/train/*.pt
+/train/*.log
+__pycache__/
