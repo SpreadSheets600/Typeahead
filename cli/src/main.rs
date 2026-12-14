@@ -4,7 +4,7 @@ use std::{
     process::ExitCode,
 };
 
-use engine::{Model, Speller, Store, edit};
+use engine::{Model, Speller, Store, charlm::CharLm, edit, predict};
 
 const USAGE: &str = "usage: ac <command>
   learn [file...]          learn from files, or stdin if none
@@ -24,8 +24,8 @@ fn open() -> Result<(Store, Model)> {
     Ok((store, model))
 }
 
-fn print_suggestions(model: &Model, before: &str, k: usize) {
-    for (i, s) in model.suggest(before, k).iter().enumerate() {
+fn print_suggestions(model: &Model, lm: &CharLm, before: &str, k: usize) {
+    for (i, s) in predict::suggest(model, lm, before, k).iter().enumerate() {
         println!("  {}. {}  ({:.3})", i + 1, s.text, s.score);
     }
 }
@@ -57,7 +57,7 @@ fn suggest(args: &[String]) -> Result<()> {
         [t, flag, n] if flag == "-k" => (t, n.parse()?),
         _ => return Err(USAGE.into()),
     };
-    print_suggestions(&open()?.1, text, k);
+    print_suggestions(&open()?.1, &CharLm::bundled(), text, k);
     Ok(())
 }
 
@@ -104,10 +104,11 @@ const REPL_HELP: &str = "type text (appended as-is, keep your spaces)
 
 fn repl() -> Result<()> {
     let (mut store, mut model) = open()?;
+    let lm = CharLm::bundled();
     let (mut buffer, mut history): (String, Vec<String>) = (String::new(), Vec::new());
     println!("{REPL_HELP}");
     loop {
-        print_suggestions(&model, &buffer, 5);
+        print_suggestions(&model, &lm, &buffer, 5);
         print!("> {buffer}");
         io::stdout().flush()?;
         let mut line = String::new();
@@ -141,11 +142,11 @@ fn repl() -> Result<()> {
                 buffer.clear();
                 history.clear();
             }
-            n => match n
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| model.suggest(&buffer, 5).into_iter().nth(n.wrapping_sub(1)))
-            {
+            n => match n.parse::<usize>().ok().and_then(|n| {
+                predict::suggest(&model, &lm, &buffer, 5)
+                    .into_iter()
+                    .nth(n.wrapping_sub(1))
+            }) {
                 Some(s) => {
                     let accepted = edit::accept(&buffer, &s.text);
                     history.push(std::mem::replace(&mut buffer, accepted));
