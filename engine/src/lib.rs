@@ -1,4 +1,5 @@
 pub mod edit;
+pub mod markdown;
 pub mod model;
 pub mod spell;
 pub mod store;
@@ -83,6 +84,20 @@ mod tests {
             edit::correct_text(&sp, "Thnaks, so mcuh!"),
             "Thanks, so much!"
         );
+    }
+
+    #[test]
+    fn markdown_reduces_to_prose() {
+        let md = "---\ntitle: x\n---\n# Heading\n- [ ] see [the docs](http://a.b) and **bold**\n```rs\nlet x = 1;\n```\n| a | b |\nSome `code` here $x^2$.\n";
+        assert_eq!(
+            markdown::to_prose(md),
+            "Heading\nsee the docs and bold\nSome  here .\n"
+        );
+    }
+
+    #[test]
+    fn symbols_are_not_tokens() {
+        assert_eq!(tokenize::tokenize("a * b } c_d"), ["a", "b", "c", "d"]);
     }
 
     #[test]

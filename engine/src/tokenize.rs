@@ -1,6 +1,9 @@
 /// Start-of-sentence marker used as n-gram context.
 pub const BOS: &str = "<s>";
 
+/// Punctuation worth predicting; markdown and code symbols are dropped.
+const PROSE_PUNCT: &str = ".,!?;:()\"-";
+
 /// Splits text into words (keeping case and inner apostrophes) and single punctuation tokens.
 pub fn tokenize(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
@@ -10,7 +13,9 @@ pub fn tokenize(text: &str) -> Vec<String> {
             continue;
         }
         if !c.is_alphanumeric() {
-            tokens.push(c.to_string());
+            if PROSE_PUNCT.contains(c) {
+                tokens.push(c.to_string());
+            }
             continue;
         }
         let mut word = String::from(c);

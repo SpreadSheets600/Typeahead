@@ -47,7 +47,12 @@ fn learn(files: &[String]) -> Result<()> {
         io::stdin().read_to_string(&mut text)?;
     }
     for f in files {
-        text.push_str(&fs::read_to_string(f)?);
+        let content = fs::read_to_string(f)?;
+        if f.ends_with(".md") {
+            text.push_str(&engine::markdown::to_prose(&content));
+        } else {
+            text.push_str(&content);
+        }
         text.push('\n');
     }
     model.learn(&text);

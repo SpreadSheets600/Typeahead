@@ -47,6 +47,12 @@ fn ctx_key(words: &[String]) -> String {
 
 impl Model {
     pub fn learn(&mut self, text: &str) {
+        for line in text.lines() {
+            self.learn_line(line);
+        }
+    }
+
+    fn learn_line(&mut self, text: &str) {
         let seq = with_boundaries(&tokenize(text));
         for i in 1..seq.len() {
             if seq[i] == BOS {
