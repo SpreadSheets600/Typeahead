@@ -2,9 +2,8 @@ use std::process::ExitCode;
 
 use engine::{Session, Store};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, FocusHandle, HighlightStyle, KeyDownEvent, Rgba,
-    StyledText, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb,
-    size,
+    App, Bounds, ClipboardItem, Context, FocusHandle, HighlightStyle, KeyDownEvent, StyledText,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 
