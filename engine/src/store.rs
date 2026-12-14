@@ -1,0 +1,48 @@
+use std::path::Path;
+
+use rusqlite::{Connection, params};
+
+use crate::model::Model;
+
+/// Persists the whole model in SQLite.
+// shortcut: save() rewrites every row, fine for a personal model; switch to incremental upserts once saves feel slow.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ngrams (ctx TEXT NOT NULL, next TEXT NOT NULL, count REAL NOT NULL, PRIMARY KEY (ctx, next));
+             CREATE TABLE IF NOT EXISTS meta (inc REAL NOT NULL);",
+        )?;
+        Ok(Self { conn })
+    }
+
+    pub fn load(&self) -> rusqlite::Result<Model> {
+        let inc = self
+            .conn
+            .query_row("SELECT inc FROM meta", [], |r| r.get(0))
+            .unwrap_or(1.0);
+        let mut stmt = self.conn.prepare("SELECT ctx, next, count FROM ngrams")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String, f64)>>>()?;
+        Ok(Model::from_entries(rows, inc))
+    }
+
+    pub fn save(&mut self, model: &Model) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute_batch("DELETE FROM ngrams; DELETE FROM meta;")?;
+        {
+            let mut ins =
+                tx.prepare("INSERT INTO ngrams (ctx, next, count) VALUES (?1, ?2, ?3)")?;
+            for (ctx, next, count) in model.entries() {
+                ins.execute(params![ctx, next, count])?;
+            }
+        }
+        tx.execute("INSERT INTO meta (inc) VALUES (?1)", params![model.inc()])?;
+        tx.commit()
+    }
+}
