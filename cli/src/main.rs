@@ -1,7 +1,6 @@
 use std::{
     env, fs,
     io::{self, BufRead, Read, Write},
-    path::PathBuf,
     process::ExitCode,
 };
 
@@ -15,22 +14,12 @@ const USAGE: &str = "usage: ac <command>
   stats                    show what has been learned
   forget --yes             delete everything you taught it (the base stays)
   repl                     interactive session with accept, fix and undo
-db: $AC_DB, else ~/.local/share/ac/ac.db";
+db: $AC_DB, else the per-user data folder (~/.local/share/ac/ac.db on Linux)";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn db_path() -> Result<PathBuf> {
-    if let Some(p) = env::var_os("AC_DB") {
-        return Ok(p.into());
-    }
-    let home = env::var_os("HOME").ok_or("HOME is not set; set AC_DB")?;
-    let dir = PathBuf::from(home).join(".local/share/ac");
-    fs::create_dir_all(&dir)?;
-    Ok(dir.join("ac.db"))
-}
-
 fn open() -> Result<(Store, Model)> {
-    let store = Store::open(&db_path()?)?;
+    let store = Store::open(&Store::default_path()?)?;
     let model = store.load()?;
     Ok((store, model))
 }

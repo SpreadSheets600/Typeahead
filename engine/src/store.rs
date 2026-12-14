@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{Connection, params};
 
@@ -11,6 +14,21 @@ pub struct Store {
 }
 
 impl Store {
+    /// `$AC_DB`, else `ac/ac.db` under the platform's per-user data folder.
+    pub fn default_path() -> Result<PathBuf, String> {
+        if let Some(p) = env::var_os("AC_DB") {
+            return Ok(p.into());
+        }
+        let data = env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("XDG_DATA_HOME").map(PathBuf::from))
+            .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .ok_or("no data folder found; set AC_DB")?;
+        let dir = data.join("ac");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("ac.db"))
+    }
+
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(

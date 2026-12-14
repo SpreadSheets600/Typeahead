@@ -2,11 +2,13 @@ pub mod base;
 pub mod edit;
 pub mod markdown;
 pub mod model;
+pub mod session;
 pub mod spell;
 pub mod store;
 pub mod tokenize;
 
 pub use model::{Model, Suggestion};
+pub use session::Session;
 pub use spell::Speller;
 pub use store::Store;
 
@@ -115,6 +117,58 @@ mod tests {
         }
         assert_eq!(m.suggest("you ", 1)[0].text, "later");
         assert!(Speller::new(m.vocab()).correct("sooon").is_some());
+    }
+
+    fn session() -> Session {
+        let path = std::env::temp_dir().join(format!(
+            "ac-session-{}-{:?}.db",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let store = Store::open(&path).unwrap();
+        std::fs::remove_file(path).ok();
+        Session::new(trained(), store)
+    }
+
+    fn type_str(s: &mut Session, text: &str) {
+        text.chars().for_each(|c| s.insert(&c.to_string()));
+    }
+
+    #[test]
+    fn session_autocorrects_on_space_and_backspace_reverts() {
+        let mut s = session();
+        type_str(&mut s, "send it tomorow ");
+        assert_eq!(s.text(), "send it tomorrow ");
+        s.backspace();
+        assert_eq!(s.text(), "send it tomorow");
+    }
+
+    #[test]
+    fn session_leaves_names_and_known_words_alone() {
+        let mut s = session();
+        type_str(&mut s, "ask Soham about the update ");
+        assert_eq!(s.text(), "ask Soham about the update ");
+    }
+
+    #[test]
+    fn session_accepts_suggestion_and_undoes_by_word() {
+        let mut s = session();
+        type_str(&mut s, "send it tom");
+        assert!(s.accept(0));
+        assert_eq!(s.text(), "send it tomorrow ");
+        s.undo();
+        assert_eq!(s.text(), "send it tom");
+        s.undo();
+        assert_eq!(s.text(), "send it ");
+    }
+
+    #[test]
+    fn session_learns_finished_lines() {
+        let mut s = session();
+        type_str(&mut s, "zebra crossing ahead");
+        s.newline();
+        type_str(&mut s, "zeb");
+        assert_eq!(s.suggestions(1)[0].text, "zebra");
     }
 
     #[test]
