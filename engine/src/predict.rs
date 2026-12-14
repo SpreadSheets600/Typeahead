@@ -10,7 +10,7 @@ const POOL: usize = 12;
 /// higher favors your own phrasing (technical notes), lower favors general English.
 pub const NGRAM_WEIGHT: f64 = 2.0;
 
-fn typed_prefix(before: &str) -> &str {
+pub fn typed_prefix(before: &str) -> &str {
     let start = before
         .rfind(|c: char| !c.is_alphanumeric() && c != '\'')
         .map_or(0, |i| {

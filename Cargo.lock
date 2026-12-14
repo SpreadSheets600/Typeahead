@@ -4721,6 +4721,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "typeahead"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
