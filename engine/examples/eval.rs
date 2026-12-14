@@ -9,9 +9,17 @@ use engine::{
 fn main() {
     let files: Vec<String> = std::env::args().skip(1).collect();
     let (mut train, mut test) = (Model::default(), Vec::new());
+    if let Ok(base) = std::env::var("EVAL_BASE") {
+        let (one, two) = base.split_once(',').expect("EVAL_BASE=<1w>,<2w>");
+        engine::base::seed(
+            &mut train,
+            &std::fs::read_to_string(one).unwrap(),
+            &std::fs::read_to_string(two).unwrap(),
+        );
+    }
     for (i, f) in files.iter().enumerate() {
         let prose = to_prose(&std::fs::read_to_string(f).expect("readable file"));
-        if i % 10 == 9 {
+        if i % 10 == 9 || std::env::var("EVAL_TEST_ALL").is_ok() {
             test.push(prose);
         } else {
             train.learn(&prose);

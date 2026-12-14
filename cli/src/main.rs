@@ -11,8 +11,9 @@ const USAGE: &str = "usage: ac <command>
   learn [file...]          learn from files, or stdin if none
   suggest <text> [-k N]    next-word / word-completion suggestions
   correct <text>           spell-correct text
+  base <1w> <2w>           seed generic English from word/bigram count files (replaces any earlier base)
   stats                    show what has been learned
-  forget --yes             delete everything learned
+  forget --yes             delete everything you taught it (the base stays)
   repl                     interactive session with accept, fix and undo
 db: $AC_DB, else ~/.local/share/ac/ac.db";
 
@@ -74,6 +75,18 @@ fn suggest(args: &[String]) -> Result<()> {
 fn correct(text: &str) -> Result<()> {
     let speller = Speller::new(open()?.1.vocab());
     println!("{}", edit::correct_text(&speller, text));
+    Ok(())
+}
+
+fn base(unigrams: &str, bigrams: &str) -> Result<()> {
+    let (mut store, mut model) = open()?;
+    engine::base::seed(
+        &mut model,
+        &fs::read_to_string(unigrams)?,
+        &fs::read_to_string(bigrams)?,
+    );
+    store.save_base(&model)?;
+    println!("seeded {} words", model.vocab().len());
     Ok(())
 }
 
@@ -160,6 +173,7 @@ fn run(args: &[String]) -> Result<()> {
         [c, rest @ ..] if c == "learn" => learn(rest),
         [c, rest @ ..] if c == "suggest" => suggest(rest),
         [c, text] if c == "correct" => correct(text),
+        [c, a, b] if c == "base" => base(a, b),
         [c] if c == "stats" => stats(),
         [c, y] if c == "forget" && y == "--yes" => forget(),
         [c] if c == "repl" => repl(),

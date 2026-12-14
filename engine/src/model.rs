@@ -5,9 +5,12 @@ use crate::tokenize::{BOS, is_word, tokenize, with_boundaries};
 /// Context lengths 0..=2, i.e. unigram, bigram, trigram predictions.
 pub const MAX_CTX: usize = 2;
 const WEIGHTS: [f64; MAX_CTX + 1] = [0.1, 0.3, 0.6];
-/// Each learned token makes new evidence worth this much more than the last (half-life ~7000 tokens).
-const GROWTH: f64 = 1.0001;
+/// Each learn() call makes new evidence worth this much more than the previous call's (half-life ~100 calls).
+/// Per call, not per token, so bulk-importing old notes doesn't make the early ones count as ancient.
+const GROWTH: f64 = 1.007;
 const RESCALE_AT: f64 = 1e30;
+/// Pseudo-evidence (in units of one recent sighting) that the context is new, so one sighting isn't certainty.
+const SMOOTH: f64 = 3.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Suggestion {
@@ -25,6 +28,8 @@ struct Ctx {
 /// which is how capitalization and punctuation habits are learned.
 pub struct Model {
     ctxs: HashMap<String, Ctx>,
+    /// Generic English. Never decays: it always counts as `base * inc`, i.e. like recent evidence.
+    base: HashMap<String, Ctx>,
     inc: f64,
 }
 
@@ -32,6 +37,7 @@ impl Default for Model {
     fn default() -> Self {
         Self {
             ctxs: HashMap::new(),
+            base: HashMap::new(),
             inc: 1.0,
         }
     }
@@ -50,6 +56,10 @@ impl Model {
         for line in text.lines() {
             self.learn_line(line);
         }
+        self.inc *= GROWTH;
+        if self.inc > RESCALE_AT {
+            self.rescale();
+        }
     }
 
     fn learn_line(&mut self, text: &str) {
@@ -61,17 +71,23 @@ impl Model {
             for n in 0..=MAX_CTX.min(i) {
                 self.add(&ctx_key(&seq[i - n..i]), &seq[i], self.inc);
             }
-            self.inc *= GROWTH;
-            if self.inc > RESCALE_AT {
-                self.rescale();
-            }
         }
     }
 
-    fn add(&mut self, ctx: &str, next: &str, amount: f64) {
+    pub(crate) fn add(&mut self, ctx: &str, next: &str, amount: f64) {
         let c = self.ctxs.entry(ctx.to_string()).or_default();
         c.total += amount;
         *c.next.entry(next.to_string()).or_default() += amount;
+    }
+
+    pub(crate) fn add_base(&mut self, ctx: &str, next: &str, amount: f64) {
+        let c = self.base.entry(ctx.to_string()).or_default();
+        c.total += amount;
+        *c.next.entry(next.to_string()).or_default() += amount;
+    }
+
+    pub(crate) fn clear_base(&mut self) {
+        self.base.clear();
     }
 
     fn rescale(&mut self) {
@@ -97,12 +113,17 @@ impl Model {
 
         let mut scores: HashMap<&str, f64> = HashMap::new();
         for n in 0..=MAX_CTX.min(seq.len()) {
-            let Some(c) = self.ctxs.get(&ctx_key(&seq[seq.len() - n..])) else {
-                continue;
-            };
-            for (next, count) in &c.next {
-                if next.to_lowercase().starts_with(&prefix) && next.to_lowercase() != prefix {
-                    *scores.entry(next).or_default() += WEIGHTS[n] * count / c.total;
+            let key = ctx_key(&seq[seq.len() - n..]);
+            let (mine, generic) = (self.ctxs.get(&key), self.base.get(&key));
+            let total = mine.map_or(0.0, |c| c.total)
+                + generic.map_or(0.0, |c| c.total) * self.inc
+                + SMOOTH * self.inc;
+            let sources = [(mine, 1.0), (generic, self.inc)];
+            for (c, scale) in sources.into_iter().filter_map(|(c, f)| Some((c?, f))) {
+                for (next, count) in &c.next {
+                    if next.to_lowercase().starts_with(&prefix) && next.to_lowercase() != prefix {
+                        *scores.entry(next).or_default() += WEIGHTS[n] * count * scale / total;
+                    }
                 }
             }
         }
@@ -122,12 +143,16 @@ impl Model {
         out
     }
 
-    /// Words you have typed with their weights (lowercased), for spell checking.
+    /// Known words (lowercased) with their weights, for spell checking.
     pub fn vocab(&self) -> HashMap<String, f64> {
         let mut v: HashMap<String, f64> = HashMap::new();
-        if let Some(c) = self.ctxs.get("") {
-            for (w, n) in c.next.iter().filter(|(w, _)| is_word(w)) {
-                *v.entry(w.to_lowercase()).or_default() += n;
+        for (ctx, scale) in [(self.ctxs.get(""), 1.0), (self.base.get(""), self.inc)] {
+            for (w, n) in ctx
+                .into_iter()
+                .flat_map(|c| &c.next)
+                .filter(|(w, _)| is_word(w))
+            {
+                *v.entry(w.to_lowercase()).or_default() += n * scale;
             }
         }
         v
@@ -145,21 +170,37 @@ impl Model {
         self.inc
     }
 
+    pub fn base_entries(&self) -> impl Iterator<Item = (&str, &str, f64)> {
+        self.base.iter().flat_map(|(ctx, c)| {
+            c.next
+                .iter()
+                .map(move |(n, v)| (ctx.as_str(), n.as_str(), *v))
+        })
+    }
+
     pub fn from_entries(
         entries: impl IntoIterator<Item = (String, String, f64)>,
+        base: impl IntoIterator<Item = (String, String, f64)>,
         inc: f64,
     ) -> Self {
         let mut m = Model {
-            ctxs: HashMap::new(),
             inc,
+            ..Model::default()
         };
         for (ctx, next, v) in entries {
             m.add(&ctx, &next, v);
         }
+        for (ctx, next, v) in base {
+            m.add_base(&ctx, &next, v);
+        }
         m
     }
 
+    /// Forgets everything personal; the generic base stays.
     pub fn clear(&mut self) {
-        *self = Model::default();
+        *self = Model {
+            base: std::mem::take(&mut self.base),
+            ..Model::default()
+        };
     }
 }

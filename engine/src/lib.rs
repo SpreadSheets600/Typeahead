@@ -1,3 +1,4 @@
+pub mod base;
 pub mod edit;
 pub mod markdown;
 pub mod model;
@@ -98,6 +99,22 @@ mod tests {
     #[test]
     fn symbols_are_not_tokens() {
         assert_eq!(tokenize::tokenize("a * b } c_d"), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn base_fills_gaps_and_personal_overrides_it() {
+        let mut m = Model::default();
+        base::seed(
+            &mut m,
+            "see\t50\nyou\t40\nsoon\t30\nlater\t5\n",
+            "see you\t40\nyou soon\t30\nyou later\t5\n",
+        );
+        assert_eq!(m.suggest("you ", 1)[0].text, "soon");
+        for _ in 0..400 {
+            m.learn("see you later");
+        }
+        assert_eq!(m.suggest("you ", 1)[0].text, "later");
+        assert!(Speller::new(m.vocab()).correct("sooon").is_some());
     }
 
     #[test]

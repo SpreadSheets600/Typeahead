@@ -15,6 +15,7 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS ngrams (ctx TEXT NOT NULL, next TEXT NOT NULL, count REAL NOT NULL, PRIMARY KEY (ctx, next));
+             CREATE TABLE IF NOT EXISTS base_ngrams (ctx TEXT NOT NULL, next TEXT NOT NULL, count REAL NOT NULL, PRIMARY KEY (ctx, next));
              CREATE TABLE IF NOT EXISTS meta (inc REAL NOT NULL);",
         )?;
         Ok(Self { conn })
@@ -25,11 +26,33 @@ impl Store {
             .conn
             .query_row("SELECT inc FROM meta", [], |r| r.get(0))
             .unwrap_or(1.0);
-        let mut stmt = self.conn.prepare("SELECT ctx, next, count FROM ngrams")?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<Vec<(String, String, f64)>>>()?;
-        Ok(Model::from_entries(rows, inc))
+        Ok(Model::from_entries(
+            self.rows("ngrams")?,
+            self.rows("base_ngrams")?,
+            inc,
+        ))
+    }
+
+    fn rows(&self, table: &str) -> rusqlite::Result<Vec<(String, String, f64)>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT ctx, next, count FROM {table}"))?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+    }
+
+    /// Replaces the stored generic base; kept apart from save() because it is big and rarely changes.
+    pub fn save_base(&mut self, model: &Model) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM base_ngrams", [])?;
+        {
+            let mut ins =
+                tx.prepare("INSERT INTO base_ngrams (ctx, next, count) VALUES (?1, ?2, ?3)")?;
+            for (ctx, next, count) in model.base_entries() {
+                ins.execute(params![ctx, next, count])?;
+            }
+        }
+        tx.commit()
     }
 
     pub fn save(&mut self, model: &Model) -> rusqlite::Result<()> {
