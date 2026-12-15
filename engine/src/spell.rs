@@ -2,6 +2,47 @@ use std::collections::HashMap;
 
 const MAX_DIST: usize = 2;
 
+/// Slips common enough to fix even in three-letter words, and missing apostrophes. Anything else must look like a clear slip.
+const TYPOS: &[(&str, &str)] = &[
+    ("cna", "can"),
+    ("teh", "the"),
+    ("hte", "the"),
+    ("adn", "and"),
+    ("nad", "and"),
+    ("taht", "that"),
+    ("thier", "their"),
+    ("wich", "which"),
+    ("waht", "what"),
+    ("yuo", "you"),
+    ("jsut", "just"),
+    ("becuase", "because"),
+    ("beacuse", "because"),
+    ("recieve", "receive"),
+    ("definately", "definitely"),
+    ("seperate", "separate"),
+    ("occured", "occurred"),
+    ("untill", "until"),
+    ("wierd", "weird"),
+    ("alot", "a lot"),
+    ("dont", "don't"),
+    ("doesnt", "doesn't"),
+    ("didnt", "didn't"),
+    ("cant", "can't"),
+    ("isnt", "isn't"),
+    ("wasnt", "wasn't"),
+    ("arent", "aren't"),
+    ("couldnt", "couldn't"),
+    ("wouldnt", "wouldn't"),
+    ("shouldnt", "shouldn't"),
+    ("havent", "haven't"),
+    ("hasnt", "hasn't"),
+    ("youre", "you're"),
+    ("theyre", "they're"),
+    ("thats", "that's"),
+];
+/// The best fix must be this many times more common than the runner-up, or the word is left alone.
+const CLEAR_WINNER: f64 = 5.0;
+
 /// Looks words up by scanning the vocabulary; a SymSpell delete index was ~150 MB for ~20k words.
 // shortcut: lookup is O(vocab), about a millisecond for 20k words; rebuild an index if vocabularies reach ~500k.
 pub struct Speller {
@@ -57,6 +98,42 @@ impl Speller {
                     .then_with(|| a.cmp(b))
             })?;
         Some(match_case(word, best.1))
+    }
+}
+
+impl Speller {
+    /// A correction only when it is safe: a known slip (`cna`), or a word of 4+ letters that is one edit away from exactly one
+    /// clearly more common word with the same first letter. Capitalised words (names) and words with digits or inner capitals
+    /// are left alone, and so is anything the vocabulary already contains, which is how your own words and slang survive.
+    pub fn correct_confident(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        // The slip list wins over the vocabulary: "dont" and "thats" are frequent words there, but not what was meant.
+        if let Some((_, fix)) = TYPOS.iter().find(|(typo, _)| *typo == lower) {
+            return Some(match_case(word, fix));
+        }
+        if lower.chars().count() < 3 || self.vocab.contains_key(&lower) {
+            return None;
+        }
+        let first = lower.chars().next()?;
+        let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+        if lower.chars().count() < 4 || !plain {
+            return None;
+        }
+        let mut near: Vec<(&String, f64)> = self
+            .vocab
+            .iter()
+            .filter(|(c, _)| {
+                c.starts_with(first) && c.chars().count().abs_diff(lower.chars().count()) <= 1
+            })
+            .filter(|(c, _)| distance(&lower, c) == 1)
+            .map(|(c, w)| (c, *w))
+            .collect();
+        near.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (best, weight) = *near.first()?;
+        let clear = near
+            .get(1)
+            .is_none_or(|(_, next)| weight >= CLEAR_WINNER * next);
+        clear.then(|| best.clone())
     }
 }
 

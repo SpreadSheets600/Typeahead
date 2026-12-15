@@ -21,11 +21,13 @@ fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
 
 /// Seeds a model with the generic English bundled into the binary (the 18k most common words and their likeliest followers).
 pub fn seed_bundled(model: &mut Model) {
-    seed(
-        model,
-        include_str!("../assets/base_1w.txt"),
-        include_str!("../assets/base_2w.txt"),
+    // Chat words go first: seed() keeps the first VOCAB lines, so a few of the rarest English words make room for them.
+    let words = format!(
+        "{}{}",
+        include_str!("../assets/slang.txt"),
+        include_str!("../assets/base_1w.txt")
     );
+    seed(model, &words, include_str!("../assets/base_2w.txt"));
 }
 
 /// Seeds a model with generic English from word-count lists ("word\tcount" and "w1 w2\tcount", most frequent first).

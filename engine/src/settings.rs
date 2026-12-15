@@ -16,6 +16,8 @@ pub struct Settings {
     pub min_letters: usize,
     /// Offer the likely next word after a space.
     pub next_word: bool,
+    /// Fix clear typos (and missing apostrophes) when you finish a word.
+    pub autocorrect: bool,
     /// Learn from what you type (never in password fields).
     pub learn: bool,
     /// Process names (e.g. `keepass.exe`) where nothing is read, suggested or learned.
@@ -32,6 +34,7 @@ impl Default for Settings {
             suggestions: 3,
             min_letters: 2,
             next_word: true,
+            autocorrect: true,
             learn: true,
             excluded_apps: Vec::new(),
             text_size: 16,
