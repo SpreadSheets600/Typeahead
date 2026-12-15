@@ -92,6 +92,40 @@ fn number(
     )
 }
 
+/// A field for one shortcut; clearing it removes the shortcut.
+fn shortcut(prefs: &Shared, name: &'static str) -> SettingField<SharedString> {
+    let (read, write) = (prefs.clone(), prefs.clone());
+    SettingField::input(
+        move |_| {
+            read.borrow()
+                .shortcut(name)
+                .unwrap_or_default()
+                .to_string()
+                .into()
+        },
+        move |text: SharedString, _| {
+            let text = text.trim().to_string();
+            {
+                let mut prefs = write.borrow_mut();
+                if text.is_empty() {
+                    prefs.shortcuts.remove(name);
+                } else {
+                    prefs.shortcuts.insert(name.to_string(), text);
+                }
+            }
+            save(&write);
+        },
+    )
+}
+
+/// Shortcuts that have their own field; the rest are edited as `name = text | name = text`.
+const NAMED_SHORTCUTS: [(&str, &str); 4] = [
+    ("email", "Email"),
+    ("phone", "Phone"),
+    ("name", "Name"),
+    ("address", "Address"),
+];
+
 struct SettingsView {
     prefs: Shared,
     dictionary: Rc<RefCell<Dictionary>>,
@@ -211,6 +245,54 @@ impl SettingsView {
             )
     }
 
+    fn shortcuts(&self) -> SettingPage {
+        let mut named = SettingGroup::new()
+            .title("Type ; and a name, then a space")
+            .description("For example ;email becomes your email address.");
+        for (name, label) in NAMED_SHORTCUTS {
+            named = named.item(
+                SettingItem::new(label, shortcut(&self.prefs, name))
+                    .description(format!(";{name}")),
+            );
+        }
+        let (read, write) = (self.prefs.clone(), self.prefs.clone());
+        let more = SettingItem::new(
+            "More shortcuts",
+            SettingField::input(
+                move |_| {
+                    let prefs = read.borrow();
+                    let custom: Vec<String> = prefs
+                        .shortcuts
+                        .iter()
+                        .filter(|(name, _)| NAMED_SHORTCUTS.iter().all(|(n, _)| n != name))
+                        .map(|(name, text)| format!("{name} = {text}"))
+                        .collect();
+                    custom.join(" | ").into()
+                },
+                move |text: SharedString, _| {
+                    {
+                        let mut prefs = write.borrow_mut();
+                        prefs
+                            .shortcuts
+                            .retain(|name, _| NAMED_SHORTCUTS.iter().any(|(n, _)| n == name));
+                        for entry in text.split('|') {
+                            if let Some((name, value)) = entry.split_once('=') {
+                                prefs
+                                    .shortcuts
+                                    .insert(name.trim().to_lowercase(), value.trim().to_string());
+                            }
+                        }
+                    }
+                    save(&write);
+                },
+            ),
+        )
+        .description("name = text, separated by |   e.g.  ty = Thank you! | sig = Best regards");
+        SettingPage::new("Shortcuts")
+            .group(named)
+            .group(SettingGroup::new().title("Your own").item(more))
+    }
+
     fn privacy(&self) -> SettingPage {
         let (read, write) = (self.prefs.clone(), self.prefs.clone());
         SettingPage::new("Privacy").group(
@@ -250,6 +332,7 @@ impl Render for SettingsView {
             .page(self.general())
             .page(self.suggestions())
             .page(self.autocorrect())
+            .page(self.shortcuts())
             .page(self.privacy())
     }
 }
