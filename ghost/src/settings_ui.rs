@@ -8,13 +8,18 @@ use std::{
 use engine::{Store, dictionary::Dictionary, settings::Settings as Prefs};
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Theme,
+        ActiveTheme, IconName, Sizable as _, Theme,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        input::{Input, InputEvent, InputState},
         setting::{
             NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
         },
     },
     *,
 };
+
+use gpui_kit::prelude::FluentBuilder as _;
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const TIPS: [(&str, &str); 5] = [
@@ -107,33 +112,7 @@ fn number(
     )
 }
 
-/// A field for one shortcut; clearing it removes the shortcut.
-fn shortcut(prefs: &Shared, name: &'static str) -> SettingField<SharedString> {
-    let (read, write) = (prefs.clone(), prefs.clone());
-    SettingField::input(
-        move |_| {
-            read.borrow()
-                .shortcut(name)
-                .unwrap_or_default()
-                .to_string()
-                .into()
-        },
-        move |text: SharedString, _| {
-            let text = text.trim().to_string();
-            {
-                let mut prefs = write.borrow_mut();
-                if text.is_empty() {
-                    prefs.shortcuts.remove(name);
-                } else {
-                    prefs.shortcuts.insert(name.to_string(), text);
-                }
-            }
-            save(&write);
-        },
-    )
-}
-
-/// Shortcuts that have their own field; the rest are edited as `name = text | name = text`.
+/// Shortcuts that are always listed (even when empty); any others are the ones you added.
 const NAMED_SHORTCUTS: [(&str, &str); 4] = [
     ("email", "Email"),
     ("phone", "Phone"),
@@ -163,12 +142,255 @@ fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
         )
 }
 
+/// One shortcut line: its `;name` and an input for the text it expands to.
+struct Row {
+    name: String,
+    input: Entity<InputState>,
+    _change: Subscription,
+}
+
+/// The Shortcuts page: a row per shortcut, plus a form to add more.
+struct ShortcutsView {
+    prefs: Shared,
+    rows: Vec<Row>,
+    new_name: Entity<InputState>,
+    new_text: Entity<InputState>,
+    _new_events: Vec<Subscription>,
+}
+
+impl ShortcutsView {
+    fn new(prefs: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (new_name, new_text, _new_events) = Self::composer(window, cx);
+        let mut view = Self {
+            prefs,
+            rows: Vec::new(),
+            new_name,
+            new_text,
+            _new_events,
+        };
+        let mut names: Vec<String> = NAMED_SHORTCUTS.iter().map(|(n, _)| n.to_string()).collect();
+        let custom = view
+            .prefs
+            .borrow()
+            .shortcuts
+            .keys()
+            .filter(|name| !names.contains(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        names.extend(custom);
+        view.rows = names.iter().map(|n| view.row(n, window, cx)).collect();
+        view
+    }
+
+    fn composer(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<InputState>, Vec<Subscription>) {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("name, e.g. sig"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Text to insert"));
+        let events = [&name, &text].map(|input| {
+            cx.subscribe_in(input, window, |this, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add(window, cx);
+                }
+            })
+        });
+        (name, text, events.into())
+    }
+
+    fn row(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Row {
+        let text = self
+            .prefs
+            .borrow()
+            .shortcut(name)
+            .unwrap_or_default()
+            .to_string();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(text)
+                .placeholder("Text to insert")
+        });
+        let key = name.to_string();
+        // shortcut: saves on every edit (a tiny file), switch to saving on blur if it ever lags.
+        let change = cx.subscribe(&input, move |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.set(&key, &input.read(cx).value());
+                cx.notify();
+            }
+        });
+        Row {
+            name: name.to_string(),
+            input,
+            _change: change,
+        }
+    }
+
+    /// Sets the text for `;name`; empty text removes the shortcut.
+    fn set(&self, name: &str, text: &str) {
+        {
+            let mut prefs = self.prefs.borrow_mut();
+            let text = text.trim();
+            if text.is_empty() {
+                prefs.shortcuts.remove(name);
+            } else {
+                prefs.shortcuts.insert(name.to_string(), text.to_string());
+            }
+        }
+        save(&self.prefs);
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self
+            .new_name
+            .read(cx)
+            .value()
+            .trim()
+            .trim_start_matches(';')
+            .to_lowercase();
+        let text = self.new_text.read(cx).value();
+        if name.is_empty() || name.contains(char::is_whitespace) || text.trim().is_empty() {
+            return;
+        }
+        self.set(&name, &text);
+        let row = self.row(&name, window, cx);
+        match self.rows.iter_mut().find(|r| r.name == name) {
+            Some(existing) => *existing = row,
+            None => self.rows.push(row),
+        }
+        (self.new_name, self.new_text, self._new_events) = Self::composer(window, cx);
+        cx.notify();
+    }
+
+    fn remove(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.set(name, "");
+        self.rows.retain(|r| r.name != name);
+        cx.notify();
+    }
+}
+
+impl Render for ShortcutsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (border, muted, surface, accent) = (
+            theme.border,
+            theme.muted_foreground,
+            theme.group_box,
+            theme.primary,
+        );
+        let filled = self
+            .rows
+            .iter()
+            .filter(|r| self.prefs.borrow().shortcut(&r.name).is_some())
+            .count();
+        let card = || {
+            div()
+                .flex()
+                .flex_col()
+                .rounded_xl()
+                .border_1()
+                .border_color(border)
+                .bg(surface)
+                .overflow_hidden()
+        };
+
+        let rows = self.rows.iter().enumerate().map(|(i, row)| {
+            let label = NAMED_SHORTCUTS
+                .iter()
+                .find(|(n, _)| *n == row.name)
+                .map(|(_, label)| label.to_string());
+            let name = row.name.clone();
+            h_flex()
+                .items_center()
+                .gap_4()
+                .px_5()
+                .py_3()
+                .when(i > 0, |d| d.border_t_1().border_color(border))
+                .child(
+                    div()
+                        .w(px(150.0))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(label.clone().unwrap_or_else(|| name.clone())),
+                        )
+                        .child(
+                            div()
+                                .self_start()
+                                .px_2()
+                                .rounded_md()
+                                .text_xs()
+                                .bg(accent.opacity(0.12))
+                                .text_color(accent)
+                                .child(format!(";{name}")),
+                        ),
+                )
+                .child(div().flex_1().child(Input::new(&row.input).small()))
+                .when(label.is_none(), |d| {
+                    d.child(
+                        Button::new(("remove-shortcut", i))
+                            .ghost()
+                            .small()
+                            .label("Remove")
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove(&name, cx))),
+                    )
+                })
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("Type ; and a name, then a space: ;email becomes your email address."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(stat(self.rows.len(), "shortcuts", cx))
+                    .child(stat(filled, "filled in", cx)),
+            )
+            .child(card().children(rows))
+            .child(
+                card()
+                    .gap_3()
+                    .p_5()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Add a shortcut"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(div().w(px(150.0)).child(Input::new(&self.new_name).small()))
+                            .child(div().flex_1().child(Input::new(&self.new_text).small()))
+                            .child(
+                                Button::new("add-shortcut")
+                                    .primary()
+                                    .small()
+                                    .label("Add")
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.add(window, cx)),
+                                    ),
+                            ),
+                    ),
+            )
+    }
+}
+
 struct SettingsView {
     prefs: Shared,
     icon: Arc<Image>,
     learned: usize,
     dictionary: Rc<RefCell<Dictionary>>,
     startup: Rc<Cell<bool>>,
+    shortcuts: Entity<ShortcutsView>,
 }
 
 impl SettingsView {
@@ -355,52 +577,10 @@ impl SettingsView {
     }
 
     fn shortcuts(&self) -> SettingPage {
-        let mut named = SettingGroup::new()
-            .title("Type ; and a name, then a space")
-            .description("For example ;email becomes your email address.");
-        for (name, label) in NAMED_SHORTCUTS {
-            named = named.item(
-                SettingItem::new(label, shortcut(&self.prefs, name))
-                    .description(format!(";{name}")),
-            );
-        }
-        let (read, write) = (self.prefs.clone(), self.prefs.clone());
-        let more = SettingItem::new(
-            "More shortcuts",
-            SettingField::input(
-                move |_| {
-                    let prefs = read.borrow();
-                    let custom: Vec<String> = prefs
-                        .shortcuts
-                        .iter()
-                        .filter(|(name, _)| NAMED_SHORTCUTS.iter().all(|(n, _)| n != name))
-                        .map(|(name, text)| format!("{name} = {text}"))
-                        .collect();
-                    custom.join(" | ").into()
-                },
-                move |text: SharedString, _| {
-                    {
-                        let mut prefs = write.borrow_mut();
-                        prefs
-                            .shortcuts
-                            .retain(|name, _| NAMED_SHORTCUTS.iter().any(|(n, _)| n == name));
-                        for entry in text.split('|') {
-                            if let Some((name, value)) = entry.split_once('=') {
-                                prefs
-                                    .shortcuts
-                                    .insert(name.trim().to_lowercase(), value.trim().to_string());
-                            }
-                        }
-                    }
-                    save(&write);
-                },
-            ),
-        )
-        .description("name = text, separated by |   e.g.  ty = Thank you! | sig = Best regards");
+        let view = self.shortcuts.clone();
         SettingPage::new("Shortcuts")
             .icon(IconName::Replace)
-            .group(named)
-            .group(SettingGroup::new().title("Your own").item(more))
+            .group(SettingGroup::new().item(SettingItem::render(move |_, _, _| view.clone())))
     }
 
     fn privacy(&self) -> SettingPage {
@@ -502,16 +682,24 @@ pub fn run() {
                 .and_then(|path| Store::open(&path).ok())
                 .and_then(|store| store.personal_word_count().ok())
                 .unwrap_or(0);
-            let view = SettingsView {
-                prefs: Rc::new(RefCell::new(Prefs::load())),
-                icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
-                learned,
-                dictionary: Rc::new(RefCell::new(
-                    Dictionary::load().expect("the data folder exists"),
-                )),
-                startup: Rc::new(Cell::new(starts_with_windows())),
-            };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| view)).detach_and_log_err(cx);
+            let prefs: Shared = Rc::new(RefCell::new(Prefs::load()));
+            let icon = Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec()));
+            let dictionary = Rc::new(RefCell::new(
+                Dictionary::load().expect("the data folder exists"),
+            ));
+            let startup = Rc::new(Cell::new(starts_with_windows()));
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                let shortcuts = cx.new(|cx| ShortcutsView::new(prefs.clone(), window, cx));
+                cx.new(|_| SettingsView {
+                    prefs,
+                    icon,
+                    learned,
+                    dictionary,
+                    startup,
+                    shortcuts,
+                })
+            })
+            .detach_and_log_err(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
