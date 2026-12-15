@@ -14,10 +14,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p ac-desktop -p ac -p typeahead
+      - run: cargo build --release --manifest-path settings/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: typeahead-windows
           path: |
             target/release/typeahead.exe
+            settings/target/release/typeahead-settings.exe
             target/release/ac-desktop.exe
             target/release/ac.exe

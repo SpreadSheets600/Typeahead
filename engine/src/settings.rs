@@ -1,0 +1,105 @@
+//! User settings shared by the tray app and its settings window, stored as JSON next to the database.
+
+use std::{fs, path::PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Store;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub enabled: bool,
+    /// How many suggestions the strip shows.
+    pub suggestions: usize,
+    /// Typed letters before a word is completed.
+    pub min_letters: usize,
+    /// Offer the likely next word after a space.
+    pub next_word: bool,
+    /// Learn from what you type (never in password fields).
+    pub learn: bool,
+    /// Process names (e.g. `keepass.exe`) where nothing is read, suggested or learned.
+    pub excluded_apps: Vec<String>,
+    /// Font height of the strip in pixels.
+    pub text_size: u32,
+    pub dark: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            suggestions: 3,
+            min_letters: 2,
+            next_word: true,
+            learn: true,
+            excluded_apps: Vec::new(),
+            text_size: 16,
+            dark: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn path() -> Result<PathBuf, String> {
+        let db = Store::default_path()?;
+        Ok(db.with_file_name("settings.json"))
+    }
+
+    /// The saved settings, or the defaults when the file is missing or unreadable.
+    pub fn load() -> Self {
+        Self::path()
+            .ok()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .unwrap_or_default()
+            .clamped()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let json =
+            serde_json::to_string_pretty(&self.clone().clamped()).map_err(|e| e.to_string())?;
+        fs::write(Self::path()?, json).map_err(|e| e.to_string())
+    }
+
+    /// Keeps hand-edited values in a range the UI can handle.
+    fn clamped(mut self) -> Self {
+        self.suggestions = self.suggestions.clamp(1, 5);
+        self.min_letters = self.min_letters.clamp(1, 4);
+        self.text_size = self.text_size.clamp(12, 32);
+        for app in &mut self.excluded_apps {
+            *app = app.trim().to_lowercase();
+        }
+        self.excluded_apps.retain(|a| !a.is_empty());
+        self
+    }
+
+    pub fn is_excluded(&self, process: &str) -> bool {
+        self.excluded_apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(process))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_fall_back_to_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"suggestions": 4}"#).unwrap();
+        assert_eq!(s.suggestions, 4);
+        assert!(s.enabled && s.learn && s.next_word);
+    }
+
+    #[test]
+    fn hand_edited_values_are_clamped_and_cleaned() {
+        let s: Settings = serde_json::from_str(
+            r#"{"suggestions": 99, "min_letters": 0, "text_size": 1, "excluded_apps": [" KeePass.exe ", ""]}"#,
+        )
+        .unwrap();
+        let s = s.clamped();
+        assert_eq!((s.suggestions, s.min_letters, s.text_size), (5, 1, 12));
+        assert!(s.is_excluded("keepass.exe") && s.excluded_apps.len() == 1);
+    }
+}

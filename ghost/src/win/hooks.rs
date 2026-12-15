@@ -1,11 +1,11 @@
 use std::sync::{
     OnceLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering},
     mpsc::Sender,
 };
 
 use windows::Win32::{
-    Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM},
+    Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Input::KeyboardAndMouse::{
@@ -15,8 +15,9 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, KBDLLHOOKSTRUCT,
-            LLKHF_INJECTED, SetWindowsHookExW, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
-            WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+            LLKHF_INJECTED, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_KEYBOARD_LL, WH_MOUSE_LL,
+            WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+            WindowFromPoint,
         },
     },
 };
@@ -27,17 +28,19 @@ pub enum Event {
     Enter,
     /// The caret moved or focus changed.
     Reset,
-    /// Tab pressed while a suggestion was showing.
-    Accept,
+    /// Suggestion number `n` was chosen (Tab, Ctrl+digit or a click on the strip).
+    Pick(usize),
     Quit,
 }
 
 static TX: OnceLock<Sender<Event>> = OnceLock::new();
-/// Set by the worker while ghost text is on screen, so Tab is only swallowed then.
-pub static SHOWING: AtomicBool = AtomicBool::new(false);
+/// How many suggestions the strip shows, set by the worker; Tab and Ctrl+digit are only swallowed while it is non-zero.
+pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
+/// The strip window: clicking it must not count as moving the caret.
+static STRIP: AtomicIsize = AtomicIsize::new(0);
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
-fn send(event: Event) {
+pub(super) fn send(event: Event) {
     if let Some(tx) = TX.get() {
         let _ = tx.send(event);
     }
@@ -98,8 +101,15 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         return false;
     }
     let (ctrl, alt) = (is_down(VK_CONTROL), is_down(VK_MENU));
-    if vk == VK_TAB && !ctrl && !alt && SHOWING.load(Ordering::Relaxed) {
-        send(Event::Accept);
+    let shown = SHOWN.load(Ordering::Relaxed);
+    if vk == VK_TAB && !ctrl && !alt && shown > 0 {
+        send(Event::Pick(0));
+        return true;
+    }
+    // Ctrl+1..5 picks that suggestion.
+    let digit = usize::from(vk.0).wrapping_sub(usize::from(b'0'));
+    if ctrl && !alt && (1..=shown).contains(&digit) {
+        send(Event::Pick(digit - 1));
         return true;
     }
     if vk == VK_BACK {
@@ -119,7 +129,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     if code >= 0 && !PAUSED.load(Ordering::Relaxed) {
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        // Our own injected keystrokes (accepting ghost text) must not feed back in.
+        // Our own injected keystrokes (inserting a suggestion) must not feed back in.
         if is_down && kb.flags.0 & LLKHF_INJECTED.0 == 0 && on_key_down(kb) {
             return LRESULT(1);
         }
@@ -134,14 +144,20 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
         )
     {
-        send(Event::Reset);
+        let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        let on_strip =
+            unsafe { WindowFromPoint(mouse.pt) }.0 as isize == STRIP.load(Ordering::Relaxed);
+        if !on_strip {
+            send(Event::Reset);
+        }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
 /// Installs the global hooks. They run on the calling thread, which must pump messages.
-pub fn install(tx: Sender<Event>) {
+pub fn install(tx: Sender<Event>, strip: HWND) {
     let _ = TX.set(tx);
+    STRIP.store(strip.0 as isize, Ordering::Relaxed);
     unsafe {
         let module: HINSTANCE = GetModuleHandleW(None).expect("own module handle").into();
         SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(module), 0)

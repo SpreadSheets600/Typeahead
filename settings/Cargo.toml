@@ -1,0 +1,13 @@
+[package]
+name = "typeahead-settings"
+version = "0.1.0"
+edition = "2024"
+
+# Its own workspace: eframe's dependency versions conflict with the GPUI editor's in the main lockfile.
+[workspace]
+
+[dependencies]
+engine = { path = "../engine" }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
