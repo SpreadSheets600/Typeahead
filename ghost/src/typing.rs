@@ -11,13 +11,6 @@ use engine::{
 /// A next-word guess (nothing typed yet) is only shown when the n-gram model is this sure of it.
 const NEXT_WORD_CONFIDENCE: f64 = 0.25;
 
-/// Autocorrect on a finished word that has several equally plausible fixes: the language model must prefer the best one
-/// over the runner-up by this many nats (a factor of ~1.35) or the word is left alone. Measured with the bundled model:
-/// "workds" after a few words of context prefers "words" over "works" by 0.7 to 3 nats, with only "small " it is a toss-up.
-const CONTEXT_MARGIN: f32 = 0.3;
-/// Spelling fixes are only offered for words at least this long, so short words and names don't fill the strip with noise.
-const MIN_OFFER_LEN: usize = 4;
-
 /// Starts a shortcut name: `;email` then a space inserts the email address from the settings.
 const SHORTCUT: char = ';';
 
@@ -142,10 +135,12 @@ impl Typing {
             return None;
         }
         let left = &before[..start];
+        // A known slip wins; otherwise the sentence decides, and plain frequency only when context can't.
         let fixed = self
             .speller
-            .correct_confident(word)
-            .or_else(|| self.best_in_context(word, left))?;
+            .slip(word)
+            .or_else(|| predict::best_in_context(&self.speller, &self.lm, word, left))
+            .or_else(|| self.speller.correct_confident(word))?;
         let original = word.to_string();
         let erase = original.chars().count() + 1;
         self.line.truncate(start);
@@ -253,7 +248,7 @@ impl Typing {
                 .collect();
         // Nothing continues the typed letters and it is not a word we know: offer spellings instead (Android-style).
         let misspelt = completions.is_empty()
-            && prefix.chars().count() >= MIN_OFFER_LEN
+            && prefix.chars().count() >= predict::MIN_OFFER_LEN
             && !self.dictionary.contains(prefix)
             && !self.speller.knows(prefix);
         if misspelt {
@@ -262,32 +257,10 @@ impl Typing {
         completions
     }
 
-    /// Candidate spellings of `word`, best in the context of the text before it first.
-    fn ranked_spellings(
-        &self,
-        word: &str,
-        left: &str,
-        max_dist: usize,
-        limit: usize,
-    ) -> Vec<(String, f32)> {
-        let context = self.lm.context(left);
-        let mut ranked: Vec<(String, f32)> = self
-            .speller
-            .candidates(word, max_dist, limit)
-            .into_iter()
-            .map(|c| {
-                let score = context.score(&format!("{c} "));
-                (c, score)
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        ranked
-    }
-
     fn spelling_offers(&self, word: &str, n: usize) -> Vec<Offer> {
         let left = &self.line[..self.line.len() - word.len()];
         let capital = word.chars().next().is_some_and(char::is_uppercase);
-        self.ranked_spellings(word, left, 2, 8)
+        predict::ranked_spellings(&self.speller, &self.lm, word, left, 2, 8)
             .into_iter()
             .take(n)
             .map(|(text, _)| Offer {
@@ -295,18 +268,6 @@ impl Typing {
                 replaces: word.chars().count(),
             })
             .collect()
-    }
-
-    /// When a finished unknown word has several one-edit fixes, the one the surrounding words clearly prefer.
-    fn best_in_context(&self, word: &str, left: &str) -> Option<String> {
-        let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
-        if word.chars().count() < MIN_OFFER_LEN || !plain || self.speller.knows(word) {
-            return None;
-        }
-        match self.ranked_spellings(word, left, 1, 6).as_slice() {
-            [(best, a), (_, b), ..] if a - b >= CONTEXT_MARGIN => Some(best.clone()),
-            _ => None,
-        }
     }
 
     /// Takes suggestion `index`: what to delete and type in the app (a word gets a trailing space).
@@ -496,6 +457,21 @@ mod tests {
         t.autocorrect().unwrap();
         t.push('x');
         assert!(t.backspace().is_none());
+    }
+
+    #[test]
+    fn the_sentence_beats_plain_frequency_when_fixing_a_typo() {
+        let mut m = Model::default();
+        for _ in 0..8 {
+            m.learn("it works fine.");
+        }
+        m.learn("we use words every day.");
+        let dictionary = || Dictionary::at(std::env::temp_dir().join("typeahead-context-test.txt"));
+        let mut t = Typing::new(m, dictionary());
+        type_str(&mut t, "the dictionary lists many workds");
+        t.push(' ');
+        let fix = t.autocorrect().expect("workds is a typo");
+        assert_eq!(fix.text, "words ");
     }
 
     #[test]
