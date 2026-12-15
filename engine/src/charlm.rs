@@ -1,8 +1,9 @@
-//! Tiny character-level transformer (int8 weights), trained by `train/`. Lowercase text only.
+//! Tiny character-level transformer (int8 weights), trained by `train/`. Case-aware, so it can judge capitalization.
 
 use std::cell::RefCell;
 
-const VOCAB: &str = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\n";
+/// Same order as the old lowercase-only vocabulary with capitals appended, so the shared indices (and `SPACE`) stay put.
+const VOCAB: &str = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ";
 /// Index of ' ', which stands in for characters the model doesn't know.
 const SPACE: usize = 36;
 const MAGIC: &[u8] = b"TACL1";
@@ -182,7 +183,6 @@ fn gelu(x: f32) -> f32 {
 }
 
 fn token(c: char) -> usize {
-    let c = c.to_lowercase().next().unwrap_or(' ');
     VOCAB.chars().position(|v| v == c).unwrap_or(SPACE)
 }
 

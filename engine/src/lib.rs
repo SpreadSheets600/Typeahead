@@ -213,5 +213,8 @@ mod tests {
         assert_eq!(speller.correct_confident("korbo"), None, "no near word");
         assert_eq!(speller.correct_confident("dont").as_deref(), Some("don't"));
         assert_eq!(speller.correct_confident("Cna").as_deref(), Some("Can"));
+        assert_eq!(speller.correct_confident("i").as_deref(), Some("I"));
+        assert_eq!(speller.correct_confident("im").as_deref(), Some("I'm"));
+        assert_eq!(speller.correct_confident("I"), None, "already right");
     }
 }

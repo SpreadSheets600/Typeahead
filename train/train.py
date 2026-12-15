@@ -6,7 +6,7 @@ import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
 
-VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\n"
+VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ"
 def _env(name, default):
     return type(default)(os.environ.get(name, default))
 
