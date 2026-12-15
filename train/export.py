@@ -7,7 +7,7 @@ Layout (little endian): magic "TACL1", u32 ctx, dim, layers, heads, vocab; then
   final ln   w,b
 Linear weights are i8 [out][in] + f32 scale[out], followed by f32 bias[out]. LayerNorm params are f32.
 """
-import json, struct
+import json, os, struct
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +15,7 @@ import torch
 
 from train import CTX, DIM, HEADS, LAYERS, VOCAB, Model, stoi
 
-sd = {k: v.float().cpu().numpy() for k, v in torch.load("charlm.pt").items()}
+sd = {k: v.float().cpu().numpy() for k, v in torch.load(os.environ.get("CKPT", "charlm.pt")).items()}
 out = bytearray(b"TACL1" + struct.pack("<5I", CTX, DIM, LAYERS, HEADS, len(VOCAB)))
 
 
@@ -45,7 +45,7 @@ for i in range(LAYERS):
             f32(sd[p + name + ".bias"])
 f32(sd["ln.weight"]); f32(sd["ln.bias"])
 
-dest = Path("../engine/assets/charlm.bin")
+dest = Path(os.environ.get("OUT", "../engine/assets/charlm.bin"))
 dest.parent.mkdir(exist_ok=True)
 dest.write_bytes(out)
 print(f"wrote {dest} ({len(out)/1024:.0f} KB)")
@@ -63,5 +63,5 @@ for start in rng.integers(0, len(text) - 80, 60):
         logits = model(ids)[0, -1]
     cases.append({"ctx": ctx, "next": int(logits.argmax()), "top2": [int(i) for i in logits.topk(2).indices]})
 Path("../engine/tests").mkdir(exist_ok=True)
-Path("../engine/tests/charlm_fixture.json").write_text(json.dumps(cases), encoding="utf-8")
+Path(os.environ.get("FIXTURE", "../engine/tests/charlm_fixture.json")).write_text(json.dumps(cases), encoding="utf-8")
 print("fixture cases:", len(cases))

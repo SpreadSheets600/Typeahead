@@ -1,4 +1,4 @@
-import math, sys, time
+import math, os, sys, time
 from pathlib import Path
 
 import torch
@@ -7,8 +7,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\n"
-CTX, DIM, LAYERS, HEADS = 128, 128, 4, 4
-BATCH, STEPS, LR = 128, 8000, 3e-3
+def _env(name, default):
+    return type(default)(os.environ.get(name, default))
+
+
+# Size and schedule come from the environment so the same script runs locally or on Colab.
+CTX, DIM, LAYERS, HEADS = _env("CTX", 128), _env("DIM", 128), _env("LAYERS", 4), _env("HEADS", 4)
+BATCH, STEPS, LR = _env("BATCH", 128), _env("STEPS", 8000), _env("LR", 3e-3)
+CKPT = os.environ.get("CKPT", "charlm.pt")
 stoi = {c: i for i, c in enumerate(VOCAB)}
 
 
@@ -135,4 +141,4 @@ if __name__ == "__main__":
                 flush=True,
             )
 
-    torch.save(model.state_dict(), "charlm.pt")
+    torch.save(model.state_dict(), CKPT)
