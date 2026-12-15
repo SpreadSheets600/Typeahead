@@ -49,7 +49,17 @@ pub struct Typing {
 }
 
 impl Typing {
-    pub fn new(model: Model, dictionary: Dictionary) -> Self {
+    pub fn new(mut model: Model, dictionary: Dictionary) -> Self {
+        // Your words are suggested too: teach the model any it hasn't seen (one learn call, so it counts as one sighting).
+        let known = model.vocab();
+        let unseen: Vec<&str> = dictionary
+            .words()
+            .into_iter()
+            .filter(|w| !known.contains_key(*w))
+            .collect();
+        if !unseen.is_empty() {
+            model.learn(&unseen.join("\n"));
+        }
         Self {
             speller: Speller::new(model.vocab()),
             model,
@@ -113,6 +123,9 @@ impl Typing {
         if let Err(e) = self.dictionary.add(&original) {
             eprintln!("could not save the dictionary: {e}");
         }
+        // Undoing a fix says the word is yours: suggest it from now on.
+        self.model.learn(&original);
+        self.refresh_vocabulary();
         Some(Fix {
             erase: fixed.chars().count(),
             text: original,
@@ -402,5 +415,34 @@ mod tests {
         let index = offers.iter().position(|w| w == "words").unwrap();
         let fix = t.accept(index, &s).unwrap();
         assert_eq!((fix.erase, fix.text.as_str()), (6, "words "));
+    }
+
+    #[test]
+    fn dictionary_words_are_suggested() {
+        let path = std::env::temp_dir().join("typeahead-dictionary-suggest-test.txt");
+        let _ = std::fs::remove_file(&path);
+        let mut dictionary = Dictionary::at(path);
+        dictionary.add("korbo").unwrap();
+        let mut t = Typing::new(Model::default(), dictionary);
+        type_str(&mut t, "ami kor");
+        assert!(
+            t.suggestions(&Settings::default())
+                .contains(&"korbo".to_string())
+        );
+    }
+
+    #[test]
+    fn an_undone_word_is_suggested_afterwards() {
+        let mut t = typing();
+        type_str(&mut t, "so cna");
+        t.push(' ');
+        t.autocorrect().unwrap();
+        t.backspace().unwrap();
+        t.reset();
+        type_str(&mut t, "cn");
+        assert!(
+            t.suggestions(&Settings::default())
+                .contains(&"cna".to_string())
+        );
     }
 }
