@@ -1,29 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const MAX_DIST: usize = 2;
 
-/// SymSpell-style index: every vocab word is stored under all its deletions up to MAX_DIST.
+/// Looks words up by scanning the vocabulary; a SymSpell delete index was ~150 MB for ~20k words.
+// shortcut: lookup is O(vocab), about a millisecond for 20k words; rebuild an index if vocabularies reach ~500k.
 pub struct Speller {
     vocab: HashMap<String, f64>,
-    deletes: HashMap<String, Vec<String>>,
-}
-
-fn deletions(word: &str, out: &mut HashSet<String>, depth: usize) {
-    if depth == 0 {
-        return;
-    }
-    let chars: Vec<char> = word.chars().collect();
-    for i in 0..chars.len() {
-        let d: String = chars
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| *j != i)
-            .map(|(_, c)| *c)
-            .collect();
-        if out.insert(d.clone()) {
-            deletions(&d, out, depth - 1);
-        }
-    }
 }
 
 /// Optimal string alignment distance (insert, delete, substitute, adjacent swap).
@@ -52,15 +34,7 @@ fn distance(a: &str, b: &str) -> usize {
 
 impl Speller {
     pub fn new(vocab: HashMap<String, f64>) -> Self {
-        let mut deletes: HashMap<String, Vec<String>> = HashMap::new();
-        for w in vocab.keys() {
-            let mut keys = HashSet::from([w.clone()]);
-            deletions(w, &mut keys, MAX_DIST);
-            for k in keys {
-                deletes.entry(k).or_default().push(w.clone());
-            }
-        }
-        Self { vocab, deletes }
+        Self { vocab }
     }
 
     /// Best correction for `word`, or None if it's already known or nothing is close.
@@ -70,15 +44,11 @@ impl Speller {
         if self.vocab.contains_key(&lower) {
             return None;
         }
-        let mut keys = HashSet::from([lower.clone()]);
-        deletions(&lower, &mut keys, MAX_DIST);
-        let candidates: HashSet<&String> = keys
-            .iter()
-            .filter_map(|k| self.deletes.get(k))
-            .flatten()
-            .collect();
-        let best = candidates
-            .into_iter()
+        let len = lower.chars().count();
+        let best = self
+            .vocab
+            .keys()
+            .filter(|c| c.chars().count().abs_diff(len) <= MAX_DIST)
             .map(|c| (distance(&lower, c), c))
             .filter(|(d, _)| *d <= MAX_DIST)
             .min_by(|(da, a), (db, b)| {
