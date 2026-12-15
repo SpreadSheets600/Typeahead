@@ -1,14 +1,29 @@
 //! The settings window (`typeahead.exe --settings`). It only edits settings.json; the tray app picks changes up within a second.
 
-use std::{cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::Command, rc::Rc};
+use std::{
+    cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::Command, rc::Rc,
+    sync::Arc,
+};
 
-use engine::{dictionary::Dictionary, settings::Settings as Prefs};
+use engine::{Store, dictionary::Dictionary, settings::Settings as Prefs};
 use gpui_kit::{
-    component::setting::{
-        NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+    component::{
+        ActiveTheme, IconName, Theme,
+        setting::{
+            NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
+        },
     },
     *,
 };
+
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+const TIPS: [(&str, &str); 5] = [
+    ("Tab", "take the first suggestion"),
+    ("Ctrl+1 to Ctrl+5", "take another one"),
+    ("Click", "pick any suggestion on the strip"),
+    ("Backspace", "right after a fix: undo it and keep your word"),
+    (";email then space", "insert a shortcut"),
+];
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -126,17 +141,106 @@ const NAMED_SHORTCUTS: [(&str, &str); 4] = [
     ("address", "Address"),
 ];
 
+/// A labelled number on the overview page.
+fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
+    div()
+        .flex_1()
+        .p_4()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            div()
+                .text_2xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(value.to_string()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+}
+
 struct SettingsView {
     prefs: Shared,
+    icon: Arc<Image>,
+    learned: usize,
     dictionary: Rc<RefCell<Dictionary>>,
     startup: Rc<Cell<bool>>,
 }
 
 impl SettingsView {
+    fn overview(&self) -> SettingPage {
+        let icon = self.icon.clone();
+        let (prefs, dictionary, learned) =
+            (self.prefs.clone(), self.dictionary.clone(), self.learned);
+        let hero = SettingItem::render(move |_, _, cx| {
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(img(icon.clone()).size(px(72.0)).rounded(px(16.0)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_2xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Typeahead"),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Suggestions and autocorrect in every app, learned from how you write. Nothing leaves your computer."),
+                        ),
+                )
+        });
+        let stats = SettingItem::render(move |_, _, cx| {
+            div()
+                .flex()
+                .gap_3()
+                .child(stat(learned, "words learned from you", cx))
+                .child(stat(
+                    dictionary.borrow().words().len(),
+                    "in your dictionary",
+                    cx,
+                ))
+                .child(stat(prefs.borrow().shortcuts.len(), "shortcuts", cx))
+        });
+        let tips = SettingItem::render(|_, _, cx| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(TIPS.map(|(keys, what)| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(150.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(keys),
+                        )
+                        .child(div().text_color(cx.theme().muted_foreground).child(what))
+                }))
+        });
+        SettingPage::new("Overview")
+            .icon(IconName::LayoutDashboard)
+            .group(SettingGroup::new().item(hero).item(stats))
+            .group(SettingGroup::new().title("How to use it").item(tips))
+    }
+
     fn general(&self) -> SettingPage {
         let startup = self.startup.clone();
         let startup_set = self.startup.clone();
         SettingPage::new("General")
+            .icon(IconName::Settings)
             .group(
                 SettingGroup::new()
                     .title("Typeahead")
@@ -179,40 +283,45 @@ impl SettingsView {
     }
 
     fn suggestions(&self) -> SettingPage {
-        SettingPage::new("Suggestions").group(
-            SettingGroup::new()
-                .title("What to suggest")
-                .item(
-                    SettingItem::new(
-                        "Suggestions shown",
-                        number(
-                            &self.prefs,
-                            (1.0, 5.0),
-                            |p| p.suggestions as f64,
-                            |p, v| p.suggestions = v as usize,
+        SettingPage::new("Suggestions")
+            .icon(IconName::WholeWord)
+            .group(
+                SettingGroup::new()
+                    .title("What to suggest")
+                    .item(
+                        SettingItem::new(
+                            "Suggestions shown",
+                            number(
+                                &self.prefs,
+                                (1.0, 5.0),
+                                |p| p.suggestions as f64,
+                                |p, v| p.suggestions = v as usize,
+                            ),
+                        )
+                        .description(
+                            "Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one.",
                         ),
                     )
-                    .description("Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one."),
-                )
-                .item(SettingItem::new(
-                    "Letters before completing a word",
-                    number(
-                        &self.prefs,
-                        (1.0, 4.0),
-                        |p| p.min_letters as f64,
-                        |p, v| p.min_letters = v as usize,
-                    ),
-                ))
-                .item(SettingItem::new(
-                    "Suggest the next word after a space",
-                    switch(&self.prefs, |p| p.next_word, |p, v| p.next_word = v),
-                )),
-        )
+                    .item(SettingItem::new(
+                        "Letters before completing a word",
+                        number(
+                            &self.prefs,
+                            (1.0, 4.0),
+                            |p| p.min_letters as f64,
+                            |p, v| p.min_letters = v as usize,
+                        ),
+                    ))
+                    .item(SettingItem::new(
+                        "Suggest the next word after a space",
+                        switch(&self.prefs, |p| p.next_word, |p, v| p.next_word = v),
+                    )),
+            )
     }
 
     fn autocorrect(&self) -> SettingPage {
         let (read, write) = (self.dictionary.clone(), self.dictionary.clone());
         SettingPage::new("Autocorrect")
+            .icon(IconName::CaseSensitive)
             .group(
                 SettingGroup::new()
                     .title("Corrections")
@@ -289,13 +398,14 @@ impl SettingsView {
         )
         .description("name = text, separated by |   e.g.  ty = Thank you! | sig = Best regards");
         SettingPage::new("Shortcuts")
+            .icon(IconName::Replace)
             .group(named)
             .group(SettingGroup::new().title("Your own").item(more))
     }
 
     fn privacy(&self) -> SettingPage {
         let (read, write) = (self.prefs.clone(), self.prefs.clone());
-        SettingPage::new("Privacy").group(
+        SettingPage::new("Privacy").icon(IconName::EyeOff).group(
             SettingGroup::new()
                 .title("Learning")
                 .item(
@@ -329,6 +439,8 @@ impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Settings::new("typeahead-settings")
             .searchable(false)
+            .sidebar_width(px(210.0))
+            .page(self.overview())
             .page(self.general())
             .page(self.suggestions())
             .page(self.autocorrect())
@@ -342,10 +454,11 @@ pub fn run() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            Theme::sync_system_appearance(None, cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(820.0), px(560.0)),
+                    size(px(900.0), px(640.0)),
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {
@@ -354,8 +467,15 @@ pub fn run() {
                 }),
                 ..Default::default()
             };
+            let learned = Store::default_path()
+                .ok()
+                .and_then(|path| Store::open(&path).ok())
+                .and_then(|store| store.personal_word_count().ok())
+                .unwrap_or(0);
             let view = SettingsView {
                 prefs: Rc::new(RefCell::new(Prefs::load())),
+                icon: Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec())),
+                learned,
                 dictionary: Rc::new(RefCell::new(
                     Dictionary::load().expect("the data folder exists"),
                 )),

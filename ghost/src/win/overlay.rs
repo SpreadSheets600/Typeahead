@@ -19,16 +19,17 @@ use windows::{
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                GetClientRect, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, IDI_APPLICATION,
-                LoadIconW, MF_STRING, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE,
-                SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow,
-                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WNDCLASSW,
+                GetClientRect, GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON,
+                HWND_TOPMOST, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW, LoadImageW,
+                MF_STRING, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSMICON, SM_CYSMICON,
+                SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+                ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WNDCLASSW,
                 WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
-    core::w,
+    core::{PCWSTR, w},
 };
 
 use super::hooks::{Event, PAUSED, send};
@@ -323,7 +324,19 @@ unsafe fn add_tray(hwnd: HWND) {
         ..Default::default()
     };
     unsafe {
-        nid.hIcon = LoadIconW(None, IDI_APPLICATION).expect("stock icon");
+        // The app icon embedded by build.rs (resource 1), at the small-icon size the tray uses.
+        let instance = GetModuleHandleW(None).expect("own module handle");
+        nid.hIcon = LoadImageW(
+            Some(instance.into()),
+            PCWSTR(1 as _),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_SHARED,
+        )
+        .map(|h| HICON(h.0))
+        .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+        .expect("an icon");
         let tip: Vec<u16> = "Typeahead".encode_utf16().collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
