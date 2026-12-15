@@ -12,8 +12,9 @@ use engine::{
 const NEXT_WORD_CONFIDENCE: f64 = 0.25;
 
 /// Autocorrect on a finished word that has several equally plausible fixes: the language model must prefer the best one
-/// over the runner-up by this many nats (a factor of ~3) or the word is left alone.
-const CONTEXT_MARGIN: f32 = 1.1;
+/// over the runner-up by this many nats (a factor of ~1.35) or the word is left alone. Measured with the bundled model:
+/// "workds" after a few words of context prefers "words" over "works" by 0.7 to 3 nats, with only "small " it is a toss-up.
+const CONTEXT_MARGIN: f32 = 0.3;
 /// Spelling fixes are only offered for words at least this long, so short words and names don't fill the strip with noise.
 const MIN_OFFER_LEN: usize = 4;
 
