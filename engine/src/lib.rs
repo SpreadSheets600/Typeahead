@@ -73,6 +73,30 @@ mod tests {
     }
 
     #[test]
+    fn recently_used_words_complete_first() {
+        let mut m = Model::default();
+        for line in ["kayak trips", "my kayak", "old kayak", "kayak club"] {
+            m.learn(line);
+        }
+        m.learn("we spent the whole quarter on planning budgets hiring reviews and many other things nobody enjoyed");
+        m.learn("deploy kubernetes");
+        assert_eq!(m.suggest("we need k", 1)[0].text, "kubernetes");
+    }
+
+    #[test]
+    fn words_from_the_unfinished_line_complete_too() {
+        let mut m = Model::default();
+        for line in ["kayak trips", "my kayak", "old kayak", "kayak club"] {
+            m.learn(line);
+        }
+        assert_eq!(m.suggest("fix zorblax and zo", 1)[0].text, "zorblax");
+        assert_eq!(
+            m.suggest("deploy kubernetes and k", 1)[0].text,
+            "kubernetes"
+        );
+    }
+
+    #[test]
     fn corrects_typos_and_leaves_known_words() {
         let sp = Speller::new(trained().vocab());
         assert_eq!(sp.correct("tomorow").as_deref(), Some("tomorrow"));
