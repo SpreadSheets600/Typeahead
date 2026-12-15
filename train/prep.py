@@ -1,7 +1,7 @@
 import gzip, json, random, re, urllib.request
 from pathlib import Path
 
-VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\n"
+VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ"
 OASST = "https://huggingface.co/datasets/OpenAssistant/oasst2/resolve/main/2023-11-05_oasst2_ready.messages.jsonl.gz"
 
 BOOKS = [1342, 1661, 11, 84, 345, 1400, 98, 174, 2701, 1260]
@@ -20,8 +20,7 @@ def fetch(url: str, dest: Path):
 
 def normalize(text: str):
     text = (
-        text.lower()
-        .replace("’", "'")
+        text.replace("’", "'")
         .replace("‘", "'")
         .replace("“", '"')
         .replace("”", '"')

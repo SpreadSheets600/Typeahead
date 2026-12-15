@@ -4,6 +4,9 @@ const MAX_DIST: usize = 2;
 
 /// Slips common enough to fix even in three-letter words, and missing apostrophes. Anything else must look like a clear slip.
 const TYPOS: &[(&str, &str)] = &[
+    ("i", "I"),
+    ("im", "I'm"),
+    ("ive", "I've"),
     ("cna", "can"),
     ("teh", "the"),
     ("hte", "the"),
@@ -134,7 +137,8 @@ impl Speller {
         let lower = word.to_lowercase();
         // The slip list wins over the vocabulary: "dont" and "thats" are frequent words there, but not what was meant.
         if let Some((_, fix)) = TYPOS.iter().find(|(typo, _)| *typo == lower) {
-            return Some(match_case(word, fix));
+            let fixed = match_case(word, fix);
+            return (fixed != word).then_some(fixed);
         }
         if lower.chars().count() < 3 || self.vocab.contains_key(&lower) {
             return None;
