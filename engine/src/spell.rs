@@ -102,6 +102,31 @@ impl Speller {
 }
 
 impl Speller {
+    pub fn knows(&self, word: &str) -> bool {
+        self.vocab.contains_key(&word.to_lowercase())
+    }
+
+    /// Known words within `max_dist` edits that start with the same letter (slips rarely change it), most common first.
+    pub fn candidates(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
+        let lower = word.to_lowercase();
+        let Some(first) = lower.chars().next() else {
+            return Vec::new();
+        };
+        let len = lower.chars().count();
+        let mut near: Vec<(&String, f64)> = self
+            .vocab
+            .iter()
+            .filter(|(c, _)| c.starts_with(first) && c.chars().count().abs_diff(len) <= max_dist)
+            .filter(|(c, _)| (1..=max_dist).contains(&distance(&lower, c)))
+            .map(|(c, w)| (c, *w))
+            .collect();
+        near.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        near.into_iter()
+            .take(limit)
+            .map(|(c, _)| c.clone())
+            .collect()
+    }
+
     /// A correction only when it is safe: a known slip (`cna`), or a word of 4+ letters that is one edit away from exactly one
     /// clearly more common word with the same first letter. Capitalised words (names) and words with digits or inner capitals
     /// are left alone, and so is anything the vocabulary already contains, which is how your own words and slang survive.
