@@ -20,15 +20,20 @@ Local only. One small exe. No account, no cloud, no telemetry.
   never corrected again.
 - **Your words.** Anything you un-correct goes into a personal dictionary and is suggested from then on. Slang
   (`lol`, `idk`, `tbh`) is built in.
-- **Shortcuts.** Type `;email` and a space to insert your email address. Set your own in the settings.
+- **Shortcuts.** Type `;email` and a space to insert your email address. The Shortcuts page of the settings lists
+  every shortcut with its `;name`, lets you edit the text, and adds or removes your own.
 - **Learns as you go.** Every line you finish teaches it your phrasing, so suggestions follow your writing style as
   it changes. Password fields are never read.
+- **Knows your habits.** If you write `projects` far more often than `project`, `prog` completes to `projects`.
+  Words and names from the document you are in complete first, and suggestions you take or skip move up or down
+  from then on.
 
 ## Get it
 
-Download `typeahead.exe` from the latest successful
-[Windows build](https://github.com/SpreadSheets600/Typeahead/actions/workflows/windows.yml) (the `typeahead-windows`
-artifact) and run it. It starts in the tray. Right-click the tray icon for **Settings**, **Pause** and **Quit**.
+Download `typeahead.exe` from the latest [release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and
+run it. (Every push is also built by the [Windows build](https://github.com/SpreadSheets600/Typeahead/actions/workflows/windows.yml)
+workflow, as the `typeahead-windows` artifact.) The exe is not code-signed, so Windows SmartScreen may ask you to
+confirm the first run. It starts in the tray. Right-click the tray icon for **Settings**, **Pause** and **Quit**.
 
 Nothing to set up: the English base vocabulary and the language model are inside the exe. Your data (learned words,
 dictionary, settings) lives in `%LOCALAPPDATA%\ac\`.
@@ -63,17 +68,22 @@ flowchart LR
     UI[Settings window<br/>typeahead.exe --settings] <-->|settings.json| W
 ```
 
-**Two-stage prediction.** An n-gram model (one to three words of context) proposes candidates, and a small
+**Two-stage prediction.** An n-gram model (up to three words of context) proposes candidates, and a small
 character-level transformer re-ranks them using the last 64 to 96 characters. The n-gram side is cheap and adapts
 instantly to your writing; the neural side knows English well and judges whether a word fits the sentence. Asking
 the transformer to score a dozen candidates, rather than generate text, keeps it fast enough to run on every key.
 
+**Personal signals on top.** While you type a word, each candidate also gets credit for its share of your own usage
+among words with that prefix (your habit), for having been typed in the last few dozen words (recent words, including
+the line you have not finished), and for how often its suggestions were taken rather than skipped. All three are kept
+on your machine, and the last one is only recorded when learning is on.
+
 **Your writing outweighs the base.** The generic English layer never decays, while each thing you write counts a
 little more than the last (half-life of about 100 lines), so recent habits win without forgetting the basics.
 
-**Conservative autocorrect.** It only acts on a finished word it has never seen: a known slip, a word one edit away
-from exactly one much more common word, or one where the character model clearly prefers one fix in context.
-Anything ambiguous is offered on the strip instead of changed.
+**Conservative autocorrect.** It only acts on a finished word it has never seen, in this order: a known slip, a fix
+the character model clearly prefers in the sentence, then a word one edit away from exactly one much more common
+word. Anything ambiguous is offered on the strip instead of changed.
 
 **Finding the caret.** Windows has no single answer, so the strip asks, in order: the Win32 caret, the accessibility
 caret object (Chrome, Electron), UI Automation's caret, the focused text box, and finally the bottom of the window you
@@ -116,7 +126,9 @@ Held-out accuracy on your own markdown files, optionally against another model f
 EVAL_LM=model.bin cargo run --release -p engine --example eval -- notes/*.md
 ```
 
-Training a character model (needs a CUDA GPU, sizes come from the environment):
+Training a character model (needs a CUDA GPU, sizes come from the environment). `prep.py` downloads and mixes chat
+(oasst2), instructions and business text (Dolly), public-domain books and a capped slice of WikiText-103; the shipped
+model took about 45 minutes on an RTX 2050:
 
 ```sh
 cd train
