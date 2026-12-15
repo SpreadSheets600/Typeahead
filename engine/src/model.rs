@@ -19,6 +19,9 @@ const RECENT: usize = 300;
 const CACHE_WEIGHT: f64 = 0.3;
 const CACHE_DECAY: f64 = 0.95;
 
+/// A word's accept/skip record counts for less until it has this many (smoothing) sightings.
+const FEEDBACK_SMOOTH: f64 = 5.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Suggestion {
     pub text: String,
@@ -102,6 +105,8 @@ pub struct Model {
     /// Words typed lately (surface forms, newest last), so names and jargon from this document complete quickly.
     /// Not persisted: it describes this session, not your habits.
     recent: VecDeque<u32>,
+    /// Per lowercase word: (times you took or typed it when it was offered, times it was offered and you wrote something else).
+    feedback: HashMap<String, (f32, f32)>,
 }
 
 impl Default for Model {
@@ -118,6 +123,7 @@ impl Model {
             base: HashMap::new(),
             inc,
             recent: VecDeque::new(),
+            feedback: HashMap::new(),
         }
     }
 
@@ -282,6 +288,38 @@ impl Model {
                 None => *unseen.entry(text.to_string()).or_default() += boost,
             }
         }
+    }
+
+    /// Notes that `chosen` was what you ended up with while `offered` were on the strip.
+    pub fn record_choice(&mut self, offered: &[String], chosen: &str) {
+        let chosen = chosen.to_lowercase();
+        self.feedback.entry(chosen.clone()).or_default().0 += 1.0;
+        for word in offered {
+            let word = word.to_lowercase();
+            if word != chosen {
+                self.feedback.entry(word).or_default().1 += 1.0;
+            }
+        }
+    }
+
+    /// How much suggestions of `word` have paid off, from -1 (always skipped) to 1 (always taken); 0 when unknown.
+    pub fn feedback(&self, word: &str) -> f64 {
+        let Some(&(hits, misses)) = self.feedback.get(&word.to_lowercase()) else {
+            return 0.0;
+        };
+        f64::from(hits - misses) / (f64::from(hits + misses) + FEEDBACK_SMOOTH)
+    }
+
+    pub fn feedback_entries(&self) -> impl Iterator<Item = (&str, f64, f64)> + '_ {
+        self.feedback
+            .iter()
+            .map(|(w, &(h, m))| (w.as_str(), f64::from(h), f64::from(m)))
+    }
+
+    pub(crate) fn add_feedback(&mut self, word: &str, hits: f64, misses: f64) {
+        let entry = self.feedback.entry(word.to_string()).or_default();
+        entry.0 += hits as f32;
+        entry.1 += misses as f32;
     }
 
     /// Of the words you have typed that start with `prefix`, the share of your usage each one has (sums to 1).

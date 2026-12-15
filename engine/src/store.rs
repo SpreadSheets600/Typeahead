@@ -34,7 +34,8 @@ impl Store {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS ngrams (ctx TEXT NOT NULL, next TEXT NOT NULL, count REAL NOT NULL, PRIMARY KEY (ctx, next));
              CREATE TABLE IF NOT EXISTS base_ngrams (ctx TEXT NOT NULL, next TEXT NOT NULL, count REAL NOT NULL, PRIMARY KEY (ctx, next));
-             CREATE TABLE IF NOT EXISTS meta (inc REAL NOT NULL);",
+             CREATE TABLE IF NOT EXISTS meta (inc REAL NOT NULL);
+             CREATE TABLE IF NOT EXISTS feedback (word TEXT PRIMARY KEY, hits REAL NOT NULL, misses REAL NOT NULL);",
         )?;
         Ok(Self { conn })
     }
@@ -48,6 +49,13 @@ impl Store {
         // Rows go straight into the model: collecting them first doubles peak memory.
         self.for_each_row("ngrams", |ctx, next, n| model.add(ctx, next, n))?;
         self.for_each_row("base_ngrams", |ctx, next, n| model.add_base(ctx, next, n))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT word, hits, misses FROM feedback")?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            model.add_feedback(r.get_ref(0)?.as_str()?, r.get(1)?, r.get(2)?);
+        }
         Ok(model)
     }
 
@@ -90,7 +98,14 @@ impl Store {
 
     pub fn save(&mut self, model: &Model) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute_batch("DELETE FROM ngrams; DELETE FROM meta;")?;
+        tx.execute_batch("DELETE FROM ngrams; DELETE FROM meta; DELETE FROM feedback;")?;
+        {
+            let mut ins =
+                tx.prepare("INSERT INTO feedback (word, hits, misses) VALUES (?1, ?2, ?3)")?;
+            for (word, hits, misses) in model.feedback_entries() {
+                ins.execute(params![word, hits, misses])?;
+            }
+        }
         {
             let mut ins =
                 tx.prepare("INSERT INTO ngrams (ctx, next, count) VALUES (?1, ?2, ?3)")?;

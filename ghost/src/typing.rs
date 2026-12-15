@@ -42,6 +42,12 @@ struct Offer {
     replaces: usize,
 }
 
+/// What the strip offered at one moment and what you ended up with; learned when the line is.
+struct Choice {
+    offered: Vec<String>,
+    chosen: String,
+}
+
 pub struct Typing {
     model: Model,
     lm: CharLm,
@@ -49,6 +55,9 @@ pub struct Typing {
     dictionary: Dictionary,
     undo: Option<Undo>,
     line: String,
+    /// The completions last shown, with the line they were for, so finishing the word can tell what was skipped.
+    shown: Option<(String, Vec<String>)>,
+    choices: Vec<Choice>,
 }
 
 impl Typing {
@@ -70,6 +79,8 @@ impl Typing {
             dictionary,
             undo: None,
             line: String::new(),
+            shown: None,
+            choices: Vec::new(),
         }
     }
 
@@ -79,6 +90,15 @@ impl Typing {
 
     pub fn push(&mut self, c: char) {
         self.undo = None;
+        let shown = self.shown.take();
+        let word = typed_prefix(&self.line);
+        let finished = SEPARATORS.contains(c) && !word.is_empty();
+        if let Some((_, offered)) = shown.filter(|(line, _)| finished && *line == self.line) {
+            self.choices.push(Choice {
+                offered,
+                chosen: word.to_string(),
+            });
+        }
         self.line.push(c);
     }
 
@@ -164,16 +184,25 @@ impl Typing {
     /// The caret moved or the app changed: what was typed no longer leads into the next keystroke.
     pub fn reset(&mut self) {
         self.undo = None;
+        self.shown = None;
+        self.choices.clear();
         self.line.clear();
     }
 
     /// Enter pressed: learns the finished line (if `learn`) and starts a new one.
     pub fn enter(&mut self, learn: bool) {
         self.undo = None;
-        if learn && !self.line.trim().is_empty() {
-            self.model.learn(&self.line);
-            self.refresh_vocabulary();
+        let choices = std::mem::take(&mut self.choices);
+        if learn {
+            for Choice { offered, chosen } in choices {
+                self.model.record_choice(&offered, &chosen);
+            }
+            if !self.line.trim().is_empty() {
+                self.model.learn(&self.line);
+                self.refresh_vocabulary();
+            }
         }
+        self.shown = None;
         self.line.clear();
     }
 
@@ -187,8 +216,17 @@ impl Typing {
     }
 
     /// Words to offer for the strip, best first. Empty when nothing is worth showing.
-    pub fn suggestions(&self, settings: &Settings) -> Vec<String> {
-        self.offers(settings).into_iter().map(|o| o.text).collect()
+    pub fn suggestions(&mut self, settings: &Settings) -> Vec<String> {
+        let offers = self.offers(settings);
+        let completing =
+            !typed_prefix(&self.line).is_empty() && offers.iter().all(|o| o.replaces == 0);
+        self.shown = (completing && !offers.is_empty()).then(|| {
+            (
+                self.line.clone(),
+                offers.iter().map(|o| o.text.clone()).collect(),
+            )
+        });
+        offers.into_iter().map(|o| o.text).collect()
     }
 
     fn offers(&self, settings: &Settings) -> Vec<Offer> {
@@ -274,7 +312,9 @@ impl Typing {
     /// Takes suggestion `index`: what to delete and type in the app (a word gets a trailing space).
     pub fn accept(&mut self, index: usize, settings: &Settings) -> Option<Fix> {
         self.undo = None;
-        let offer = self.offers(settings).into_iter().nth(index)?;
+        let offers = self.offers(settings);
+        let offered: Vec<String> = offers.iter().map(|o| o.text.clone()).collect();
+        let offer = offers.into_iter().nth(index)?;
         let typed = typed_prefix(&self.line);
         let (erase, keep, mut text) = if offer.replaces > 0 {
             (offer.replaces, self.line.len() - typed.len(), offer.text)
@@ -288,6 +328,13 @@ impl Typing {
         if text.ends_with(char::is_alphanumeric) {
             text.push(' ');
         }
+        if offer.replaces == 0 {
+            self.choices.push(Choice {
+                chosen: offered[index].clone(),
+                offered,
+            });
+        }
+        self.shown = None;
         self.line.truncate(keep);
         self.line.push_str(&text);
         Some(Fix { erase, text })
@@ -335,6 +382,36 @@ mod tests {
         assert_eq!(t.accept(0, &s).map(|f| f.text).as_deref(), Some("rrow "));
         // Right after accepting, the next word is offered.
         assert_eq!(t.suggestions(&s).first().map(String::as_str), Some("at"));
+    }
+
+    #[test]
+    fn taking_a_suggestion_counts_for_it_and_skipping_it_counts_against_it() {
+        let s = Settings::default();
+        let mut t = typing();
+        type_str(&mut t, "see you tom");
+        t.suggestions(&s);
+        t.accept(0, &s);
+        t.enter(true);
+        assert!(t.model().feedback("tomorrow") > 0.0);
+
+        let mut t = typing();
+        type_str(&mut t, "see you tom");
+        t.suggestions(&s);
+        type_str(&mut t, " ");
+        t.enter(true);
+        assert!(t.model().feedback("tomorrow") < 0.0);
+        assert!(t.model().feedback("tom") > 0.0);
+    }
+
+    #[test]
+    fn choices_are_not_recorded_when_learning_is_off() {
+        let s = Settings::default();
+        let mut t = typing();
+        type_str(&mut t, "see you tom");
+        t.suggestions(&s);
+        t.accept(0, &s);
+        t.enter(false);
+        assert_eq!(t.model().feedback("tomorrow"), 0.0);
     }
 
     #[test]
