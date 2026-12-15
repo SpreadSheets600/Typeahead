@@ -1019,6 +1019,8 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4716,6 +4718,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "typeahead"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "windows 0.62.2",
 ]
 
 [[package]]

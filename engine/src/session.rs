@@ -1,9 +1,11 @@
 use std::{collections::HashSet, path::Path};
 
 use crate::{
+    charlm::CharLm,
     edit,
     model::Model,
     model::Suggestion,
+    predict,
     spell::Speller,
     store::Store,
     tokenize::{is_word, tokenize},
@@ -26,6 +28,7 @@ enum Last {
 // shortcut: the cursor is always at the end of the text, add real cursor movement when the editor needs it.
 pub struct Session {
     model: Model,
+    lm: CharLm,
     store: Store,
     speller: Speller,
     known: HashSet<String>,
@@ -50,6 +53,7 @@ impl Session {
         Self {
             known: vocab.keys().cloned().collect(),
             speller: Speller::new(vocab),
+            lm: CharLm::bundled(),
             model,
             store,
             text: String::new(),
@@ -70,7 +74,7 @@ impl Session {
 
     pub fn suggestions(&self, k: usize) -> Vec<Suggestion> {
         let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
-        self.model.suggest(&self.text[line_start..], k)
+        predict::suggest(&self.model, &self.lm, &self.text[line_start..], k)
     }
 
     fn snapshot(&mut self) {

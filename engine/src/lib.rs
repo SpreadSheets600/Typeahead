@@ -1,7 +1,9 @@
 pub mod base;
+pub mod charlm;
 pub mod edit;
 pub mod markdown;
 pub mod model;
+pub mod predict;
 pub mod session;
 pub mod spell;
 pub mod store;
