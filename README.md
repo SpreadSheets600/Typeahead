@@ -5,8 +5,7 @@ Local, lightweight autocomplete and autocorrect that learns your writing style. 
 - `engine/` – n-gram model (generic English base + your own text), spell correction, undo, SQLite storage
 - `cli/` – `ac` command line tool
 - `desktop/` – GPUI editor window
-- `ghost/` – `typeahead.exe`, system-wide suggestion strip for Windows (tray app)
-- `settings/` – `typeahead-settings.exe`, the settings window (egui)
+- `ghost/` – `typeahead.exe`, the single Windows program: system-wide suggestion strip (tray app) and settings window
 - `train/` – Python/PyTorch training for the bundled character model (`engine/assets/charlm.bin`)
 
 ## Setup
@@ -40,12 +39,11 @@ The strip never takes focus from the app you are typing in. It uses the same dat
 It never reads password fields, and it learns from what you type only when Windows UI Automation confirms
 the field is not a password.
 
-Tray icon, then Settings opens `typeahead-settings.exe` (put it next to `typeahead.exe`): number of suggestions,
-letters before completing, next-word suggestions, text size, dark or light strip, learning on or off,
-programs to leave alone, and start with Windows. Settings live in `settings.json` beside the database and apply
-within a second. The settings window is its own crate (`settings/`, built with
-`cargo build --release --manifest-path settings/Cargo.toml`) because its UI library needs different dependency
-versions than the GPUI editor.
+Tray icon, then Settings opens the settings window (the same `typeahead.exe`, started with `--settings`, built with
+[GPUI Kit](https://gpui-kit.com)): number of suggestions, letters before completing, next-word suggestions, text size,
+dark or light strip, learning on or off, programs to leave alone, and start with Windows. Settings live in
+`settings.json` beside the database and apply within a second. The English base is built into the exe, so there is
+nothing to set up: download `typeahead.exe` from the Windows build and run it.
 
 ## Tests
 

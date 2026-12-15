@@ -326,12 +326,12 @@ unsafe fn tray_menu(hwnd: HWND) {
     }
 }
 
-/// The settings window is a separate program next to this one, so its UI toolkit never runs inside the keyboard hook's process.
+/// The settings window is this same program started with `--settings`, so its GPU resources live in a separate process.
 fn open_settings() {
-    let program = std::env::current_exe().map(|p| p.with_file_name("typeahead-settings.exe"));
-    match program.and_then(|p| std::process::Command::new(p).spawn()) {
-        Ok(_) => {}
-        Err(e) => super::message(&format!("Could not open settings: {e}")),
+    let started = std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).arg("--settings").spawn());
+    if let Err(e) = started {
+        super::message(&format!("Could not open settings: {e}"));
     }
 }
 

@@ -6,6 +6,9 @@ edition = "2024"
 [dependencies]
 engine = { path = "../engine" }
 
+[target.'cfg(windows)'.dependencies]
+gpui-kit = "1.0.0"
+
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
