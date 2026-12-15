@@ -14,6 +14,7 @@ def _env(name, default):
 # Size and schedule come from the environment so the same script runs locally or on Colab.
 CTX, DIM, LAYERS, HEADS = _env("CTX", 128), _env("DIM", 128), _env("LAYERS", 4), _env("HEADS", 4)
 BATCH, STEPS, LR = _env("BATCH", 128), _env("STEPS", 8000), _env("LR", 3e-3)
+WARMUP, COMPILE = _env("WARMUP", 500), _env("COMPILE", 0)
 CKPT = os.environ.get("CKPT", "charlm.pt")
 stoi = {c: i for i, c in enumerate(VOCAB)}
 
@@ -80,18 +81,18 @@ def batch(data: torch.Tensor, dev):
 
 
 @torch.no_grad()
-def evaluate(model, data, dev):
+def evaluate(model, data, dev, batches=20):
     model.eval()
     loss = acc = 0.0
 
-    for _ in range(20):
+    for _ in range(batches):
         x, y = batch(data, dev)
         logits = model(x)
         loss += (
             F.cross_entropy(logits.reshape(-1, logits.shape[-1]), y.reshape(-1)).item()
-            / 20
+            / batches
         )
-        acc += (logits.argmax(-1) == y).float().mean().item() / 20
+        acc += (logits.argmax(-1) == y).float().mean().item() / batches
 
     model.train()
     return loss, acc
@@ -105,13 +106,21 @@ if __name__ == "__main__":
 
     print("params:", sum(p.numel() for p in model.parameters()))
 
-    opt = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=0.01)
+    # Decay only the weight matrices: decaying norms, biases and embeddings hurts small models.
+    decay = [p for p in model.parameters() if p.dim() == 2 and p is not model.tok.weight and p is not model.pos.weight]
+    rest = [p for p in model.parameters() if all(p is not d for d in decay)]
+    opt = torch.optim.AdamW(
+        [{"params": decay, "weight_decay": 0.1}, {"params": rest, "weight_decay": 0.0}],
+        lr=LR,
+        betas=(0.9, 0.95),
+    )
+    run = torch.compile(model) if COMPILE else model
     start = time.time()
 
     for step in range(STEPS + 1):
         lr = (
             LR
-            * min(1, step / 200)
+            * min(1, step / WARMUP)
             * (0.5 * (1 + math.cos(math.pi * step / STEPS)) * 0.95 + 0.05)
         )
 
@@ -121,7 +130,7 @@ if __name__ == "__main__":
         x, y = batch(train, dev)
 
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits = model(x)
+            logits = run(x)
 
         loss = F.cross_entropy(
             logits.float().reshape(-1, logits.shape[-1]), y.reshape(-1)
@@ -141,4 +150,6 @@ if __name__ == "__main__":
                 flush=True,
             )
 
+    vl, va = evaluate(model, val, dev, batches=200)
+    print(f"final val {vl:.4f} acc {va:.4f}", flush=True)
     torch.save(model.state_dict(), CKPT)

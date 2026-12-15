@@ -90,9 +90,9 @@ Measured on the author's machine:
 | | |
 | --- | --- |
 | Engine memory with a real learned database | about 25 MB (was about 200 MB before word interning) |
-| Character model | 4.8M parameters, int8, 4.9 MB |
+| Character model | 4.0M parameters, 5 layers, int8, 4.1 MB |
 | Keystrokes saved on held-out personal notes | 26.2% (n-gram alone: 25.6%) |
-| Time per next-word suggestion | about 36 ms with AVX2 |
+| Time per next-word suggestion | about 25 ms with AVX2 |
 
 ## Project layout
 
@@ -121,6 +121,6 @@ Training a character model (needs a CUDA GPU, sizes come from the environment):
 ```sh
 cd train
 uv run python prep.py
-DIM=256 LAYERS=6 HEADS=8 STEPS=20000 uv run python train.py
-DIM=256 LAYERS=6 HEADS=8 uv run python export.py   # writes engine/assets/charlm.bin
+COMPILE=1 LR=2e-3 DIM=256 LAYERS=5 HEADS=8 STEPS=30000 uv run python train.py
+DIM=256 LAYERS=5 HEADS=8 uv run python export.py   # writes engine/assets/charlm.bin
 ```
