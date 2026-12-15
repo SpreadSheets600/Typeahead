@@ -10,6 +10,7 @@ use gpui_kit::{
     component::{
         ActiveTheme, IconName, Sizable as _, Theme,
         button::{Button, ButtonVariants as _},
+        group_box::GroupBoxVariant,
         h_flex,
         input::{Input, InputEvent, InputState},
         setting::{
@@ -619,6 +620,7 @@ impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Settings::new("typeahead-settings")
             .searchable(false)
+            .with_group_variant(GroupBoxVariant::Fill)
             .sidebar_width(px(210.0))
             .page(self.overview())
             .page(self.general())
@@ -629,19 +631,35 @@ impl Render for SettingsView {
     }
 }
 
-/// The quiet.md palette: warm near-black text, pale grey-green surfaces and one green accent.
-/// Dark mode keeps the stock surfaces and only takes the accent and rounding.
+/// The quiet.md look. Dark is the neutral grey of its settings screens (white-ish accent, filled cards, a pill on the
+/// current page); light keeps the site's pale grey-green with one green accent.
 fn quiet_theme(cx: &mut App) {
     let color = |hex: u32| -> Hsla { rgb(hex).into() };
     Theme::update(cx, |theme| {
+        let dark = theme.mode.is_dark();
         let c = &mut theme.colors;
-        c.primary = color(0x2f7d4f);
-        c.primary_hover = color(0x23663d);
-        c.primary_active = color(0x23663d);
-        c.primary_foreground = color(0xffffff);
-        c.ring = color(0x2f7d4f);
-        if !theme.mode.is_dark() {
-            let c = &mut theme.colors;
+        if dark {
+            c.background = color(0x1f2021);
+            c.foreground = color(0xe8e8e8);
+            c.muted_foreground = color(0x8f9091);
+            c.border = color(0x2e2f30);
+            c.input = color(0x2e2f30);
+            c.group_box = color(0x262728);
+            c.sidebar = color(0x1f2021);
+            c.sidebar_border = color(0x1f2021);
+            c.sidebar_accent = color(0x2b2c2d);
+            c.sidebar_accent_foreground = color(0xe8e8e8);
+            c.primary = color(0xe8e8e8);
+            c.primary_hover = color(0xffffff);
+            c.primary_active = color(0xcfcfcf);
+            c.primary_foreground = color(0x1f2021);
+            c.ring = color(0x5a5b5c);
+        } else {
+            c.primary = color(0x2f7d4f);
+            c.primary_hover = color(0x23663d);
+            c.primary_active = color(0x23663d);
+            c.primary_foreground = color(0xffffff);
+            c.ring = color(0x2f7d4f);
             c.background = color(0xf3f3f2);
             c.foreground = color(0x1d211f);
             c.muted_foreground = color(0x4a514d);
@@ -653,8 +671,8 @@ fn quiet_theme(cx: &mut App) {
             c.sidebar_accent = color(0xe4f7c6);
             c.sidebar_accent_foreground = color(0x1d211f);
         }
-        theme.radius = px(10.0);
-        theme.radius_lg = px(14.0);
+        theme.radius = px(8.0);
+        theme.radius_lg = px(12.0);
     });
 }
 
