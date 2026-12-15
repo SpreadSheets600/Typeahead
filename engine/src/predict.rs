@@ -8,7 +8,7 @@ use crate::{
 const POOL: usize = 12;
 /// Weight of the n-gram log-score against the character model's log-probability, tuned with `examples/eval.rs`:
 /// higher favors your own phrasing (technical notes), lower favors general English.
-pub const NGRAM_WEIGHT: f64 = 2.0;
+pub const NGRAM_WEIGHT: f64 = 3.0;
 
 pub fn typed_prefix(before: &str) -> &str {
     let start = before
