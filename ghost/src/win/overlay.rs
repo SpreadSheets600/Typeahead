@@ -32,7 +32,10 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-use super::hooks::{Event, PAUSED, send};
+use super::{
+    anchor::Place,
+    hooks::{Event, PAUSED, send},
+};
 
 const WM_STRIP: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
@@ -41,14 +44,16 @@ const PAD_X: i32 = 16;
 const PAD_Y: i32 = 9;
 const GAP_ABOVE_TASKBAR: i32 = 14;
 const GAP_ABOVE_TEXT: i32 = 6;
+/// With no caret known, the strip sits this far above the window's bottom edge: just above a chat app's input box.
+const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
 
 pub struct Strip {
     pub words: Vec<String>,
     /// The half-typed word, shown in front of the suggestions so you don't have to look back at the text box.
     pub typed: String,
-    /// Where the strip goes (its bottom-left sits just above this point); None docks it above the taskbar.
-    pub anchor: Option<(i32, i32)>,
+    /// Where the strip goes; None docks it above the taskbar.
+    pub place: Option<Place>,
     /// Font height in pixels.
     pub text_size: u32,
     pub dark: bool,
@@ -207,11 +212,21 @@ unsafe fn update(hwnd: HWND) {
         let screen = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(screen, &mut monitor);
         let work = monitor.rcWork;
-        // Just above the text being typed when we know where it is (and there is room), else centered above the taskbar.
-        let (x, y) = match shown.strip.anchor {
-            Some((ax, top)) if top - height - GAP_ABOVE_TEXT >= work.top => (
-                ax.clamp(work.left, (work.right - width).max(work.left)),
-                top - height - GAP_ABOVE_TEXT,
+        // Just above the text being typed when we know where it is (and there is room), else near the bottom of
+        // the window being typed in, else centered above the taskbar.
+        let fit_x = |x: i32| x.clamp(work.left, (work.right - width).max(work.left));
+        let (x, y) = match shown.strip.place {
+            Some(Place::Above { x, top }) if top - height - GAP_ABOVE_TEXT >= work.top => {
+                (fit_x(x), top - height - GAP_ABOVE_TEXT)
+            }
+            Some(Place::Window {
+                left,
+                right,
+                bottom,
+            }) => (
+                fit_x(left + (right - left - width) / 2),
+                (bottom - height - GAP_ABOVE_WINDOW_BOTTOM)
+                    .min(work.bottom - height - GAP_ABOVE_TASKBAR),
             ),
             _ => (
                 work.left + (work.right - work.left - width) / 2,
