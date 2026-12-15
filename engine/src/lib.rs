@@ -73,6 +73,16 @@ mod tests {
     }
 
     #[test]
+    fn three_words_of_context_beat_two() {
+        let mut m = Model::default();
+        m.learn("alpha beta gamma delta");
+        m.learn("one beta gamma epsilon");
+        m.learn("two beta gamma epsilon");
+        assert_eq!(m.suggest("alpha beta gamma ", 1)[0].text, "delta");
+        assert_eq!(m.suggest("zzz beta gamma ", 1)[0].text, "epsilon");
+    }
+
+    #[test]
     fn recently_used_words_complete_first() {
         let mut m = Model::default();
         for line in ["kayak trips", "my kayak", "old kayak", "kayak club"] {
