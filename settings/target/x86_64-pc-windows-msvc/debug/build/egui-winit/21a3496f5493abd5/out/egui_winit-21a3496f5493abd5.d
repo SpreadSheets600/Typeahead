@@ -1,0 +1,9 @@
+/home/sheets/Projects/autocomplete-ui/settings/target/x86_64-pc-windows-msvc/debug/build/egui-winit/21a3496f5493abd5/out/egui_winit-21a3496f5493abd5.d: /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/lib.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/clipboard.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/dropped_file.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/safe_area.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/window_settings.rs
+
+/home/sheets/Projects/autocomplete-ui/settings/target/x86_64-pc-windows-msvc/debug/build/egui-winit/21a3496f5493abd5/out/libegui_winit-21a3496f5493abd5.rmeta: /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/lib.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/clipboard.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/dropped_file.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/safe_area.rs /home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/window_settings.rs
+
+/home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/lib.rs:
+/home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/clipboard.rs:
+/home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/dropped_file.rs:
+/home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/safe_area.rs:
+/home/sheets/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/egui-winit-0.38.0/src/window_settings.rs:

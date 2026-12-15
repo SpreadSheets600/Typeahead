@@ -44,15 +44,15 @@ pub fn run() {
         let model = store.load().map_err(|e| e.to_string())?;
         Ok((store, model))
     });
-    let (store, model) = match loaded {
+    let (mut store, mut model) = match loaded {
         Ok(v) => v,
         Err(e) => return message(&format!("Could not open the language data: {e}")),
     };
     if model.vocab().len() < 1000 {
-        message(
-            "No language data found yet, so there is nothing to suggest.\n\n\
-             Run ac.exe base count_1w.txt count_2w.txt, then ac.exe learn <your notes>, and start Typeahead again.",
-        );
+        engine::base::seed_bundled(&mut model);
+        if let Err(e) = store.save_base(&model) {
+            return message(&format!("Could not save the language data: {e}"));
+        }
     }
 
     unsafe {

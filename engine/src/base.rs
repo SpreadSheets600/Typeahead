@@ -19,6 +19,15 @@ fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
     })
 }
 
+/// Seeds a model with the generic English bundled into the binary (the 18k most common words and their likeliest followers).
+pub fn seed_bundled(model: &mut Model) {
+    seed(
+        model,
+        include_str!("../assets/base_1w.txt"),
+        include_str!("../assets/base_2w.txt"),
+    );
+}
+
 /// Seeds a model with generic English from word-count lists ("word\tcount" and "w1 w2\tcount", most frequent first).
 /// Your own typing outweighs it quickly, but it fills in everything you haven't typed yet. Re-seeding replaces it.
 pub fn seed(model: &mut Model, unigrams: &str, bigrams: &str) {
