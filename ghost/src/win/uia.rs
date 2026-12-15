@@ -2,15 +2,21 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::{
-    System::{
-        Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx},
-        Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
+use windows::{
+    Win32::{
+        System::{
+            Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            },
+            Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound},
+        },
+        UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+            IUIAutomationTextPattern2, IUIAutomationTextRange, TextPatternRangeEndpoint_Start,
+            TextUnit_Character, UIA_TextPattern2Id, UIA_TextPatternId,
+        },
     },
-    UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextRange,
-        TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId,
-    },
+    core::BOOL,
 };
 
 pub struct Uia(IUIAutomation);
@@ -90,18 +96,33 @@ impl Uia {
         }
     }
 
-    /// The right edge of the character before the caret, in the focused text control.
-    pub fn caret(&self) -> Option<Rect> {
+    /// The caret as a text range: TextPattern2 knows it directly (Edge, Word, newer apps), older apps expose it as the selection.
+    fn caret_range(focused: &IUIAutomationElement) -> Option<IUIAutomationTextRange> {
         unsafe {
-            let focused = self.0.GetFocusedElement().ok()?;
+            if let Ok(pattern) =
+                focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+            {
+                let mut active = BOOL::default();
+                if let Ok(range) = pattern.GetCaretRange(&mut active) {
+                    return Some(range);
+                }
+            }
             let pattern: IUIAutomationTextPattern =
                 focused.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
             let selection = pattern.GetSelection().ok()?;
             if selection.Length().ok()? < 1 {
                 return None;
             }
+            selection.GetElement(0).ok()
+        }
+    }
+
+    /// The right edge of the character before the caret, in the focused text control.
+    pub fn caret(&self) -> Option<Rect> {
+        unsafe {
+            let focused = self.0.GetFocusedElement().ok()?;
             // A collapsed caret has no rectangle of its own, so measure the character just before it.
-            let before = selection.GetElement(0).ok()?.Clone().ok()?;
+            let before = Self::caret_range(&focused)?.Clone().ok()?;
             before
                 .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)
                 .ok()?;

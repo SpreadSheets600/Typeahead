@@ -196,7 +196,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         let strip = (!words.is_empty()).then(|| Strip {
             words,
             typed: typing.typed_word().to_string(),
-            anchor: anchor::locate(uia.as_ref()).map(|a| (a.x, a.top)),
+            place: anchor::locate(uia.as_ref()),
             text_size: settings.text_size,
             dark: settings.dark,
         });
