@@ -126,6 +126,27 @@ mod tests {
     }
 
     #[test]
+    fn taken_and_skipped_suggestions_move_the_ranking_and_are_saved() {
+        let lm = charlm::CharLm::bundled();
+        let offered = ["projects".to_string(), "project".to_string()];
+        let path = std::env::temp_dir().join(format!("ac-fb-{}.db", std::process::id()));
+        let mut store = Store::open(&path).unwrap();
+        for want in ["project", "projects"] {
+            let mut m = Model::default();
+            m.learn("the projects");
+            m.learn("the project");
+            for _ in 0..40 {
+                m.record_choice(&offered, want);
+            }
+            assert_eq!(predict::suggest(&m, &lm, "the proj", 1)[0].text, want);
+            store.save(&m).unwrap();
+            let loaded = store.load().unwrap();
+            assert_eq!(predict::suggest(&loaded, &lm, "the proj", 1)[0].text, want);
+        }
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
     fn accept_replaces_partial_word_or_appends() {
         assert_eq!(edit::accept("see you tom", "tomorrow"), "see you tomorrow ");
         assert_eq!(edit::accept("see you ", "soon"), "see you soon ");

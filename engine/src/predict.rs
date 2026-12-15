@@ -12,6 +12,8 @@ pub const NGRAM_WEIGHT: f64 = 3.0;
 
 /// Weight of your own usage share among words with the typed prefix (`prog` -> `projects` if that's what you write).
 const HABIT_WEIGHT: f64 = 5.0;
+/// Weight of how often a word's suggestions were taken (+) or skipped (-), from -1 to 1.
+const FEEDBACK_WEIGHT: f64 = 3.0;
 /// Share assumed for words you have never typed, so unfamiliar words are demoted but not excluded.
 const HABIT_FLOOR: f64 = 0.05;
 
@@ -49,7 +51,10 @@ pub fn suggest_with(
             let lm_score = f64::from(ctx.score(&format!("{rest}{end}")));
             let habit = habits.get(&text.to_lowercase()).copied().unwrap_or(0.0);
             Suggestion {
-                score: ngram_weight * n.ln() + lm_score + HABIT_WEIGHT * (habit + HABIT_FLOOR).ln(),
+                score: ngram_weight * n.ln()
+                    + lm_score
+                    + HABIT_WEIGHT * (habit + HABIT_FLOOR).ln()
+                    + FEEDBACK_WEIGHT * model.feedback(&text),
                 text,
             }
         })
