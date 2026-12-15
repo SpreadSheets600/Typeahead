@@ -225,7 +225,7 @@ pub fn run() {
                 startup: Rc::new(Cell::new(starts_with_windows())),
             };
             gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| view)).detach_and_log_err(cx);
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
