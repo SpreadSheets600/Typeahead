@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::tokenize::{BOS, is_word, tokenize, with_boundaries};
 
@@ -11,6 +11,13 @@ const GROWTH: f64 = 1.007;
 const RESCALE_AT: f64 = 1e30;
 /// Pseudo-evidence (in units of one recent sighting) that the context is new, so one sighting isn't certainty.
 const SMOOTH: f64 = 3.0;
+
+/// How many recently typed words the completion cache remembers.
+const RECENT: usize = 300;
+/// Boost for the word typed last; each word further back counts `CACHE_DECAY` times the one after it, so the boost
+/// fades over a few dozen words.
+const CACHE_WEIGHT: f64 = 0.3;
+const CACHE_DECAY: f64 = 0.95;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Suggestion {
@@ -92,6 +99,9 @@ pub struct Model {
     /// Generic English. Never decays: it always counts as `base * inc`, i.e. like recent evidence.
     base: HashMap<u64, Ctx>,
     inc: f64,
+    /// Words typed lately (surface forms, newest last), so names and jargon from this document complete quickly.
+    /// Not persisted: it describes this session, not your habits.
+    recent: VecDeque<u32>,
 }
 
 impl Default for Model {
@@ -107,6 +117,7 @@ impl Model {
             ctxs: HashMap::new(),
             base: HashMap::new(),
             inc,
+            recent: VecDeque::new(),
         }
     }
 
@@ -130,6 +141,12 @@ impl Model {
         for i in 1..seq.len() {
             if seq[i] == BOS {
                 continue;
+            }
+            if is_word(&seq[i]) {
+                self.recent.push_back(surface[i]);
+                if self.recent.len() > RECENT {
+                    self.recent.pop_front();
+                }
             }
             for n in 0..=MAX_CTX.min(i) {
                 let c = self.ctxs.entry(key(&lower[i - n..i])).or_default();
@@ -209,12 +226,21 @@ impl Model {
                 }
             }
         }
+        let mut unseen: HashMap<String, f64> = HashMap::new();
+        if !prefix.is_empty() {
+            self.add_recent(&tokens, &prefix, &mut scores, &mut unseen);
+        }
         let mut out: Vec<Suggestion> = scores
             .into_iter()
             .map(|(id, score)| Suggestion {
                 text: self.words.text[id as usize].clone(),
                 score,
             })
+            .chain(
+                unseen
+                    .into_iter()
+                    .map(|(text, score)| Suggestion { text, score }),
+            )
             .collect();
         out.sort_by(|a, b| {
             b.score
@@ -223,6 +249,39 @@ impl Model {
         });
         out.truncate(k);
         out
+    }
+
+    /// Boosts words used lately that continue `prefix`: first those in the line being typed (`line`, not learned yet,
+    /// so possibly unknown to the model and returned in `unseen`), then those in the recent-words cache.
+    fn add_recent(
+        &self,
+        line: &[String],
+        prefix: &str,
+        scores: &mut HashMap<u32, f64>,
+        unseen: &mut HashMap<String, f64>,
+    ) {
+        let in_line = line
+            .iter()
+            .rev()
+            .filter(|w| is_word(w))
+            .map(|w| (self.words.get(w), w.as_str()));
+        let cached = self
+            .recent
+            .iter()
+            .rev()
+            .map(|&id| (Some(id), self.words.text[id as usize].as_str()));
+        let mut seen = HashSet::new();
+        for (age, (id, text)) in in_line.chain(cached).enumerate() {
+            let lower = text.to_lowercase();
+            if !lower.starts_with(prefix) || lower == prefix || !seen.insert(lower) {
+                continue;
+            }
+            let boost = CACHE_WEIGHT * CACHE_DECAY.powi(age as i32);
+            match id {
+                Some(id) => *scores.entry(id).or_default() += boost,
+                None => *unseen.entry(text.to_string()).or_default() += boost,
+            }
+        }
     }
 
     /// Of the words you have typed that start with `prefix`, the share of your usage each one has (sums to 1).
