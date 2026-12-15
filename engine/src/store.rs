@@ -51,6 +51,14 @@ impl Store {
         Ok(model)
     }
 
+    /// How many different words (and punctuation marks) you have taught it.
+    pub fn personal_word_count(&self) -> rusqlite::Result<usize> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM ngrams WHERE ctx = ''", [], |r| {
+                r.get(0)
+            })
+    }
+
     fn for_each_row(
         &self,
         table: &str,
