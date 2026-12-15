@@ -1,5 +1,6 @@
 pub mod base;
 pub mod charlm;
+pub mod dictionary;
 pub mod edit;
 pub mod markdown;
 pub mod model;
@@ -180,5 +181,37 @@ mod tests {
             tokenize::tokenize("I'll go, don't."),
             ["I'll", "go", ",", "don't", "."]
         );
+    }
+
+    #[test]
+    fn confident_correction_only_fixes_clear_slips() {
+        let vocab = [
+            ("because", 100.0),
+            ("cart", 10.0),
+            ("care", 9.0),
+            ("kind", 50.0),
+        ]
+        .into_iter()
+        .map(|(w, n)| (w.to_string(), n))
+        .collect();
+        let speller = Speller::new(vocab);
+        assert_eq!(
+            speller.correct_confident("becaus").as_deref(),
+            Some("because")
+        );
+        assert_eq!(
+            speller.correct_confident("Becaus"),
+            None,
+            "names are left alone"
+        );
+        assert_eq!(
+            speller.correct_confident("carq"),
+            None,
+            "two equally likely fixes"
+        );
+        assert_eq!(speller.correct_confident("kind"), None, "known words stay");
+        assert_eq!(speller.correct_confident("korbo"), None, "no near word");
+        assert_eq!(speller.correct_confident("dont").as_deref(), Some("don't"));
+        assert_eq!(speller.correct_confident("Cna").as_deref(), Some("Can"));
     }
 }

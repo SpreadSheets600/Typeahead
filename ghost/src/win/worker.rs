@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engine::{Model, Store, settings::Settings};
+use engine::{Model, Store, dictionary::Dictionary, settings::Settings};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND},
@@ -17,7 +17,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-                SendInput, VIRTUAL_KEY,
+                SendInput, VIRTUAL_KEY, VK_BACK,
             },
             WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
         },
@@ -63,24 +63,40 @@ fn process_name(window: HWND) -> Option<String> {
     }
 }
 
-/// Types `text` into the focused app as Unicode input. The hook ignores these (they are flagged as injected).
-fn type_text(text: &str) {
+fn key(
+    vk: VIRTUAL_KEY,
+    scan: u16,
+    flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS,
+) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Deletes `erase` characters before the caret, then types `text` into the focused app as Unicode input.
+/// The hook ignores these keys (they are flagged as injected).
+fn replace_text(erase: usize, text: &str) {
     let mut inputs = Vec::new();
+    for _ in 0..erase {
+        inputs.push(key(VK_BACK, 0, Default::default()));
+        inputs.push(key(VK_BACK, 0, KEYEVENTF_KEYUP));
+    }
     for unit in text.encode_utf16() {
-        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
-            inputs.push(INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(0),
-                        wScan: unit,
-                        dwFlags: flags,
-                        time: 0,
-                        dwExtraInfo: 0,
-                    },
-                },
-            });
-        }
+        inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
+        inputs.push(key(
+            VIRTUAL_KEY(0),
+            unit,
+            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+        ));
     }
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
@@ -96,7 +112,9 @@ fn save(store: &mut Store, model: &Model) {
 /// Consumes keyboard events, keeps track of what is being typed and drives the suggestion strip.
 pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Store) {
     let uia = Uia::new();
-    let mut typing = Typing::new(model);
+    let dictionary =
+        Dictionary::load().expect("the data folder exists: the database opened from it");
+    let mut typing = Typing::new(model, dictionary);
     let mut settings = Settings::load();
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
@@ -133,9 +151,18 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 }
                 if !suppressed && !idle {
                     typing.push(c);
+                    if settings.autocorrect
+                        && let Some(fix) = typing.autocorrect()
+                    {
+                        replace_text(fix.erase, &fix.text);
+                    }
                 }
             }
-            Event::Backspace => typing.backspace(),
+            Event::Backspace => {
+                if let Some(undo) = typing.backspace() {
+                    replace_text(undo.erase, &undo.text);
+                }
+            }
             Event::Enter => {
                 let learn = learn_ok && !suppressed && !idle && settings.learn;
                 typing.enter(learn);
@@ -152,7 +179,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             }
             Event::Pick(index) => {
                 if let Some(text) = typing.accept(index, &settings) {
-                    type_text(&text);
+                    replace_text(0, &text);
                 }
             }
             Event::Quit => {}

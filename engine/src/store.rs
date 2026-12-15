@@ -61,11 +61,7 @@ impl Store {
             .prepare(&format!("SELECT ctx, next, count FROM {table}"))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            f(
-                r.get_ref(0)?.as_str()?,
-                r.get_ref(1)?.as_str()?,
-                r.get(2)?,
-            );
+            f(r.get_ref(0)?.as_str()?, r.get_ref(1)?.as_str()?, r.get(2)?);
         }
         Ok(())
     }

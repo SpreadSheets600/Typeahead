@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::Command, rc::Rc};
 
-use engine::settings::Settings as Prefs;
+use engine::{dictionary::Dictionary, settings::Settings as Prefs};
 use gpui_kit::{
     component::setting::{
         NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
@@ -37,7 +37,15 @@ fn set_start_with_windows(on: bool) -> bool {
     };
     let value = format!("\"{}\"", exe.display());
     reg(&[
-        "add", RUN_KEY, "/v", "Typeahead", "/t", "REG_SZ", "/d", &value, "/f",
+        "add",
+        RUN_KEY,
+        "/v",
+        "Typeahead",
+        "/t",
+        "REG_SZ",
+        "/d",
+        &value,
+        "/f",
     ])
 }
 
@@ -47,7 +55,11 @@ fn save(prefs: &Shared) {
     }
 }
 
-fn switch(prefs: &Shared, get: fn(&Prefs) -> bool, set: fn(&mut Prefs, bool)) -> SettingField<bool> {
+fn switch(
+    prefs: &Shared,
+    get: fn(&Prefs) -> bool,
+    set: fn(&mut Prefs, bool),
+) -> SettingField<bool> {
     let (read, write) = (prefs.clone(), prefs.clone());
     SettingField::switch(
         move |_| get(&read.borrow()),
@@ -82,6 +94,7 @@ fn number(
 
 struct SettingsView {
     prefs: Shared,
+    dictionary: Rc<RefCell<Dictionary>>,
     startup: Rc<Cell<bool>>,
 }
 
@@ -163,6 +176,41 @@ impl SettingsView {
         )
     }
 
+    fn autocorrect(&self) -> SettingPage {
+        let (read, write) = (self.dictionary.clone(), self.dictionary.clone());
+        SettingPage::new("Autocorrect")
+            .group(
+                SettingGroup::new()
+                    .title("Corrections")
+                    .item(
+                        SettingItem::new(
+                            "Fix typos when I finish a word",
+                            switch(&self.prefs, |p| p.autocorrect, |p, v| p.autocorrect = v),
+                        )
+                        .description(
+                            "Only clear slips like cna and dont. Backspace right after a fix undoes it and the word is never fixed again.",
+                        ),
+                    ),
+            )
+            .group(
+                SettingGroup::new().title("My words").item(
+                    SettingItem::new(
+                        "Never change these words",
+                        SettingField::input(
+                            move |_| read.borrow().words().join(", ").into(),
+                            move |text: SharedString, _| {
+                                let words = text.split(',').map(str::to_string);
+                                if let Err(e) = write.borrow_mut().replace(words) {
+                                    eprintln!("could not save the dictionary: {e}");
+                                }
+                            },
+                        ),
+                    )
+                    .description("Slang, names or Bengali written in English, separated by commas. Words you undo are added here."),
+                ),
+            )
+    }
+
     fn privacy(&self) -> SettingPage {
         let (read, write) = (self.prefs.clone(), self.prefs.clone());
         SettingPage::new("Privacy").group(
@@ -187,7 +235,9 @@ impl SettingsView {
                             },
                         ),
                     )
-                    .description("Program names separated by commas, for example keepass.exe, bank.exe"),
+                    .description(
+                        "Program names separated by commas, for example keepass.exe, bank.exe",
+                    ),
                 ),
         )
     }
@@ -199,6 +249,7 @@ impl Render for SettingsView {
             .searchable(false)
             .page(self.general())
             .page(self.suggestions())
+            .page(self.autocorrect())
             .page(self.privacy())
     }
 }
@@ -222,6 +273,9 @@ pub fn run() {
             };
             let view = SettingsView {
                 prefs: Rc::new(RefCell::new(Prefs::load())),
+                dictionary: Rc::new(RefCell::new(
+                    Dictionary::load().expect("the data folder exists"),
+                )),
                 startup: Rc::new(Cell::new(starts_with_windows())),
             };
             gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| view)).detach_and_log_err(cx);
