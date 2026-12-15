@@ -1,8 +1,16 @@
 use crate::{
     charlm::CharLm,
     model::{Model, Suggestion},
+    spell::Speller,
     tokenize::is_word,
 };
+
+/// Autocorrect on a finished word that has several equally plausible fixes: the language model must prefer the best one
+/// over the runner-up by this many nats (a factor of ~1.35) or the word is left alone. Measured with the bundled model:
+/// "workds" after a few words of context prefers "words" over "works" by 0.7 to 3 nats, with only "small " it is a toss-up.
+const CONTEXT_MARGIN: f32 = 0.3;
+/// Spelling fixes are only offered for words at least this long, so short words and names don't fill the strip with noise.
+pub const MIN_OFFER_LEN: usize = 4;
 
 /// How many n-gram candidates the character model re-ranks.
 const POOL: usize = 12;
@@ -66,4 +74,38 @@ pub fn suggest_with(
     });
     out.truncate(k);
     out
+}
+
+/// Candidate spellings of `word`, best in the context of the text before it (`left`) first.
+pub fn ranked_spellings(
+    speller: &Speller,
+    lm: &CharLm,
+    word: &str,
+    left: &str,
+    max_dist: usize,
+    limit: usize,
+) -> Vec<(String, f32)> {
+    let context = lm.context(left);
+    let mut ranked: Vec<(String, f32)> = speller
+        .candidates(word, max_dist, limit)
+        .into_iter()
+        .map(|c| {
+            let score = context.score(&format!("{c} "));
+            (c, score)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked
+}
+
+/// When a finished unknown word has several one-edit fixes, the one the surrounding words clearly prefer.
+pub fn best_in_context(speller: &Speller, lm: &CharLm, word: &str, left: &str) -> Option<String> {
+    let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+    if word.chars().count() < MIN_OFFER_LEN || !plain || speller.knows(word) {
+        return None;
+    }
+    match ranked_spellings(speller, lm, word, left, 1, 6).as_slice() {
+        [(best, a), (_, b), ..] if a - b >= CONTEXT_MARGIN => Some(best.clone()),
+        _ => None,
+    }
 }

@@ -130,15 +130,22 @@ impl Speller {
             .collect()
     }
 
+    /// The fix for a well-known slip (`cna`, `dont`); these win over anything the vocabulary or context suggests.
+    pub fn slip(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        let (_, fix) = TYPOS.iter().find(|(typo, _)| *typo == lower)?;
+        let fixed = match_case(word, fix);
+        (fixed != word).then_some(fixed)
+    }
+
     /// A correction only when it is safe: a known slip (`cna`), or a word of 4+ letters that is one edit away from exactly one
     /// clearly more common word with the same first letter. Capitalised words (names) and words with digits or inner capitals
     /// are left alone, and so is anything the vocabulary already contains, which is how your own words and slang survive.
     pub fn correct_confident(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
         // The slip list wins over the vocabulary: "dont" and "thats" are frequent words there, but not what was meant.
-        if let Some((_, fix)) = TYPOS.iter().find(|(typo, _)| *typo == lower) {
-            let fixed = match_case(word, fix);
-            return (fixed != word).then_some(fixed);
+        if TYPOS.iter().any(|(typo, _)| *typo == lower) {
+            return self.slip(word);
         }
         if lower.chars().count() < 3 || self.vocab.contains_key(&lower) {
             return None;

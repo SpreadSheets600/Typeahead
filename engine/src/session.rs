@@ -121,7 +121,9 @@ impl Session {
         if skip {
             return false;
         }
-        let Some(fixed) = self.speller.correct(word) else {
+        let fixed = predict::best_in_context(&self.speller, &self.lm, word, before)
+            .or_else(|| self.speller.correct(word));
+        let Some(fixed) = fixed else {
             return false;
         };
         self.snapshot();
