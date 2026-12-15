@@ -225,6 +225,23 @@ impl Model {
         out
     }
 
+    /// Of the words you have typed that start with `prefix`, the share of your usage each one has (sums to 1).
+    pub fn habit_shares(&self, prefix: &str) -> HashMap<String, f64> {
+        let mut shares: HashMap<String, f64> = HashMap::new();
+        if prefix.is_empty() {
+            return shares;
+        }
+        for &(w, n) in self.ctxs.get(&0).into_iter().flat_map(|c| &c.next) {
+            let lower = &self.words.text[self.words.lower[w as usize] as usize];
+            if lower.starts_with(prefix) {
+                *shares.entry(lower.clone()).or_default() += f64::from(n);
+            }
+        }
+        let total: f64 = shares.values().sum();
+        shares.values_mut().for_each(|v| *v /= total);
+        shares
+    }
+
     /// Known words (lowercased) with their weights, for spell checking.
     pub fn vocab(&self) -> HashMap<String, f64> {
         let mut v: HashMap<String, f64> = HashMap::new();

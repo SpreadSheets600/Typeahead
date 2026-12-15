@@ -54,6 +54,25 @@ mod tests {
     }
 
     #[test]
+    fn completion_follows_your_usual_form() {
+        let lm = charlm::CharLm::bundled();
+        let mut m = Model::default();
+        for line in [
+            "old projects",
+            "new projects",
+            "my projects",
+            "two projects",
+            "ship projects",
+        ] {
+            m.learn(line);
+        }
+        m.learn("the project");
+        m.learn("the projects");
+        // Context alone is a tie; your overall habit decides.
+        assert_eq!(predict::suggest(&m, &lm, "the proj", 1)[0].text, "projects");
+    }
+
+    #[test]
     fn corrects_typos_and_leaves_known_words() {
         let sp = Speller::new(trained().vocab());
         assert_eq!(sp.correct("tomorow").as_deref(), Some("tomorrow"));

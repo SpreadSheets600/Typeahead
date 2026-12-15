@@ -10,6 +10,11 @@ const POOL: usize = 12;
 /// higher favors your own phrasing (technical notes), lower favors general English.
 pub const NGRAM_WEIGHT: f64 = 3.0;
 
+/// Weight of your own usage share among words with the typed prefix (`prog` -> `projects` if that's what you write).
+const HABIT_WEIGHT: f64 = 5.0;
+/// Share assumed for words you have never typed, so unfamiliar words are demoted but not excluded.
+const HABIT_FLOOR: f64 = 0.05;
+
 pub fn typed_prefix(before: &str) -> &str {
     let start = before
         .rfind(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -33,6 +38,7 @@ pub fn suggest_with(
 ) -> Vec<Suggestion> {
     let prefix = typed_prefix(before);
     let ctx = lm.context(before);
+    let habits = model.habit_shares(&prefix.to_lowercase());
 
     let mut out: Vec<Suggestion> = model
         .suggest(before, POOL)
@@ -41,8 +47,9 @@ pub fn suggest_with(
             let rest: String = text.chars().skip(prefix.chars().count()).collect();
             let end = if is_word(&text) { " " } else { "" };
             let lm_score = f64::from(ctx.score(&format!("{rest}{end}")));
+            let habit = habits.get(&text.to_lowercase()).copied().unwrap_or(0.0);
             Suggestion {
-                score: ngram_weight * n.ln() + lm_score,
+                score: ngram_weight * n.ln() + lm_score + HABIT_WEIGHT * (habit + HABIT_FLOOR).ln(),
                 text,
             }
         })
