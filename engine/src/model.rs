@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::tokenize::{BOS, is_word, tokenize, with_boundaries};
 
-/// Context lengths 0..=2, i.e. unigram, bigram, trigram predictions.
-pub const MAX_CTX: usize = 2;
-const WEIGHTS: [f64; MAX_CTX + 1] = [0.1, 0.3, 0.6];
+/// Context lengths 0..=3, i.e. unigram up to 4-gram predictions.
+pub const MAX_CTX: usize = 3;
+const WEIGHTS: [f64; MAX_CTX + 1] = [0.1, 0.3, 0.6, 1.0];
 /// Each learn() call makes new evidence worth this much more than the previous call's (half-life ~100 calls).
 /// Per call, not per token, so bulk-importing old notes doesn't make the early ones count as ancient.
 const GROWTH: f64 = 1.007;
@@ -72,32 +72,32 @@ impl Ctx {
     }
 }
 
-/// One to three lowercase word ids packed into a key (0 means the empty context).
-fn key(ctx: &[u32]) -> u64 {
-    match ctx {
-        [] => 0,
-        [a] => u64::from(a + 1),
-        [a, b] => (u64::from(a + 1) << 32) | u64::from(b + 1),
-        _ => unreachable!("contexts have at most {MAX_CTX} words"),
-    }
+/// Up to `MAX_CTX` lowercase word ids packed into a key (0 means the empty context).
+fn key(ctx: &[u32]) -> u128 {
+    assert!(
+        ctx.len() <= MAX_CTX,
+        "contexts have at most {MAX_CTX} words"
+    );
+    ctx.iter().fold(0, |k, &id| (k << 32) | u128::from(id + 1))
 }
 
-fn unkey(key: u64) -> Vec<u32> {
-    let (hi, lo) = ((key >> 32) as u32, key as u32);
-    match (hi, lo) {
-        (0, 0) => vec![],
-        (0, lo) => vec![lo - 1],
-        (hi, lo) => vec![hi - 1, lo - 1],
+fn unkey(mut key: u128) -> Vec<u32> {
+    let mut ids = Vec::new();
+    while key != 0 {
+        ids.push((key & u128::from(u32::MAX)) as u32 - 1);
+        key >>= 32;
     }
+    ids.reverse();
+    ids
 }
 
 /// Personal n-gram model. Contexts are lowercased; predictions keep the surface form you typed,
 /// which is how capitalization and punctuation habits are learned.
 pub struct Model {
     words: Words,
-    ctxs: HashMap<u64, Ctx>,
+    ctxs: HashMap<u128, Ctx>,
     /// Generic English. Never decays: it always counts as `base * inc`, i.e. like recent evidence.
-    base: HashMap<u64, Ctx>,
+    base: HashMap<u128, Ctx>,
     inc: f64,
     /// Words typed lately (surface forms, newest last), so names and jargon from this document complete quickly.
     /// Not persisted: it describes this session, not your habits.
@@ -317,7 +317,7 @@ impl Model {
 
     fn dump<'a>(
         &'a self,
-        layer: &'a HashMap<u64, Ctx>,
+        layer: &'a HashMap<u128, Ctx>,
     ) -> impl Iterator<Item = (String, String, f64)> + 'a {
         layer.iter().flat_map(move |(&k, c)| {
             let ctx = unkey(k)
