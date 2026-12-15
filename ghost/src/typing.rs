@@ -11,6 +11,12 @@ use engine::{
 /// A next-word guess (nothing typed yet) is only shown when the n-gram model is this sure of it.
 const NEXT_WORD_CONFIDENCE: f64 = 0.25;
 
+/// Autocorrect on a finished word that has several equally plausible fixes: the language model must prefer the best one
+/// over the runner-up by this many nats (a factor of ~3) or the word is left alone.
+const CONTEXT_MARGIN: f32 = 1.1;
+/// Spelling fixes are only offered for words at least this long, so short words and names don't fill the strip with noise.
+const MIN_OFFER_LEN: usize = 4;
+
 /// Typing this finishes a word, so the word before it is checked.
 const SEPARATORS: &str = " ,!?;:";
 
@@ -24,6 +30,12 @@ pub struct Fix {
 struct Undo {
     original: String,
     fixed: String,
+}
+
+/// One entry of the strip: `text` replaces the last `replaces` typed characters (0 means it continues what is typed).
+struct Offer {
+    text: String,
+    replaces: usize,
 }
 
 pub struct Typing {
@@ -74,7 +86,11 @@ impl Typing {
         if word.is_empty() || !after_space || self.dictionary.contains(word) {
             return None;
         }
-        let fixed = self.speller.correct_confident(word)?;
+        let left = &before[..start];
+        let fixed = self
+            .speller
+            .correct_confident(word)
+            .or_else(|| self.best_in_context(word, left))?;
         let original = word.to_string();
         let erase = original.chars().count() + 1;
         self.line.truncate(start);
@@ -134,6 +150,10 @@ impl Typing {
 
     /// Words to offer for the strip, best first. Empty when nothing is worth showing.
     pub fn suggestions(&self, settings: &Settings) -> Vec<String> {
+        self.offers(settings).into_iter().map(|o| o.text).collect()
+    }
+
+    fn offers(&self, settings: &Settings) -> Vec<Offer> {
         let prefix = typed_prefix(&self.line);
         let typing_word = prefix.chars().count() >= settings.min_letters;
         let next_word = settings.next_word
@@ -147,29 +167,101 @@ impl Typing {
         if !typing_word && !next_word {
             return Vec::new();
         }
-        predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions)
+        let completions: Vec<Offer> =
+            predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions)
+                .into_iter()
+                .map(|s| Offer {
+                    text: s.text,
+                    replaces: 0,
+                })
+                .collect();
+        // Nothing continues the typed letters and it is not a word we know: offer spellings instead (Android-style).
+        let misspelt = completions.is_empty()
+            && prefix.chars().count() >= MIN_OFFER_LEN
+            && !self.dictionary.contains(prefix)
+            && !self.speller.knows(prefix);
+        if misspelt {
+            return self.spelling_offers(prefix, settings.suggestions);
+        }
+        completions
+    }
+
+    /// Candidate spellings of `word`, best in the context of the text before it first.
+    fn ranked_spellings(
+        &self,
+        word: &str,
+        left: &str,
+        max_dist: usize,
+        limit: usize,
+    ) -> Vec<(String, f32)> {
+        let context = self.lm.context(left);
+        let mut ranked: Vec<(String, f32)> = self
+            .speller
+            .candidates(word, max_dist, limit)
             .into_iter()
-            .map(|s| s.text)
+            .map(|c| {
+                let score = context.score(&format!("{c} "));
+                (c, score)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ranked
+    }
+
+    fn spelling_offers(&self, word: &str, n: usize) -> Vec<Offer> {
+        let left = &self.line[..self.line.len() - word.len()];
+        let capital = word.chars().next().is_some_and(char::is_uppercase);
+        self.ranked_spellings(word, left, 2, 8)
+            .into_iter()
+            .take(n)
+            .map(|(text, _)| Offer {
+                text: if capital { capitalise(&text) } else { text },
+                replaces: word.chars().count(),
+            })
             .collect()
     }
 
-    /// Takes suggestion `index`: returns what to type into the app (a word gets a trailing space).
-    pub fn accept(&mut self, index: usize, settings: &Settings) -> Option<String> {
-        self.undo = None;
-        let word = self.suggestions(settings).into_iter().nth(index)?;
-        let mut rest: String = word
-            .chars()
-            .skip(typed_prefix(&self.line).chars().count())
-            .collect();
-        if rest.is_empty() {
+    /// When a finished unknown word has several one-edit fixes, the one the surrounding words clearly prefer.
+    fn best_in_context(&self, word: &str, left: &str) -> Option<String> {
+        let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+        if word.chars().count() < MIN_OFFER_LEN || !plain || self.speller.knows(word) {
             return None;
         }
-        if rest.ends_with(char::is_alphanumeric) {
-            rest.push(' ');
+        match self.ranked_spellings(word, left, 1, 6).as_slice() {
+            [(best, a), (_, b), ..] if a - b >= CONTEXT_MARGIN => Some(best.clone()),
+            _ => None,
         }
-        self.line.push_str(&rest);
-        Some(rest)
     }
+
+    /// Takes suggestion `index`: what to delete and type in the app (a word gets a trailing space).
+    pub fn accept(&mut self, index: usize, settings: &Settings) -> Option<Fix> {
+        self.undo = None;
+        let offer = self.offers(settings).into_iter().nth(index)?;
+        let typed = typed_prefix(&self.line);
+        let (erase, keep, mut text) = if offer.replaces > 0 {
+            (offer.replaces, self.line.len() - typed.len(), offer.text)
+        } else {
+            let rest = offer.text.chars().skip(typed.chars().count()).collect();
+            (0, self.line.len(), rest)
+        };
+        if text.is_empty() {
+            return None;
+        }
+        if text.ends_with(char::is_alphanumeric) {
+            text.push(' ');
+        }
+        self.line.truncate(keep);
+        self.line.push_str(&text);
+        Some(Fix { erase, text })
+    }
+}
+
+fn capitalise(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -202,7 +294,7 @@ mod tests {
             t.suggestions(&s).first().map(String::as_str),
             Some("tomorrow")
         );
-        assert_eq!(t.accept(0, &s).as_deref(), Some("rrow "));
+        assert_eq!(t.accept(0, &s).map(|f| f.text).as_deref(), Some("rrow "));
         // Right after accepting, the next word is offered.
         assert_eq!(t.suggestions(&s).first().map(String::as_str), Some("at"));
     }
@@ -289,5 +381,25 @@ mod tests {
         t.autocorrect().unwrap();
         t.push('x');
         assert!(t.backspace().is_none());
+    }
+
+    #[test]
+    fn offers_spellings_when_nothing_completes_the_word() {
+        let mut m = Model::default();
+        m.learn("we use words and works every day.");
+        let mut t = Typing::new(
+            m,
+            Dictionary::at(std::env::temp_dir().join("typeahead-offers-test.txt")),
+        );
+        let s = Settings::default();
+        type_str(&mut t, "small workds");
+        let offers = t.suggestions(&s);
+        assert!(
+            offers.contains(&"words".to_string()) && offers.contains(&"works".to_string()),
+            "{offers:?}"
+        );
+        let index = offers.iter().position(|w| w == "words").unwrap();
+        let fix = t.accept(index, &s).unwrap();
+        assert_eq!((fix.erase, fix.text.as_str()), (6, "words "));
     }
 }

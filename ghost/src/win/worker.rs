@@ -179,8 +179,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 suppressed = false;
             }
             Event::Pick(index) => {
-                if let Some(text) = typing.accept(index, &settings) {
-                    replace_text(0, &text);
+                if let Some(fix) = typing.accept(index, &settings) {
+                    replace_text(fix.erase, &fix.text);
                 }
             }
             Event::Quit => {}
