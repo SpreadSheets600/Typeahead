@@ -26,6 +26,7 @@ use windows::{
 };
 
 use super::{
+    anchor,
     hooks::{Event, PAUSED, SHOWN},
     overlay::{self, Strip},
     uia::Uia,
@@ -191,14 +192,14 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             typing.suggestions(&settings)
         };
         SHOWN.store(words.len(), Ordering::Relaxed);
-        overlay::show(
-            overlay,
-            (!words.is_empty()).then_some(Strip {
-                words,
-                text_size: settings.text_size,
-                dark: settings.dark,
-            }),
-        );
+        let strip = (!words.is_empty()).then(|| Strip {
+            words,
+            typed: typing.typed_word().to_string(),
+            anchor: anchor::locate(uia.as_ref()).map(|a| (a.x, a.top)),
+            text_size: settings.text_size,
+            dark: settings.dark,
+        });
+        overlay::show(overlay, strip);
     }
     save(&mut store, typing.model());
 }

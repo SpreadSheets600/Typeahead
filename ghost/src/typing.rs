@@ -127,6 +127,11 @@ impl Typing {
         self.line.is_empty()
     }
 
+    /// The word being typed right now (empty after a space).
+    pub fn typed_word(&self) -> &str {
+        typed_prefix(&self.line)
+    }
+
     /// Words to offer for the strip, best first. Empty when nothing is worth showing.
     pub fn suggestions(&self, settings: &Settings) -> Vec<String> {
         let prefix = typed_prefix(&self.line);

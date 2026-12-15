@@ -39,10 +39,15 @@ const WM_TRAY: u32 = WM_APP + 2;
 const PAD_X: i32 = 16;
 const PAD_Y: i32 = 9;
 const GAP_ABOVE_TASKBAR: i32 = 14;
+const GAP_ABOVE_TEXT: i32 = 6;
 const MA_NOACTIVATE: isize = 3;
 
 pub struct Strip {
     pub words: Vec<String>,
+    /// The half-typed word, shown in front of the suggestions so you don't have to look back at the text box.
+    pub typed: String,
+    /// Where the strip goes (its bottom-left sits just above this point); None docks it above the taskbar.
+    pub anchor: Option<(i32, i32)>,
     /// Font height in pixels.
     pub text_size: u32,
     pub dark: bool,
@@ -51,6 +56,7 @@ pub struct Strip {
 struct Palette {
     background: COLORREF,
     text: COLORREF,
+    muted: COLORREF,
     divider: COLORREF,
 }
 
@@ -60,12 +66,14 @@ impl Strip {
             Palette {
                 background: COLORREF(0x002B_2B2B),
                 text: COLORREF(0x00EE_EEEE),
+                muted: COLORREF(0x00A0_A0A0),
                 divider: COLORREF(0x005A_5A5A),
             }
         } else {
             Palette {
                 background: COLORREF(0x00F6_F6F6),
                 text: COLORREF(0x0020_2020),
+                muted: COLORREF(0x0070_7070),
                 divider: COLORREF(0x00C8_C8C8),
             }
         }
@@ -75,6 +83,8 @@ impl Strip {
 /// What is on screen, plus the right edge of each word's cell so a click can be mapped to a suggestion.
 struct Shown {
     strip: Strip,
+    /// Width of the typed-word cell in front of the suggestions (0 when empty).
+    lead: i32,
     edges: Vec<i32>,
 }
 
@@ -84,6 +94,7 @@ static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
 pub fn show(overlay: HWND, strip: Option<Strip>) {
     *STRIP.lock().expect("strip lock") = strip.map(|strip| Shown {
         strip,
+        lead: 0,
         edges: Vec::new(),
     });
     unsafe {
@@ -159,16 +170,27 @@ unsafe fn update(hwnd: HWND) {
     };
     unsafe {
         let hdc = GetDC(Some(hwnd));
-        let mut edges = Vec::new();
-        let (mut width, mut line) = (0, 0);
-        for (i, word) in shown.strip.words.iter().enumerate() {
-            let text: Vec<u16> = word.encode_utf16().collect();
-            let font = font(shown.strip.text_size, is_primary(i));
+        let measure = |text: &str, bold: bool| {
+            let text: Vec<u16> = text.encode_utf16().collect();
+            let font = font(shown.strip.text_size, bold);
             let old = SelectObject(hdc, font.into());
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(hdc, &text, &mut size);
             SelectObject(hdc, old);
             let _ = DeleteObject(font.into());
+            size
+        };
+        let mut line = 0;
+        let mut width = 0;
+        if !shown.strip.typed.is_empty() {
+            let size = measure(&shown.strip.typed, false);
+            width = size.cx + 2 * PAD_X;
+            line = size.cy;
+        }
+        shown.lead = width;
+        let mut edges = Vec::new();
+        for (i, word) in shown.strip.words.iter().enumerate() {
+            let size = measure(word, is_primary(i));
             width += size.cx + 2 * PAD_X;
             line = line.max(size.cy);
             edges.push(width);
@@ -177,7 +199,6 @@ unsafe fn update(hwnd: HWND) {
         shown.edges = edges;
         let height = line + 2 * PAD_Y;
 
-        // Centered above the taskbar of the screen the typing app is on.
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -185,8 +206,17 @@ unsafe fn update(hwnd: HWND) {
         let screen = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(screen, &mut monitor);
         let work = monitor.rcWork;
-        let x = work.left + (work.right - work.left - width) / 2;
-        let y = work.bottom - height - GAP_ABOVE_TASKBAR;
+        // Just above the text being typed when we know where it is (and there is room), else centered above the taskbar.
+        let (x, y) = match shown.strip.anchor {
+            Some((ax, top)) if top - height - GAP_ABOVE_TEXT >= work.top => (
+                ax.clamp(work.left, (work.right - width).max(work.left)),
+                top - height - GAP_ABOVE_TEXT,
+            ),
+            _ => (
+                work.left + (work.right - work.left - width) / 2,
+                work.bottom - height - GAP_ABOVE_TASKBAR,
+            ),
+        };
         let _ = SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),
@@ -229,6 +259,24 @@ unsafe fn paint(hwnd: HWND) {
             SetTextColor(hdc, colors.text);
             let divider = CreateSolidBrush(colors.divider);
             let mut left = 0;
+            if shown.lead > 0 {
+                let font = font(shown.strip.text_size, false);
+                let old = SelectObject(hdc, font.into());
+                SetTextColor(hdc, colors.muted);
+                let typed: Vec<u16> = shown.strip.typed.encode_utf16().collect();
+                let _ = TextOutW(hdc, PAD_X, PAD_Y, &typed);
+                SelectObject(hdc, old);
+                let _ = DeleteObject(font.into());
+                SetTextColor(hdc, colors.text);
+                let line = RECT {
+                    left: shown.lead,
+                    top: rect.bottom / 4,
+                    right: shown.lead + 1,
+                    bottom: rect.bottom - rect.bottom / 4,
+                };
+                FillRect(hdc, &line, divider);
+                left = shown.lead;
+            }
             for (i, (word, &right)) in shown.strip.words.iter().zip(&shown.edges).enumerate() {
                 let font = font(shown.strip.text_size, is_primary(i));
                 let old = SelectObject(hdc, font.into());
@@ -257,6 +305,9 @@ unsafe fn paint(hwnd: HWND) {
 fn click(x: i32) {
     let guard = STRIP.lock().expect("strip lock");
     let Some(shown) = guard.as_ref() else { return };
+    if x < shown.lead {
+        return;
+    }
     if let Some(index) = shown.edges.iter().position(|&right| x < right) {
         send(Event::Pick(index));
     }

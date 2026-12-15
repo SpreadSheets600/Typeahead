@@ -1,5 +1,6 @@
 //! Windows front end: global keyboard hook, a clickable suggestion strip, a tray icon.
 
+mod anchor;
 mod hooks;
 mod overlay;
 mod uia;
