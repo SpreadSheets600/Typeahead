@@ -449,12 +449,42 @@ impl Render for SettingsView {
     }
 }
 
+/// The quiet.md palette: warm near-black text, pale grey-green surfaces and one green accent.
+/// Dark mode keeps the stock surfaces and only takes the accent and rounding.
+fn quiet_theme(cx: &mut App) {
+    let color = |hex: u32| -> Hsla { rgb(hex).into() };
+    Theme::update(cx, |theme| {
+        let c = &mut theme.colors;
+        c.primary = color(0x2f7d4f);
+        c.primary_hover = color(0x23663d);
+        c.primary_active = color(0x23663d);
+        c.primary_foreground = color(0xffffff);
+        c.ring = color(0x2f7d4f);
+        if !theme.mode.is_dark() {
+            let c = &mut theme.colors;
+            c.background = color(0xf3f3f2);
+            c.foreground = color(0x1d211f);
+            c.muted_foreground = color(0x4a514d);
+            c.border = color(0xdfe6e2);
+            c.input = color(0xdfe6e2);
+            c.group_box = color(0xffffff);
+            c.sidebar = color(0xeef0ee);
+            c.sidebar_border = color(0xdfe6e2);
+            c.sidebar_accent = color(0xe4f7c6);
+            c.sidebar_accent_foreground = color(0x1d211f);
+        }
+        theme.radius = px(10.0);
+        theme.radius_lg = px(14.0);
+    });
+}
+
 pub fn run() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
             Theme::sync_system_appearance(None, cx);
+            quiet_theme(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
