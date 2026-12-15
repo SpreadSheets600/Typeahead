@@ -18,40 +18,98 @@ pub struct Suggestion {
     pub score: f64,
 }
 
+/// Every distinct token is stored once; n-grams refer to it by id, which keeps the model several times smaller.
+#[derive(Default)]
+struct Words {
+    text: Vec<String>,
+    /// Id of each word's lowercase form (itself when already lowercase).
+    lower: Vec<u32>,
+    ids: HashMap<String, u32>,
+}
+
+impl Words {
+    fn intern(&mut self, w: &str) -> u32 {
+        if let Some(&id) = self.ids.get(w) {
+            return id;
+        }
+        let id = self.text.len() as u32;
+        self.text.push(w.to_string());
+        self.lower.push(id);
+        self.ids.insert(w.to_string(), id);
+        let lower = w.to_lowercase();
+        if lower != w {
+            self.lower[id as usize] = self.intern(&lower);
+        }
+        id
+    }
+
+    fn get(&self, w: &str) -> Option<u32> {
+        self.ids.get(w).copied()
+    }
+}
+
 #[derive(Default)]
 struct Ctx {
     total: f64,
-    next: HashMap<String, f64>,
+    /// Sorted by word id.
+    next: Vec<(u32, f32)>,
+}
+
+impl Ctx {
+    fn add(&mut self, word: u32, amount: f64) {
+        self.total += amount;
+        match self.next.binary_search_by_key(&word, |&(w, _)| w) {
+            Ok(i) => self.next[i].1 += amount as f32,
+            Err(i) => self.next.insert(i, (word, amount as f32)),
+        }
+    }
+}
+
+/// One to three lowercase word ids packed into a key (0 means the empty context).
+fn key(ctx: &[u32]) -> u64 {
+    match ctx {
+        [] => 0,
+        [a] => u64::from(a + 1),
+        [a, b] => (u64::from(a + 1) << 32) | u64::from(b + 1),
+        _ => unreachable!("contexts have at most {MAX_CTX} words"),
+    }
+}
+
+fn unkey(key: u64) -> Vec<u32> {
+    let (hi, lo) = ((key >> 32) as u32, key as u32);
+    match (hi, lo) {
+        (0, 0) => vec![],
+        (0, lo) => vec![lo - 1],
+        (hi, lo) => vec![hi - 1, lo - 1],
+    }
 }
 
 /// Personal n-gram model. Contexts are lowercased; predictions keep the surface form you typed,
 /// which is how capitalization and punctuation habits are learned.
 pub struct Model {
-    ctxs: HashMap<String, Ctx>,
+    words: Words,
+    ctxs: HashMap<u64, Ctx>,
     /// Generic English. Never decays: it always counts as `base * inc`, i.e. like recent evidence.
-    base: HashMap<String, Ctx>,
+    base: HashMap<u64, Ctx>,
     inc: f64,
 }
 
 impl Default for Model {
     fn default() -> Self {
-        Self {
-            ctxs: HashMap::new(),
-            base: HashMap::new(),
-            inc: 1.0,
-        }
+        Self::with_inc(1.0)
     }
 }
 
-fn ctx_key(words: &[String]) -> String {
-    words
-        .iter()
-        .map(|w| w.to_lowercase())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 impl Model {
+    pub fn with_inc(inc: f64) -> Self {
+        Self {
+            words: Words::default(),
+            ctxs: HashMap::new(),
+            base: HashMap::new(),
+            inc,
+        }
+    }
+
     pub fn learn(&mut self, text: &str) {
         for line in text.lines() {
             self.learn_line(line);
@@ -64,26 +122,39 @@ impl Model {
 
     fn learn_line(&mut self, text: &str) {
         let seq = with_boundaries(&tokenize(text));
+        let lower: Vec<u32> = seq
+            .iter()
+            .map(|w| self.words.intern(&w.to_lowercase()))
+            .collect();
+        let surface: Vec<u32> = seq.iter().map(|w| self.words.intern(w)).collect();
         for i in 1..seq.len() {
             if seq[i] == BOS {
                 continue;
             }
             for n in 0..=MAX_CTX.min(i) {
-                self.add(&ctx_key(&seq[i - n..i]), &seq[i], self.inc);
+                let c = self.ctxs.entry(key(&lower[i - n..i])).or_default();
+                c.add(surface[i], self.inc);
             }
         }
     }
 
+    fn intern_ctx(&mut self, ctx: &str) -> Vec<u32> {
+        ctx.split(' ')
+            .filter(|w| !w.is_empty())
+            .map(|w| self.words.intern(w))
+            .collect()
+    }
+
     pub(crate) fn add(&mut self, ctx: &str, next: &str, amount: f64) {
-        let c = self.ctxs.entry(ctx.to_string()).or_default();
-        c.total += amount;
-        *c.next.entry(next.to_string()).or_default() += amount;
+        let ctx = self.intern_ctx(ctx);
+        let next = self.words.intern(next);
+        self.ctxs.entry(key(&ctx)).or_default().add(next, amount);
     }
 
     pub(crate) fn add_base(&mut self, ctx: &str, next: &str, amount: f64) {
-        let c = self.base.entry(ctx.to_string()).or_default();
-        c.total += amount;
-        *c.next.entry(next.to_string()).or_default() += amount;
+        let ctx = self.intern_ctx(ctx);
+        let next = self.words.intern(next);
+        self.base.entry(key(&ctx)).or_default().add(next, amount);
     }
 
     pub(crate) fn clear_base(&mut self) {
@@ -94,7 +165,7 @@ impl Model {
         let f = 1.0 / RESCALE_AT;
         for c in self.ctxs.values_mut() {
             c.total *= f;
-            c.next.values_mut().for_each(|v| *v *= f);
+            c.next.iter_mut().for_each(|(_, v)| *v *= f as f32);
         }
         self.inc *= f;
     }
@@ -110,27 +181,38 @@ impl Model {
             String::new()
         };
         let seq = with_boundaries(&tokens);
+        // Words never seen have no id, so no n-gram can start with them.
+        let ids: Vec<Option<u32>> = seq
+            .iter()
+            .map(|w| self.words.get(&w.to_lowercase()))
+            .collect();
 
-        let mut scores: HashMap<&str, f64> = HashMap::new();
+        let mut scores: HashMap<u32, f64> = HashMap::new();
         for n in 0..=MAX_CTX.min(seq.len()) {
-            let key = ctx_key(&seq[seq.len() - n..]);
-            let (mine, generic) = (self.ctxs.get(&key), self.base.get(&key));
+            let found: Option<Vec<u32>> = ids[ids.len() - n..].iter().copied().collect();
+            let k = found.as_deref().map(key);
+            let (mine, generic) = match k {
+                Some(k) => (self.ctxs.get(&k), self.base.get(&k)),
+                None => (None, None),
+            };
             let total = mine.map_or(0.0, |c| c.total)
                 + generic.map_or(0.0, |c| c.total) * self.inc
                 + SMOOTH * self.inc;
             let sources = [(mine, 1.0), (generic, self.inc)];
             for (c, scale) in sources.into_iter().filter_map(|(c, f)| Some((c?, f))) {
-                for (next, count) in &c.next {
-                    if next.to_lowercase().starts_with(&prefix) && next.to_lowercase() != prefix {
-                        *scores.entry(next).or_default() += WEIGHTS[n] * count * scale / total;
+                for &(next, count) in &c.next {
+                    let lower = &self.words.text[self.words.lower[next as usize] as usize];
+                    if lower.starts_with(&prefix) && *lower != prefix {
+                        *scores.entry(next).or_default() +=
+                            WEIGHTS[n] * f64::from(count) * scale / total;
                     }
                 }
             }
         }
         let mut out: Vec<Suggestion> = scores
             .into_iter()
-            .map(|(t, score)| Suggestion {
-                text: t.to_string(),
+            .map(|(id, score)| Suggestion {
+                text: self.words.text[id as usize].clone(),
                 score,
             })
             .collect();
@@ -146,60 +228,56 @@ impl Model {
     /// Known words (lowercased) with their weights, for spell checking.
     pub fn vocab(&self) -> HashMap<String, f64> {
         let mut v: HashMap<String, f64> = HashMap::new();
-        for (ctx, scale) in [(self.ctxs.get(""), 1.0), (self.base.get(""), self.inc)] {
-            for (w, n) in ctx
-                .into_iter()
-                .flat_map(|c| &c.next)
-                .filter(|(w, _)| is_word(w))
-            {
-                *v.entry(w.to_lowercase()).or_default() += n * scale;
+        for (layer, scale) in [(&self.ctxs, 1.0), (&self.base, self.inc)] {
+            for &(w, n) in layer.get(&0).into_iter().flat_map(|c| &c.next) {
+                let w = &self.words.text[w as usize];
+                if is_word(w) {
+                    *v.entry(w.to_lowercase()).or_default() += f64::from(n) * scale;
+                }
             }
         }
         v
     }
 
-    pub fn entries(&self) -> impl Iterator<Item = (&str, &str, f64)> {
-        self.ctxs.iter().flat_map(|(ctx, c)| {
-            c.next
+    fn dump<'a>(
+        &'a self,
+        layer: &'a HashMap<u64, Ctx>,
+    ) -> impl Iterator<Item = (String, String, f64)> + 'a {
+        layer.iter().flat_map(move |(&k, c)| {
+            let ctx = unkey(k)
                 .iter()
-                .map(move |(n, v)| (ctx.as_str(), n.as_str(), *v))
+                .map(|&w| self.words.text[w as usize].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            c.next.iter().map(move |&(n, v)| {
+                (
+                    ctx.clone(),
+                    self.words.text[n as usize].clone(),
+                    f64::from(v),
+                )
+            })
         })
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (String, String, f64)> + '_ {
+        self.dump(&self.ctxs)
     }
 
     pub fn inc(&self) -> f64 {
         self.inc
     }
 
-    pub fn base_entries(&self) -> impl Iterator<Item = (&str, &str, f64)> {
-        self.base.iter().flat_map(|(ctx, c)| {
-            c.next
-                .iter()
-                .map(move |(n, v)| (ctx.as_str(), n.as_str(), *v))
-        })
-    }
-
-    pub fn from_entries(
-        entries: impl IntoIterator<Item = (String, String, f64)>,
-        base: impl IntoIterator<Item = (String, String, f64)>,
-        inc: f64,
-    ) -> Self {
-        let mut m = Model {
-            inc,
-            ..Model::default()
-        };
-        for (ctx, next, v) in entries {
-            m.add(&ctx, &next, v);
-        }
-        for (ctx, next, v) in base {
-            m.add_base(&ctx, &next, v);
-        }
-        m
+    pub fn base_entries(&self) -> impl Iterator<Item = (String, String, f64)> + '_ {
+        self.dump(&self.base)
     }
 
     /// Forgets everything personal; the generic base stays.
     pub fn clear(&mut self) {
+        let base = std::mem::take(&mut self.base);
+        let words = std::mem::take(&mut self.words);
         *self = Model {
-            base: std::mem::take(&mut self.base),
+            words,
+            base,
             ..Model::default()
         };
     }

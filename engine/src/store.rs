@@ -44,19 +44,30 @@ impl Store {
             .conn
             .query_row("SELECT inc FROM meta", [], |r| r.get(0))
             .unwrap_or(1.0);
-        Ok(Model::from_entries(
-            self.rows("ngrams")?,
-            self.rows("base_ngrams")?,
-            inc,
-        ))
+        let mut model = Model::with_inc(inc);
+        // Rows go straight into the model: collecting them first doubles peak memory.
+        self.for_each_row("ngrams", |ctx, next, n| model.add(ctx, next, n))?;
+        self.for_each_row("base_ngrams", |ctx, next, n| model.add_base(ctx, next, n))?;
+        Ok(model)
     }
 
-    fn rows(&self, table: &str) -> rusqlite::Result<Vec<(String, String, f64)>> {
+    fn for_each_row(
+        &self,
+        table: &str,
+        mut f: impl FnMut(&str, &str, f64),
+    ) -> rusqlite::Result<()> {
         let mut stmt = self
             .conn
             .prepare(&format!("SELECT ctx, next, count FROM {table}"))?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect()
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            f(
+                r.get_ref(0)?.as_str()?,
+                r.get_ref(1)?.as_str()?,
+                r.get(2)?,
+            );
+        }
+        Ok(())
     }
 
     /// Replaces the stored generic base; kept apart from save() because it is big and rarely changes.
