@@ -18,6 +18,9 @@ const CONTEXT_MARGIN: f32 = 0.3;
 /// Spelling fixes are only offered for words at least this long, so short words and names don't fill the strip with noise.
 const MIN_OFFER_LEN: usize = 4;
 
+/// Starts a shortcut name: `;email` then a space inserts the email address from the settings.
+const SHORTCUT: char = ';';
+
 /// Typing this finishes a word, so the word before it is checked.
 const SEPARATORS: &str = " ,!?;:";
 
@@ -77,6 +80,27 @@ impl Typing {
     pub fn push(&mut self, c: char) {
         self.undo = None;
         self.line.push(c);
+    }
+
+    /// Call right after `push` of a word separator: replaces `;name` with the shortcut's text from the settings.
+    pub fn expand(&mut self, settings: &Settings) -> Option<Fix> {
+        let sep = self
+            .line
+            .chars()
+            .last()
+            .filter(|c| SEPARATORS.contains(*c))?;
+        let before = &self.line[..self.line.len() - sep.len_utf8()];
+        let name = typed_prefix(before);
+        let trigger = before[..before.len() - name.len()].strip_suffix(SHORTCUT)?;
+        if name.is_empty() || !trigger.chars().last().is_none_or(char::is_whitespace) {
+            return None;
+        }
+        let text = format!("{}{sep}", settings.shortcut(name)?);
+        let erase = name.chars().count() + 2;
+        self.line.truncate(trigger.len());
+        self.line.push_str(&text);
+        self.undo = None;
+        Some(Fix { erase, text })
     }
 
     /// Call right after `push` of a word separator: fixes the word before it if it is a clear slip.
@@ -444,5 +468,19 @@ mod tests {
             t.suggestions(&Settings::default())
                 .contains(&"cna".to_string())
         );
+    }
+
+    #[test]
+    fn a_shortcut_expands_when_finished_with_a_space() {
+        let mut t = typing();
+        let mut s = Settings::default();
+        s.shortcuts.insert("email".into(), "me@example.com".into());
+        type_str(&mut t, "mail me at ;email");
+        t.push(' ');
+        let fix = t.expand(&s).expect("known shortcut");
+        assert_eq!((fix.erase, fix.text.as_str()), (7, "me@example.com "));
+        type_str(&mut t, "or a;email");
+        t.push(' ');
+        assert!(t.expand(&s).is_none(), "only at the start of a word");
     }
 }

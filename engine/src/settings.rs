@@ -1,6 +1,6 @@
 //! User settings shared by the tray app and its settings window, stored as JSON next to the database.
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,8 @@ pub struct Settings {
     pub next_word: bool,
     /// Fix clear typos (and missing apostrophes) when you finish a word.
     pub autocorrect: bool,
+    /// Text inserted by typing `;` and a name, then a space: `;email ` becomes your email address.
+    pub shortcuts: BTreeMap<String, String>,
     /// Learn from what you type (never in password fields).
     pub learn: bool,
     /// Process names (e.g. `keepass.exe`) where nothing is read, suggested or learned.
@@ -35,6 +37,7 @@ impl Default for Settings {
             min_letters: 2,
             next_word: true,
             autocorrect: true,
+            shortcuts: BTreeMap::new(),
             learn: true,
             excluded_apps: Vec::new(),
             text_size: 16,
@@ -74,7 +77,17 @@ impl Settings {
             *app = app.trim().to_lowercase();
         }
         self.excluded_apps.retain(|a| !a.is_empty());
+        self.shortcuts = std::mem::take(&mut self.shortcuts)
+            .into_iter()
+            .map(|(name, text)| (name.trim().to_lowercase(), text.trim().to_string()))
+            .filter(|(name, text)| !name.is_empty() && !text.is_empty())
+            .collect();
         self
+    }
+
+    /// The text for `;name`, if you set one.
+    pub fn shortcut(&self, name: &str) -> Option<&str> {
+        self.shortcuts.get(&name.to_lowercase()).map(String::as_str)
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {

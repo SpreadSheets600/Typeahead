@@ -152,9 +152,10 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 }
                 if !suppressed && !idle {
                     typing.push(c);
-                    if settings.autocorrect
-                        && let Some(fix) = typing.autocorrect()
-                    {
+                    let fix = typing
+                        .expand(&settings)
+                        .or_else(|| settings.autocorrect.then(|| typing.autocorrect()).flatten());
+                    if let Some(fix) = fix {
                         replace_text(fix.erase, &fix.text);
                     }
                 }
