@@ -1,50 +1,126 @@
-# Autocomplete
+<div align="center">
 
-Local, lightweight autocomplete and autocorrect that learns your writing style. Rust workspace:
+<img src="ghost/assets/icon.png" width="96" alt="Typeahead icon">
 
-- `engine/` – n-gram model (generic English base + your own text), spell correction, undo, SQLite storage
-- `cli/` – `ac` command line tool
-- `desktop/` – GPUI editor window
-- `ghost/` – `typeahead.exe`, the single Windows program: system-wide suggestion strip (tray app) and settings window
-- `train/` – Python/PyTorch training for the bundled character model (`engine/assets/charlm.bin`)
+# Typeahead
 
-## Setup
+**Phone-style suggestions and autocorrect in every Windows app, learned from how you write.**<br>
+Local only. One small exe. No account, no cloud, no telemetry.
 
-```sh
-cargo build --release
-# one-time: generic English (word and bigram counts from https://norvig.com/ngrams/)
-curl -O https://norvig.com/ngrams/count_1w.txt -O https://norvig.com/ngrams/count_2w.txt
-target/release/ac base count_1w.txt count_2w.txt
-# teach it your writing (markdown files are reduced to prose)
-target/release/ac learn ~/notes/*.md
+</div>
+
+---
+
+## What it does
+
+- **Suggestions above your caret.** A small strip shows the likely next word or the rest of the word you are typing.
+  Press `Tab` for the first, `Ctrl+1` to `Ctrl+5` for the others, or click one. It never takes focus from your app.
+- **Autocorrect that stays out of your way.** It fixes clear slips (`cna`, `teh`, `dont`, `workds`) when you finish a
+  word, and leaves names, slang and other languages alone. `Backspace` right after a fix undoes it, and that word is
+  never corrected again.
+- **Your words.** Anything you un-correct goes into a personal dictionary and is suggested from then on. Slang
+  (`lol`, `idk`, `tbh`) is built in.
+- **Shortcuts.** Type `;email` and a space to insert your email address. Set your own in the settings.
+- **Learns as you go.** Every line you finish teaches it your phrasing, so suggestions follow your writing style as
+  it changes. Password fields are never read.
+
+## Get it
+
+Download `typeahead.exe` from the latest successful
+[Windows build](https://github.com/SpreadSheets600/Typeahead/actions/workflows/windows.yml) (the `typeahead-windows`
+artifact) and run it. It starts in the tray. Right-click the tray icon for **Settings**, **Pause** and **Quit**.
+
+Nothing to set up: the English base vocabulary and the language model are inside the exe. Your data (learned words,
+dictionary, settings) lives in `%LOCALAPPDATA%\ac\`.
+
+| Key | Does |
+| --- | --- |
+| `Tab` | take the first suggestion |
+| `Ctrl+1` … `Ctrl+5` | take another one |
+| click | pick any suggestion on the strip |
+| `Backspace` right after a fix | undo it and keep your word |
+| `;name` then space | insert a shortcut |
+
+## How it works
+
+```mermaid
+flowchart LR
+    K([Your keystrokes]) --> H[Keyboard hook]
+    H --> W[Worker thread]
+    W -->|text typed so far| E
+
+    subgraph E [engine]
+        direction TB
+        N[N-gram model<br/>English base + your text] -->|12 candidates| R[Character model<br/>re-ranks in context]
+        S[Speller + dictionary]
+    end
+
+    E -->|suggestions, fixes| W
+    W -->|types the choice| A([Your app])
+    W --> O[Suggestion strip<br/>above the caret]
+    O -->|click| W
+    W <-->|learned words| DB[(SQLite)]
+    UI[Settings window<br/>typeahead.exe --settings] <-->|settings.json| W
 ```
 
-Data lives in `$AC_DB`, else the per-user data folder (`~/.local/share/ac/ac.db` on Linux).
+**Two-stage prediction.** An n-gram model (one to three words of context) proposes candidates, and a small
+character-level transformer re-ranks them using the last 64 to 96 characters. The n-gram side is cheap and adapts
+instantly to your writing; the neural side knows English well and judges whether a word fits the sentence. Asking
+the transformer to score a dozen candidates, rather than generate text, keeps it fast enough to run on every key.
 
-## Run
+**Your writing outweighs the base.** The generic English layer never decays, while each thing you write counts a
+little more than the last (half-life of about 100 lines), so recent habits win without forgetting the basics.
+
+**Conservative autocorrect.** It only acts on a finished word it has never seen: a known slip, a word one edit away
+from exactly one much more common word, or one where the character model clearly prefers one fix in context.
+Anything ambiguous is offered on the strip instead of changed.
+
+**Finding the caret.** Windows has no single answer, so the strip asks, in order: the Win32 caret, the accessibility
+caret object (Chrome, Electron), UI Automation's caret, the focused text box, and finally the bottom of the window you
+are typing in.
+
+**One exe, two processes.** The tray app is plain Win32 and stays light. The settings window is the same exe started
+with `--settings`, built with [GPUI Kit](https://gpui-kit.com); running it as its own process means its GPU memory is
+released when you close it.
+
+### Numbers
+
+Measured on the author's machine:
+
+| | |
+| --- | --- |
+| Engine memory with a real learned database | about 25 MB (was about 200 MB before word interning) |
+| Character model | 4.8M parameters, int8, 4.9 MB |
+| Keystrokes saved on held-out personal notes | 26.2% (n-gram alone: 25.6%) |
+| Time per next-word suggestion | about 36 ms with AVX2 |
+
+## Project layout
+
+| Path | What |
+| --- | --- |
+| `engine/` | n-gram model, character model inference (int8, AVX2), speller, dictionary, settings, SQLite store |
+| `ghost/` | `typeahead.exe`: keyboard hook, strip, caret finding, tray, settings window |
+| `train/` | PyTorch training and int8 export of the character model |
+| `cli/`, `desktop/` | `ac` command line tool and a GPUI editor, for development |
+
+## Development
 
 ```sh
-target/release/ac-desktop     # editor window
-target/release/ac repl        # terminal version
+cargo test -p engine -p typeahead      # unit tests
+cargo build --release -p typeahead     # Windows exe (CI does this on every push)
 ```
 
-Desktop keys: type normally; `Tab` accepts the top suggestion, `Ctrl+1–5` picks one, `Ctrl+Z` undoes,
-`Backspace` right after a correction or suggestion reverts it, `Enter` ends and learns the line.
+Held-out accuracy on your own markdown files, optionally against another model file:
 
-## System-wide suggestions (Windows)
+```sh
+EVAL_LM=model.bin cargo run --release -p engine --example eval -- notes/*.md
+```
 
-`typeahead.exe` runs in the tray and shows a strip of suggestions above the taskbar while you type in any app,
-like a phone keyboard. Click a suggestion, press `Tab` for the first, or `Ctrl+1` to `Ctrl+5` for the others.
-The strip never takes focus from the app you are typing in. It uses the same database as `ac`.
-It never reads password fields, and it learns from what you type only when Windows UI Automation confirms
-the field is not a password.
+Training a character model (needs a CUDA GPU, sizes come from the environment):
 
-Tray icon, then Settings opens the settings window (the same `typeahead.exe`, started with `--settings`, built with
-[GPUI Kit](https://gpui-kit.com)): number of suggestions, letters before completing, next-word suggestions, text size,
-dark or light strip, learning on or off, programs to leave alone, and start with Windows. Settings live in
-`settings.json` beside the database and apply within a second. The English base is built into the exe, so there is
-nothing to set up: download `typeahead.exe` from the Windows build and run it.
-
-## Tests
-
-`cargo test -p engine`; held-out accuracy: `cargo run --release -p engine --example eval -- <md files>`
+```sh
+cd train
+uv run python prep.py
+DIM=256 LAYERS=6 HEADS=8 STEPS=20000 uv run python train.py
+DIM=256 LAYERS=6 HEADS=8 uv run python export.py   # writes engine/assets/charlm.bin
+```
