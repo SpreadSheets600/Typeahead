@@ -1,6 +1,6 @@
 //! Held-out accuracy and keystrokes saved, n-gram alone vs n-gram + character model.
 //! Trains on 90% of the given markdown files and tests on the rest (or on all of them with EVAL_TEST_ALL).
-//! env: EVAL_BASE=<1w>,<2w>  EVAL_STRIDE=<test every Nth position>  EVAL_WEIGHT=<ngram weight>
+//! env: EVAL_LM=<charlm.bin to use instead of the bundled one>  EVAL_BASE=<1w>,<2w>  EVAL_STRIDE=<test every Nth position>  EVAL_WEIGHT=<ngram weight>
 //! usage: cargo run --release -p engine --example eval -- <files...>
 use std::time::Instant;
 
@@ -49,7 +49,10 @@ fn main() {
         }
     }
 
-    let lm = CharLm::bundled();
+    let lm = match std::env::var("EVAL_LM") {
+        Ok(path) => CharLm::load(&std::fs::read(path).unwrap()).unwrap(),
+        Err(_) => CharLm::bundled(),
+    };
     let weight: f64 = env("EVAL_WEIGHT", predict::NGRAM_WEIGHT);
     let stride: usize = env("EVAL_STRIDE", 8);
     let (mut ngram, mut both) = (Score::default(), Score::default());

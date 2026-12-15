@@ -22,6 +22,24 @@ struct Linear {
 
 impl Linear {
     fn apply(&self, x: &[f32], out: &mut [f32]) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
+            // SAFETY: the CPU features were just checked.
+            return unsafe { self.apply_avx2(x, out) };
+        }
+        self.apply_generic(x, out);
+    }
+
+    /// Same code, compiled with AVX2 so the dot product vectorizes 8-wide instead of 4-wide.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn apply_avx2(&self, x: &[f32], out: &mut [f32]) {
+        self.apply_generic(x, out);
+    }
+
+    #[inline(always)]
+    fn apply_generic(&self, x: &[f32], out: &mut [f32]) {
         for (o, y) in out.iter_mut().enumerate() {
             let row = &self.w[o * self.inp..(o + 1) * self.inp];
             *y = dot(row, x) * self.scale[o] + self.bias[o];
@@ -30,6 +48,7 @@ impl Linear {
 }
 
 /// Eight independent accumulators let the compiler vectorize the sum. Lengths are multiples of 8.
+#[inline(always)]
 fn dot(w: &[i8], x: &[f32]) -> f32 {
     let mut acc = [0.0f32; 8];
     for (wc, xc) in w.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
@@ -140,6 +159,16 @@ struct State {
     len: usize,
     k: Vec<Vec<f32>>,
     v: Vec<Vec<f32>>,
+}
+
+impl State {
+    /// Drops everything after the first `len` tokens.
+    fn truncate(&mut self, len: usize, dim: usize) {
+        self.len = len;
+        for buf in self.k.iter_mut().chain(&mut self.v) {
+            buf.truncate(len * dim);
+        }
+    }
 }
 
 fn log_softmax(logits: &mut [f32]) {
@@ -280,7 +309,7 @@ impl CharLm {
         });
         Context {
             lm: self,
-            state,
+            state: RefCell::new(state),
             logp,
         }
     }
@@ -294,7 +323,7 @@ impl CharLm {
         }
         Context {
             lm: self,
-            state,
+            state: RefCell::new(state),
             logp,
         }
     }
@@ -302,7 +331,8 @@ impl CharLm {
 
 pub struct Context<'a> {
     lm: &'a CharLm,
-    state: State,
+    /// Scored continuations extend it temporarily and are rolled back, which avoids copying the cache per candidate.
+    state: RefCell<State>,
     /// Log-probabilities of the next character.
     logp: Vec<f32>,
 }
@@ -310,14 +340,16 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// Log-probability of `continuation` following the context.
     pub fn score(&self, continuation: &str) -> f32 {
-        let mut state = self.state.clone();
+        let mut state = self.state.borrow_mut();
+        let base = state.len;
         let mut logp = self.logp.clone();
         let mut total = 0.0;
-        for c in continuation.chars().take(self.lm.ctx - state.len) {
+        for c in continuation.chars().take(self.lm.ctx - base) {
             let t = token(c);
             total += logp[t];
             logp = self.lm.step(&mut state, t);
         }
+        state.truncate(base, self.lm.dim);
         total
     }
 }
