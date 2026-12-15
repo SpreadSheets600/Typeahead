@@ -1,27 +1,67 @@
-use std::{mem::size_of, sync::atomic::Ordering, sync::mpsc::Receiver};
+use std::{
+    mem::size_of,
+    path::Path,
+    sync::atomic::Ordering,
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
 
-use engine::{Model, Store};
-use windows::Win32::{
-    Foundation::HWND,
-    UI::{
-        Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-            SendInput, VIRTUAL_KEY,
+use engine::{Model, Store, settings::Settings};
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, HWND},
+        System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
         },
-        WindowsAndMessaging::GetForegroundWindow,
+        UI::{
+            Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+                SendInput, VIRTUAL_KEY,
+            },
+            WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
+        },
     },
+    core::PWSTR,
 };
 
 use super::{
-    caret,
-    hooks::{Event, PAUSED, SHOWING},
-    overlay::{self, Ghost},
+    hooks::{Event, PAUSED, SHOWN},
+    overlay::{self, Strip},
     uia::Uia,
 };
 use crate::typing::Typing;
 
 /// Save to disk after this many learned lines.
 const SAVE_EVERY: u32 = 10;
+/// Changes made in the settings window are picked up within this time.
+const SETTINGS_POLL: Duration = Duration::from_secs(1);
+
+/// File name (lowercase) of the program that owns `window`, e.g. `notepad.exe`.
+fn process_name(window: HWND) -> Option<String> {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let path = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        path.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        Some(
+            Path::new(&path)
+                .file_name()?
+                .to_string_lossy()
+                .to_lowercase(),
+        )
+    }
+}
 
 /// Types `text` into the focused app as Unicode input. The hook ignores these (they are flagged as injected).
 fn type_text(text: &str) {
@@ -53,24 +93,37 @@ fn save(store: &mut Store, model: &Model) {
     }
 }
 
-/// Consumes keyboard events, keeps track of what is being typed and drives the overlay.
+/// Consumes keyboard events, keeps track of what is being typed and drives the suggestion strip.
 pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Store) {
     let uia = Uia::new();
     let mut typing = Typing::new(model);
+    let mut settings = Settings::load();
+    let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
     // Password fields are never read. Learning needs a positive "not a password" answer from UI Automation.
     let (mut suppressed, mut learn_ok, mut unsaved) = (false, false, 0);
+    // Apps the user excluded: nothing is read, shown or learned there.
+    let mut excluded = false;
 
     for event in events {
         if matches!(event, Event::Quit) {
             break;
         }
         let now = unsafe { GetForegroundWindow() };
-        if now != foreground {
-            foreground = now;
-            typing.reset();
-            suppressed = false;
+        let reloaded = settings_checked.elapsed() >= SETTINGS_POLL;
+        if reloaded {
+            settings = Settings::load();
+            settings_checked = Instant::now();
         }
+        if now != foreground || reloaded {
+            if now != foreground {
+                typing.reset();
+                suppressed = false;
+            }
+            foreground = now;
+            excluded = process_name(now).is_some_and(|name| settings.is_excluded(&name));
+        }
+        let idle = excluded || !settings.enabled;
         match event {
             Event::Char(c) => {
                 if typing.is_empty() {
@@ -78,13 +131,13 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                     suppressed = password == Some(true);
                     learn_ok = password == Some(false);
                 }
-                if !suppressed {
+                if !suppressed && !idle {
                     typing.push(c);
                 }
             }
             Event::Backspace => typing.backspace(),
             Event::Enter => {
-                let learn = learn_ok && !suppressed;
+                let learn = learn_ok && !suppressed && !idle && settings.learn;
                 typing.enter(learn);
                 unsaved += u32::from(learn);
                 if unsaved >= SAVE_EVERY {
@@ -97,41 +150,28 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 typing.reset();
                 suppressed = false;
             }
-            Event::Accept => {
-                if let Some(text) = typing.accept() {
+            Event::Pick(index) => {
+                if let Some(text) = typing.accept(index, &settings) {
                     type_text(&text);
                 }
             }
             Event::Quit => {}
         }
 
-        let ghost = if suppressed || PAUSED.load(Ordering::Relaxed) {
-            None
+        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) {
+            Vec::new()
         } else {
-            typing.ghost()
+            typing.suggestions(&settings)
         };
-        SHOWING.store(ghost.is_some(), Ordering::Relaxed);
-        let shown = ghost.map(|text| {
-            let at = caret::locate(uia.as_ref());
-            if at.exact {
-                Ghost {
-                    text,
-                    x: at.x + 1,
-                    y: at.y,
-                    height: at.height,
-                    pill: false,
-                }
-            } else {
-                Ghost {
-                    text: format!("{text}   Tab"),
-                    x: at.x,
-                    y: at.y,
-                    height: at.height,
-                    pill: true,
-                }
-            }
-        });
-        overlay::show(overlay, shown);
+        SHOWN.store(words.len(), Ordering::Relaxed);
+        overlay::show(
+            overlay,
+            (!words.is_empty()).then_some(Strip {
+                words,
+                text_size: settings.text_size,
+                dark: settings.dark,
+            }),
+        );
     }
     save(&mut store, typing.model());
 }

@@ -1,13 +1,12 @@
-//! What is being typed in the foreground app, and the ghost text to offer for it. No OS code here.
+//! What is being typed in the foreground app, and the suggestions to offer for it. No OS code here.
 
 use engine::{
-    Model, Suggestion,
+    Model,
     charlm::CharLm,
     predict::{self, typed_prefix},
+    settings::Settings,
 };
 
-/// Completing a word starts after this many typed letters.
-const MIN_PREFIX: usize = 2;
 /// A next-word guess (nothing typed yet) is only shown when the n-gram model is this sure of it.
 const NEXT_WORD_CONFIDENCE: f64 = 0.25;
 
@@ -55,10 +54,12 @@ impl Typing {
         self.line.is_empty()
     }
 
-    fn top(&self) -> Option<Suggestion> {
+    /// Words to offer for the strip, best first. Empty when nothing is worth showing.
+    pub fn suggestions(&self, settings: &Settings) -> Vec<String> {
         let prefix = typed_prefix(&self.line);
-        let typing_word = prefix.chars().count() >= MIN_PREFIX;
-        let next_word = prefix.is_empty()
+        let typing_word = prefix.chars().count() >= settings.min_letters;
+        let next_word = settings.next_word
+            && prefix.is_empty()
             && self.line.ends_with(' ')
             && self
                 .model
@@ -66,27 +67,24 @@ impl Typing {
                 .first()
                 .is_some_and(|s| s.score >= NEXT_WORD_CONFIDENCE);
         if !typing_word && !next_word {
-            return None;
+            return Vec::new();
         }
-        predict::suggest(&self.model, &self.lm, &self.line, 1)
+        predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions)
             .into_iter()
-            .next()
+            .map(|s| s.text)
+            .collect()
     }
 
-    /// The text to show after the caret.
-    pub fn ghost(&self) -> Option<String> {
-        let top = self.top()?;
-        let rest: String = top
-            .text
+    /// Takes suggestion `index`: returns what to type into the app (a word gets a trailing space).
+    pub fn accept(&mut self, index: usize, settings: &Settings) -> Option<String> {
+        let word = self.suggestions(settings).into_iter().nth(index)?;
+        let mut rest: String = word
             .chars()
             .skip(typed_prefix(&self.line).chars().count())
             .collect();
-        (!rest.is_empty()).then_some(rest)
-    }
-
-    /// Takes the ghost text: returns what to type into the app (a word gets a trailing space).
-    pub fn accept(&mut self) -> Option<String> {
-        let mut rest = self.ghost()?;
+        if rest.is_empty() {
+            return None;
+        }
         if rest.ends_with(char::is_alphanumeric) {
             rest.push(' ');
         }
@@ -113,40 +111,56 @@ mod tests {
 
     #[test]
     fn completes_the_word_being_typed() {
-        let mut t = typing();
+        let (mut t, s) = (typing(), Settings::default());
         type_str(&mut t, "see you tomo");
-        assert_eq!(t.ghost().as_deref(), Some("rrow"));
-        assert_eq!(t.accept().as_deref(), Some("rrow "));
+        assert_eq!(
+            t.suggestions(&s).first().map(String::as_str),
+            Some("tomorrow")
+        );
+        assert_eq!(t.accept(0, &s).as_deref(), Some("rrow "));
         // Right after accepting, the next word is offered.
-        assert_eq!(t.ghost().as_deref(), Some("at"));
+        assert_eq!(t.suggestions(&s).first().map(String::as_str), Some("at"));
     }
 
     #[test]
-    fn stays_quiet_for_one_letter_and_after_reset() {
-        let mut t = typing();
+    fn stays_quiet_below_the_minimum_letters_and_after_reset() {
+        let (mut t, mut s) = (typing(), Settings::default());
         type_str(&mut t, "see you t");
-        assert_eq!(t.ghost(), None);
+        assert!(t.suggestions(&s).is_empty());
+        s.min_letters = 1;
+        assert!(!t.suggestions(&s).is_empty());
         t.reset();
         assert!(t.is_empty());
     }
 
     #[test]
-    fn offers_a_confident_next_word() {
-        let mut t = typing();
+    fn offers_a_confident_next_word_unless_turned_off() {
+        let (mut t, mut s) = (typing(), Settings::default());
         type_str(&mut t, "thanks so much for ");
-        assert_eq!(t.ghost().as_deref(), Some("your"));
+        assert_eq!(t.suggestions(&s).first().map(String::as_str), Some("your"));
+        s.next_word = false;
+        assert!(t.suggestions(&s).is_empty());
+    }
+
+    #[test]
+    fn shows_at_most_the_requested_number() {
+        let (mut t, mut s) = (typing(), Settings::default());
+        s.min_letters = 1;
+        s.suggestions = 2;
+        type_str(&mut t, "t");
+        assert_eq!(t.suggestions(&s).len(), 2);
     }
 
     #[test]
     fn enter_learns_only_when_allowed() {
-        let mut t = typing();
+        let (mut t, s) = (typing(), Settings::default());
         type_str(&mut t, "zebra crossing");
         t.enter(false);
         type_str(&mut t, "zebr");
-        assert_eq!(t.ghost(), None);
+        assert!(t.suggestions(&s).is_empty());
         type_str(&mut t, "a crossing");
         t.enter(true);
         type_str(&mut t, "zebr");
-        assert_eq!(t.ghost().as_deref(), Some("a"));
+        assert_eq!(t.suggestions(&s).first().map(String::as_str), Some("zebra"));
     }
 }

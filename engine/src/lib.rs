@@ -5,6 +5,7 @@ pub mod markdown;
 pub mod model;
 pub mod predict;
 pub mod session;
+pub mod settings;
 pub mod spell;
 pub mod store;
 pub mod tokenize;
