@@ -375,7 +375,50 @@ impl Render for ShortcutsView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    General,
+    Suggestions,
+    Autocorrect,
+    Learning,
+    Shortcuts,
+    Appearance,
+}
+
+impl Tab {
+    const ALL: [Tab; 6] = [
+        Tab::General,
+        Tab::Suggestions,
+        Tab::Autocorrect,
+        Tab::Learning,
+        Tab::Shortcuts,
+        Tab::Appearance,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab::General => "General",
+            Tab::Suggestions => "Suggestions",
+            Tab::Autocorrect => "Autocorrect",
+            Tab::Learning => "Learning",
+            Tab::Shortcuts => "Shortcuts",
+            Tab::Appearance => "Appearance",
+        }
+    }
+}
+
+/// The writing window (`ac-desktop.exe`) is shipped beside this program.
+pub fn open_editor() {
+    let started = std::env::current_exe()
+        .map(|exe| exe.with_file_name("ac-desktop.exe"))
+        .and_then(|editor| Command::new(editor).spawn());
+    if let Err(e) = started {
+        eprintln!("could not open the editor: {e}");
+    }
+}
+
 struct SettingsView {
+    tab: Tab,
     prefs: Shared,
     learned: usize,
     dictionary: Rc<RefCell<Dictionary>>,
@@ -454,6 +497,7 @@ impl SettingsView {
             }),
         ];
         Self {
+            tab: Tab::General,
             prefs,
             learned,
             dictionary,
@@ -669,14 +713,10 @@ impl Render for SettingsView {
                 }
                 cx.notify();
             }));
-        let content = div()
-            .w_full()
-            .max_w(px(620.0))
-            .px_6()
-            .pb_8()
+        let general = div()
             .flex()
             .flex_col()
-            .child(self.section(&k, "Typeahead"))
+            .pt_2()
             .child(self.row(
                 &k,
                 "Suggest while I type",
@@ -688,8 +728,11 @@ impl Render for SettingsView {
                 "Start with Windows",
                 "Runs in the tray when you sign in.",
                 start_toggle,
-            ))
-            .child(self.section(&k, "Suggestions"))
+            ));
+        let suggestions_tab = div()
+            .flex()
+            .flex_col()
+            .pt_2()
             .child(self.row(
                 &k,
                 "Completion",
@@ -731,8 +774,11 @@ impl Render for SettingsView {
                 "Suggest the next word",
                 "After a space, offer the likely next word.",
                 self.toggle(&k, "next", |p| p.next_word, |p, v| p.next_word = v, cx),
-            ))
-            .child(self.section(&k, "Autocorrect"))
+            ));
+        let autocorrect_tab = div()
+            .flex()
+            .flex_col()
+            .pt_2()
             .child(self.row(
                 &k,
                 "Fix clear typos",
@@ -756,8 +802,11 @@ impl Render for SettingsView {
                 "Never change these words",
                 "Separated by commas. Words you undo are added here.",
                 div().w(px(250.0)).child(Input::new(&self.words)),
-            ))
-            .child(self.section(&k, "Learning"))
+            ));
+        let learning_tab = div()
+            .flex()
+            .flex_col()
+            .pt_2()
             .child(self.row(
                 &k,
                 "Learn from what I type",
@@ -769,10 +818,12 @@ impl Render for SettingsView {
                 "Leave these programs alone",
                 "Program names separated by commas.",
                 div().w(px(250.0)).child(Input::new(&self.apps)),
-            ))
-            .child(self.section(&k, "Shortcuts"))
-            .child(self.shortcuts.clone())
-            .child(self.section(&k, "Appearance"))
+            ));
+        let shortcuts_tab = div().flex().flex_col().pt_2().child(self.shortcuts.clone());
+        let appearance_tab = div()
+            .flex()
+            .flex_col()
+            .pt_2()
             .child(div().py_2().child(strip_preview(&self.prefs)))
             .child(self.row(
                 &k,
@@ -794,18 +845,58 @@ impl Render for SettingsView {
                 "Dark strip",
                 "Off gives a white strip.",
                 self.toggle(&k, "dark", |p| p.dark, |p, v| p.dark = v, cx),
-            ))
-            .child(
+            ));
+        let footer = div()
+            .pt_6()
+            .text_size(px(12.0))
+            .text_color(k.faint)
+            .child(format!(
+                "{} words learned from you, {} in your dictionary. Nothing leaves your computer.",
+                self.learned,
+                self.dictionary.borrow().words().len()
+            ));
+        let page = match self.tab {
+            Tab::General => general,
+            Tab::Suggestions => suggestions_tab,
+            Tab::Autocorrect => autocorrect_tab,
+            Tab::Learning => learning_tab,
+            Tab::Shortcuts => shortcuts_tab,
+            Tab::Appearance => appearance_tab,
+        };
+        let tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .px_6()
+            .pb_3()
+            .children(Tab::ALL.map(|tab| {
+                let on = tab == self.tab;
                 div()
-                    .pt_6()
-                    .text_size(px(12.0))
-                    .text_color(k.faint)
-                    .child(format!(
-                        "{} words learned from you, {} in your dictionary. Nothing leaves your computer.",
-                        self.learned,
-                        self.dictionary.borrow().words().len()
-                    )),
-            );
+                    .id(tab.label())
+                    .px_3()
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .text_size(px(13.0))
+                    .when(on, |d| d.bg(k.raised).text_color(k.text))
+                    .when(!on, |d| d.text_color(k.muted).hover(|d| d.bg(k.surface)))
+                    .child(tab.label())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.tab = tab;
+                        cx.notify();
+                    }))
+            }));
+        let content = div()
+            .w_full()
+            .max_w(px(620.0))
+            .px_6()
+            .pb_8()
+            .flex()
+            .flex_col()
+            .child(page)
+            .child(footer);
         div()
             .size_full()
             .flex()
@@ -815,23 +906,45 @@ impl Render for SettingsView {
             .child(
                 div()
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .px_6()
                     .py_4()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
                     .text_size(px(16.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Settings"),
+                    .child("Settings")
+                    .child(
+                        div()
+                            .id("open-editor")
+                            .px_3()
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .bg(k.surface)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::NORMAL)
+                            .child("Open editor")
+                            .on_click(|_, _, _| open_editor()),
+                    ),
             )
+            .child(
+                div()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(tabs),
+            )
+            // The scrolling box is a plain block: in a flex row its child would be squeezed to the box's height and never overflow.
             .child(
                 div()
                     .id("settings-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .flex()
-                    .justify_center()
-                    .child(content),
+                    .child(div().w_full().flex().justify_center().child(content)),
             )
     }
 }

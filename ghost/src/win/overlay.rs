@@ -655,6 +655,7 @@ unsafe fn tray_menu(hwnd: HWND) {
             },
         );
         let _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings..."));
+        let _ = AppendMenuW(menu, MF_STRING, 5, w!("Open editor"));
         let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit"));
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -676,6 +677,7 @@ unsafe fn tray_menu(hwnd: HWND) {
                 show(hwnd, None);
             }
             3 => open_settings(),
+            5 => crate::settings_ui::open_editor(),
             4 => send(Event::ToggleStrip),
             2 => {
                 let nid = NOTIFYICONDATAW {
