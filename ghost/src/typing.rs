@@ -388,7 +388,7 @@ fn capitalise(word: &str) -> String {
 }
 
 /// The part of the top suggestion still to be typed: the rest of the word, or the whole next word after a space.
-fn ghost_text(top: &str, typed: &str) -> Option<String> {
+pub fn ghost_text(top: &str, typed: &str) -> Option<String> {
     let rest = if typed.is_empty() {
         top
     } else {
