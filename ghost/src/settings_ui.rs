@@ -559,6 +559,15 @@ impl SettingsView {
                     )
                     .item(
                         SettingItem::new(
+                            "Ghost text",
+                            switch(&self.prefs, |p| p.ghost, |p, v| p.ghost = v),
+                        )
+                        .description(
+                            "Show the best suggestion as faint text after the caret. Tab takes it. Works with or without the strip.",
+                        ),
+                    )
+                    .item(
+                        SettingItem::new(
                             "Suggestions shown",
                             number(
                                 &self.prefs,

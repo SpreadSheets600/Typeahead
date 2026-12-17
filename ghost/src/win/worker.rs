@@ -32,10 +32,10 @@ use windows::{
 use super::{
     anchor,
     hooks::{Event, PAUSED, SHOWN},
-    overlay::{self, Strip},
+    overlay::{self, Ghost, Strip},
     uia::Uia,
 };
-use crate::typing::Typing;
+use crate::typing::{Typing, ghost_text};
 
 /// Save to disk after this many learned lines.
 const SAVE_EVERY: u32 = 10;
@@ -221,6 +221,23 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             typing.suggestions(&settings)
         };
         SHOWN.store(words.len(), Ordering::Relaxed);
+        let wanted = !words.is_empty() || typing.last_fix().is_some();
+        let place = if wanted && !suppressed && !idle {
+            anchor::locate(uia.as_ref())
+        } else {
+            None
+        };
+        let ghost = settings
+            .ghost
+            .then(|| ghost_text(words.first()?, typing.typed_word()))
+            .flatten()
+            .map(|text| Ghost {
+                text,
+                place,
+                text_size: settings.text_size,
+                dark: settings.dark,
+            });
+        overlay::show_ghost(overlay, ghost);
         // Right after a correction the strip offers to take it back, even when there is nothing to suggest.
         let undo = (!suppressed && !idle)
             .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
@@ -229,7 +246,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             words,
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| typing.typed_word().to_string()),
-            place: anchor::locate(uia.as_ref()),
+            place,
             text_size: settings.text_size,
             dark: settings.dark,
         });

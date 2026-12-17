@@ -18,6 +18,7 @@ use windows::{
 use super::uia::Uia;
 
 /// Where the suggestion strip should sit.
+#[derive(Clone, Copy)]
 pub enum Place {
     /// Its bottom-left just above this point: the caret, or the top of a small text box.
     Above { x: i32, top: i32 },
