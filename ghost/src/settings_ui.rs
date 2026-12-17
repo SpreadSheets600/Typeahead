@@ -148,9 +148,9 @@ fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
 fn strip_preview(prefs: &Shared) -> impl IntoElement + use<> {
     let p = prefs.borrow();
     let (bg, border, chip, text, muted) = if p.dark {
-        (0x1E2040, 0x3A3E6E, 0x35386A, 0xECE9F5, 0x9A98B8)
+        (0x242426, 0x38383B, 0x38383B, 0xE6E6E8, 0x9A9A9F)
     } else {
-        (0xFFFFFF, 0xD7D5EA, 0xE6E5F6, 0x1B1C33, 0x6C6A8C)
+        (0xFFFFFF, 0xDCDCD8, 0xEEEEEC, 0x242426, 0x6A6A6F)
     };
     let size = px(p.text_size as f32);
     let words = ["table", "tabs", "tab", "tablet", "tabel"];
