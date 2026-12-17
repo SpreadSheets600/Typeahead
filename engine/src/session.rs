@@ -453,4 +453,21 @@ mod tests {
         }
         let _ = std::fs::remove_file(path);
     }
+
+    #[test]
+    fn hinglish_and_banglish_are_known_words() {
+        let path = db("romanized");
+        for typed in [
+            "tui kemon acho ",
+            "amar bhalo lagche ",
+            "ami tomake bhalobashi ",
+            "yaar kya haal hai ",
+            "mujhe kuch nahi pata ",
+        ] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), typed);
+        }
+        let _ = std::fs::remove_file(path);
+    }
 }
