@@ -42,6 +42,8 @@ pub struct Session {
     store: Store,
     speller: Speller,
     known: HashSet<String>,
+    // shortcut: not saved, so after a restart an undone slip such as "thats" is fixed again until undone again.
+    declined: HashSet<String>,
     text: String,
     history: Vec<String>,
     /// Text before this byte offset has already been learned.
@@ -65,6 +67,7 @@ impl Session {
         let vocab = model.vocab();
         Self {
             known: vocab.keys().cloned().collect(),
+            declined: HashSet::new(),
             speller: Speller::new(vocab),
             lm: CharLm::bundled(),
             model,
@@ -137,17 +140,30 @@ impl Session {
         let word = &self.text[word_start..];
         let before = self.text[..word_start].trim_end();
         let at_sentence_start = before.is_empty() || before.ends_with(['.', '!', '?']);
-        let skip = word.chars().count() < predict::MIN_CONTEXT_LEN
-            || word.chars().any(|c| c.is_ascii_digit())
+        let lower = word.to_lowercase();
+        let skip = word.chars().any(|c| c.is_ascii_digit())
             || word.chars().skip(1).any(char::is_uppercase)
-            || (word.starts_with(char::is_uppercase) && !at_sentence_start)
-            || self.known.contains(&word.to_lowercase());
+            || (word.starts_with(char::is_uppercase) && !at_sentence_start);
         if skip {
+            return None;
+        }
+        // A well-known slip ("thats", "im") is fixed even though the vocabulary holds the word, unless you took it back.
+        let slip = if self.declined.contains(&lower) {
+            None
+        } else {
+            self.speller.slip(word)
+        };
+        if slip.is_none()
+            && (word.chars().count() < predict::MIN_CONTEXT_LEN || self.known.contains(&lower))
+        {
             return None;
         }
         // The sentence decides first. Without it only the safest fixes apply (a repeated letter, one clear edit), the same
         // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
-        let fixed = predict::best_in_context(&self.speller, &self.lm, &self.model, word, before)
+        let fixed = slip
+            .or_else(|| {
+                predict::best_in_context(&self.speller, &self.lm, &self.model, word, before)
+            })
             .or_else(|| self.speller.squeeze(word))
             .or_else(|| {
                 (word.chars().count() >= MIN_AUTOCORRECT_LEN)
@@ -212,6 +228,7 @@ impl Session {
     /// You took a correction back, so the word is yours: it is never corrected again and is suggested from now on.
     fn adopt(&mut self, word: &str) {
         self.known.insert(word.to_lowercase());
+        self.declined.insert(word.to_lowercase());
         self.model.learn(word);
         self.speller = Speller::new(self.model.vocab());
         self.unsaved += 1;
@@ -467,6 +484,21 @@ mod tests {
             let mut s = session(&path);
             type_str(&mut s, typed);
             assert_eq!(s.text(), typed);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn common_slips_and_missing_apostrophes_are_fixed() {
+        let path = db("slips");
+        for (typed, fixed) in [
+            ("weve met tommorow ", "we've met tomorrow "),
+            ("i think thats realy true ", "I think that's really true "),
+            ("im comming ofcourse ", "I'm coming of course "),
+        ] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), fixed);
         }
         let _ = std::fs::remove_file(path);
     }

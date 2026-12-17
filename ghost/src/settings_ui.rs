@@ -144,6 +144,48 @@ fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
         )
 }
 
+/// What the strip looks like with the current settings: the word being typed, then the suggestions, the first on a chip.
+fn strip_preview(prefs: &Shared) -> impl IntoElement + use<> {
+    let p = prefs.borrow();
+    let (bg, border, chip, text, muted) = if p.dark {
+        (0x1E2040, 0x3A3E6E, 0x35386A, 0xECE9F5, 0x9A98B8)
+    } else {
+        (0xFFFFFF, 0xD7D5EA, 0xE6E5F6, 0x1B1C33, 0x6C6A8C)
+    };
+    let size = px(p.text_size as f32);
+    let words = ["table", "tabs", "tab", "tablet", "tabel"];
+    let cell = |word: &str, first: bool| {
+        div()
+            .px_3()
+            .py_1()
+            .rounded(px(10.0))
+            .when(first, |d| d.bg(rgb(chip)).font_weight(FontWeight::SEMIBOLD))
+            .text_color(rgb(text))
+            .child(word.to_string())
+    };
+    div().py_4().child(
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .self_start()
+            .p_1()
+            .rounded(px(14.0))
+            .border_1()
+            .border_color(rgb(border))
+            .bg(rgb(bg))
+            .text_size(size)
+            .child(div().px_3().text_color(rgb(muted)).child("tab"))
+            .children(
+                words
+                    .iter()
+                    .take(p.suggestions)
+                    .enumerate()
+                    .map(|(i, w)| cell(w, i == 0)),
+            ),
+    )
+}
+
 /// One shortcut line: its `;name` and an input for the text it expands to.
 struct Row {
     name: String,
@@ -500,8 +542,11 @@ impl SettingsView {
     }
 
     fn appearance(&self) -> SettingPage {
+        let prefs = self.prefs.clone();
+        let preview = SettingItem::render(move |_, _, _| strip_preview(&prefs));
         SettingPage::new("Strip")
             .icon(IconName::Palette)
+            .group(SettingGroup::new().title("Preview").item(preview))
             .group(
                 SettingGroup::new()
                     .title("Suggestion strip")
@@ -651,45 +696,44 @@ impl Render for SettingsView {
     }
 }
 
-/// The quiet.md look. Dark is the neutral grey of its settings screens (white-ish accent, filled cards, a pill on the
-/// current page); light keeps the site's pale grey-green with one green accent.
-fn quiet_theme(cx: &mut App) {
+/// Indigo ink with a saffron accent (dark), lavender-white with indigo (light). The suggestion strip uses the same colours.
+fn typeahead_theme(cx: &mut App) {
     let color = |hex: u32| -> Hsla { rgb(hex).into() };
     Theme::update(cx, |theme| {
         let dark = theme.mode.is_dark();
         let c = &mut theme.colors;
         if dark {
-            c.background = color(0x1f2021);
-            c.foreground = color(0xe8e8e8);
-            c.muted_foreground = color(0x8f9091);
-            c.border = color(0x2e2f30);
-            c.input = color(0x2e2f30);
-            c.group_box = color(0x262728);
-            c.sidebar = color(0x1f2021);
-            c.sidebar_border = color(0x1f2021);
-            c.sidebar_accent = color(0x2b2c2d);
-            c.sidebar_accent_foreground = color(0xe8e8e8);
-            c.primary = color(0xe8e8e8);
-            c.primary_hover = color(0xffffff);
-            c.primary_active = color(0xcfcfcf);
-            c.primary_foreground = color(0x1f2021);
-            c.ring = color(0x5a5b5c);
+            c.background = color(0x15162A);
+            c.foreground = color(0xECE9F5);
+            c.muted_foreground = color(0x9A98B8);
+            c.border = color(0x2E3158);
+            c.input = color(0x2E3158);
+            c.group_box = color(0x1E2040);
+            c.sidebar = color(0x111224);
+            c.sidebar_border = color(0x111224);
+            c.sidebar_accent = color(0x2A2D56);
+            c.sidebar_accent_foreground = color(0xF4B942);
+            c.primary = color(0xF4B942);
+            c.primary_hover = color(0xFFCB5C);
+            c.primary_active = color(0xD99E2B);
+            c.primary_foreground = color(0x15162A);
+            c.ring = color(0xF4B942);
         } else {
-            c.primary = color(0x2f7d4f);
-            c.primary_hover = color(0x23663d);
-            c.primary_active = color(0x23663d);
-            c.primary_foreground = color(0xffffff);
-            c.ring = color(0x2f7d4f);
-            c.background = color(0xf3f3f2);
-            c.foreground = color(0x1d211f);
-            c.muted_foreground = color(0x4a514d);
-            c.border = color(0xdfe6e2);
-            c.input = color(0xdfe6e2);
-            c.group_box = color(0xffffff);
-            c.sidebar = color(0xeef0ee);
-            c.sidebar_border = color(0xdfe6e2);
-            c.sidebar_accent = color(0xe4f7c6);
-            c.sidebar_accent_foreground = color(0x1d211f);
+            c.background = color(0xF5F4FA);
+            c.foreground = color(0x1B1C33);
+            c.muted_foreground = color(0x6C6A8C);
+            c.border = color(0xDDDBEE);
+            c.input = color(0xDDDBEE);
+            c.group_box = color(0xFFFFFF);
+            c.sidebar = color(0xECEBF6);
+            c.sidebar_border = color(0xECEBF6);
+            c.sidebar_accent = color(0xDCDAF2);
+            c.sidebar_accent_foreground = color(0x3B3FA8);
+            c.primary = color(0x3B3FA8);
+            c.primary_hover = color(0x2E3290);
+            c.primary_active = color(0x2E3290);
+            c.primary_foreground = color(0xFFFFFF);
+            c.ring = color(0x3B3FA8);
         }
         theme.radius = px(8.0);
         theme.radius_lg = px(12.0);
@@ -702,7 +746,7 @@ pub fn run() {
         .run(|cx| {
             gpui_kit::init(cx);
             Theme::sync_system_appearance(None, cx);
-            quiet_theme(cx);
+            typeahead_theme(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,

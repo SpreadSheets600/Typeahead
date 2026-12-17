@@ -1,4 +1,9 @@
-use std::{mem::size_of, sync::Mutex, sync::atomic::Ordering};
+use std::{
+    mem::size_of,
+    sync::Mutex,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use windows::{
     Win32::{
@@ -20,11 +25,13 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 GetClientRect, GetCursorPos, GetForegroundWindow, GetSystemMetrics, HICON,
-                HWND_TOPMOST, IDI_APPLICATION, IMAGE_ICON, LR_SHARED, LoadIconW, LoadImageW,
-                MF_STRING, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSMICON, SM_CYSMICON,
-                SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
-                ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WNDCLASSW,
+                HWND_TOPMOST, IDI_APPLICATION, IMAGE_ICON, IsWindowVisible, KillTimer, LR_SHARED,
+                LWA_ALPHA, LoadIconW, LoadImageW, MF_STRING, PostMessageW, PostQuitMessage,
+                RegisterClassW, SM_CXSMICON, SM_CYSMICON, SPI_GETCLIENTAREAANIMATION, SW_HIDE,
+                SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes,
+                SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
                 WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
@@ -63,6 +70,11 @@ pub struct Strip {
     pub dark: bool,
 }
 
+/// 0xRRGGBB as GDI wants it (0x00BBGGRR).
+const fn rgb(hex: u32) -> COLORREF {
+    COLORREF(((hex & 0xFF) << 16) | (hex & 0xFF00) | (hex >> 16))
+}
+
 struct Palette {
     background: COLORREF,
     /// One-pixel outline, so the strip reads on any page colour.
@@ -76,23 +88,24 @@ struct Palette {
 
 impl Strip {
     fn palette(&self) -> Palette {
+        // Indigo ink with a saffron-tinted chip, the same palette as the settings window.
         if self.dark {
             Palette {
-                background: COLORREF(0x002B_2B2B),
-                border: COLORREF(0x0048_4848),
-                chip: COLORREF(0x003E_3E3E),
-                text: COLORREF(0x00EE_EEEE),
-                muted: COLORREF(0x00A0_A0A0),
-                divider: COLORREF(0x005A_5A5A),
+                background: rgb(0x1E2040),
+                border: rgb(0x3A3E6E),
+                chip: rgb(0x35386A),
+                text: rgb(0xECE9F5),
+                muted: rgb(0x9A98B8),
+                divider: rgb(0x34376A),
             }
         } else {
             Palette {
-                background: COLORREF(0x00FA_FAFA),
-                border: COLORREF(0x00D4_D4D4),
-                chip: COLORREF(0x00E8_E8E8),
-                text: COLORREF(0x0020_2020),
-                muted: COLORREF(0x0070_7070),
-                divider: COLORREF(0x00C8_C8C8),
+                background: rgb(0xFFFFFF),
+                border: rgb(0xD7D5EA),
+                chip: rgb(0xE6E5F6),
+                text: rgb(0x1B1C33),
+                muted: rgb(0x6C6A8C),
+                divider: rgb(0xE0DFF0),
             }
         }
     }
@@ -107,6 +120,61 @@ struct Shown {
 }
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
+
+/// The strip fades in and rises into place when it appears; later changes while it is up are not animated.
+const FADE: Duration = Duration::from_millis(140);
+const RISE: i32 = 6;
+const ANIM_TIMER: usize = 1;
+
+struct Anim {
+    start: Instant,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+static ANIM: Mutex<Option<Anim>> = Mutex::new(None);
+
+/// Off when Windows animations are turned off, so reduced motion is respected.
+fn animations_enabled() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut _ as *mut _),
+            Default::default(),
+        )
+        .is_ok()
+            && on.as_bool()
+    }
+}
+
+/// Puts the strip where the animation says it is right now, and stops the timer once it has arrived.
+unsafe fn step(hwnd: HWND) {
+    let mut guard = ANIM.lock().expect("anim lock");
+    let Some(anim) = guard.as_ref() else { return };
+    let t = (anim.start.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    let y = anim.y + (RISE as f32 * (1.0 - eased)) as i32;
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), (255.0 * eased) as u8, LWA_ALPHA);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            anim.x,
+            y,
+            anim.width,
+            anim.height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        if t >= 1.0 {
+            let _ = KillTimer(Some(hwnd), ANIM_TIMER);
+            *guard = None;
+        }
+    }
+}
 
 /// Shows the strip, or with None hides it. Safe to call from any thread.
 pub fn show(overlay: HWND, strip: Option<Strip>) {
@@ -133,7 +201,7 @@ pub fn create() -> HWND {
         RegisterClassW(&wc);
         // No WS_EX_TRANSPARENT: the strip is clicked. WS_EX_NOACTIVATE keeps focus (and the caret) in the app being typed in.
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             class,
             w!("Typeahead"),
             WS_POPUP,
@@ -147,6 +215,7 @@ pub fn create() -> HWND {
             None,
         )
         .expect("strip window");
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         add_tray(hwnd);
         hwnd
     }
@@ -182,6 +251,8 @@ unsafe fn update(hwnd: HWND) {
     let mut guard = STRIP.lock().expect("strip lock");
     let Some(shown) = guard.as_mut() else {
         unsafe {
+            *ANIM.lock().expect("anim lock") = None;
+            let _ = KillTimer(Some(hwnd), ANIM_TIMER);
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
         return;
@@ -245,15 +316,37 @@ unsafe fn update(hwnd: HWND) {
                 work.bottom - height - GAP_ABOVE_TASKBAR,
             ),
         };
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
+        let appearing = !IsWindowVisible(hwnd).as_bool();
+        let mut anim = ANIM.lock().expect("anim lock");
+        match anim.as_mut() {
+            Some(running) => {
+                (running.x, running.y, running.width, running.height) = (x, y, width, height)
+            }
+            None if appearing && animations_enabled() => {
+                *anim = Some(Anim {
+                    start: Instant::now(),
+                    x,
+                    y,
+                    width,
+                    height,
+                });
+                let _ = SetTimer(Some(hwnd), ANIM_TIMER, 15, None);
+            }
+            None => {
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+        drop(anim);
+        step(hwnd);
         // Rounded corners; the system takes ownership of the region.
         let corner = CORNER.min(height);
         SetWindowRgn(
@@ -470,6 +563,7 @@ unsafe extern "system" fn window_proc(
     unsafe {
         match msg {
             WM_STRIP => update(hwnd),
+            WM_TIMER => step(hwnd),
             WM_PAINT => paint(hwnd),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),
             WM_LBUTTONDOWN => click(i32::from(lparam.0 as i16)),
