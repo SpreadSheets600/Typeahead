@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::{
     charlm::CharLm,
     model::{Model, Suggestion},
@@ -23,6 +25,11 @@ const LOOSE_MIN_SCORE: f32 = -6.0;
 const RIGHT_MARGIN: f32 = 3.0;
 /// ...and the fix together with what follows it must average at least this per character.
 const RIGHT_MIN_PER_CHAR: f32 = -2.0;
+
+/// Nats added to a fix for how likely the n-gram model (yours on top of generic English) finds it after the words before:
+/// `FOLLOW_WEIGHT * ln(1 + FOLLOW_SCALE * share)`, so a phrase you write often can settle a close call.
+const FOLLOW_WEIGHT: f32 = 1.0;
+const FOLLOW_SCALE: f64 = 10.0;
 
 /// How many n-gram candidates the character model re-ranks.
 const POOL: usize = 12;
@@ -110,23 +117,57 @@ pub fn ranked_spellings(
     ranked
 }
 
-/// When a finished unknown word has several one-edit fixes, the one the surrounding words clearly prefer.
-pub fn best_in_context(speller: &Speller, lm: &CharLm, word: &str, left: &str) -> Option<String> {
+/// What the n-gram model expects after `left`, by lowercase word.
+fn follows(model: &Model, left: &str) -> HashMap<String, f64> {
+    let before = format!("{} ", left.trim_end());
+    model
+        .suggest(&before, 40)
+        .into_iter()
+        .map(|s| (s.text.to_lowercase(), s.score))
+        .collect()
+}
+
+fn follow_bonus(follows: &HashMap<String, f64>, word: &str) -> f32 {
+    let share = follows.get(word).copied().unwrap_or(0.0);
+    FOLLOW_WEIGHT * (1.0 + FOLLOW_SCALE * share).ln() as f32
+}
+
+/// When a finished unknown word has several one-edit fixes, the one the surrounding words (and your own phrasing) clearly prefer.
+pub fn best_in_context(
+    speller: &Speller,
+    lm: &CharLm,
+    model: &Model,
+    word: &str,
+    left: &str,
+) -> Option<String> {
     let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
     if !plain || speller.knows(word) {
         return None;
     }
-    if word.chars().count() >= MIN_OFFER_LEN
-        && let [(best, a), (_, b), ..] = ranked_spellings(speller, lm, word, left, 1, 6).as_slice()
-        && a - b >= CONTEXT_MARGIN
-    {
-        return Some(best.clone());
+    let follows = follows(model, left);
+    if word.chars().count() >= MIN_OFFER_LEN {
+        let mut ranked = ranked_spellings(speller, lm, word, left, 1, 6);
+        for (c, score) in &mut ranked {
+            *score += follow_bonus(&follows, c);
+        }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if let [(best, a), (_, b), ..] = ranked.as_slice()
+            && a - b >= CONTEXT_MARGIN
+        {
+            return Some(best.clone());
+        }
     }
-    best_loose(speller, lm, word, left)
+    best_loose(speller, lm, word, left, &follows)
 }
 
 /// Fixes the strict pass leaves alone: 3-letter words and a wrong or stray first letter. Only when the sentence is sure.
-fn best_loose(speller: &Speller, lm: &CharLm, word: &str, left: &str) -> Option<String> {
+fn best_loose(
+    speller: &Speller,
+    lm: &CharLm,
+    word: &str,
+    left: &str,
+    follows: &HashMap<String, f64>,
+) -> Option<String> {
     if word.chars().count() < MIN_CONTEXT_LEN {
         return None;
     }
@@ -135,7 +176,7 @@ fn best_loose(speller: &Speller, lm: &CharLm, word: &str, left: &str) -> Option<
         .candidates_any_start(word, 1, 8)
         .into_iter()
         .map(|c| {
-            let score = context.score(&format!("{c} "));
+            let score = context.score(&format!("{c} ")) + follow_bonus(follows, &c);
             (c, score)
         })
         .collect();
@@ -198,6 +239,17 @@ mod tests {
         let mut m = Model::default();
         base::seed_bundled(&mut m);
         Speller::new(m.vocab())
+    }
+
+    #[test]
+    fn a_phrase_you_write_often_earns_a_bonus() {
+        let mut m = Model::default();
+        for _ in 0..20 {
+            m.learn("ami tomake bhalobashi");
+        }
+        let f = follows(&m, "ami");
+        assert!(follow_bonus(&f, "tomake") > follow_bonus(&f, "zzzz"));
+        assert_eq!(follow_bonus(&f, "zzzz"), 0.0);
     }
 
     #[test]

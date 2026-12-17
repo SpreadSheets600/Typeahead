@@ -139,7 +139,7 @@ impl Typing {
         let fixed = self
             .speller
             .slip(word)
-            .or_else(|| predict::best_in_context(&self.speller, &self.lm, word, left))
+            .or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
             .or_else(|| self.speller.correct_confident(word))?;
         let original = word.to_string();
         let erase = original.chars().count() + 1;
