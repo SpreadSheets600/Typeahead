@@ -1,7 +1,12 @@
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, RwLock},
+};
 
 use crate::{
     charlm::CharLm,
+    dictionary::Dictionary,
     edit,
     model::Model,
     model::Suggestion,
@@ -33,12 +38,31 @@ enum Last {
     Applied,
 }
 
+/// Suggestions for one line, computed away from the session (see `Session::suggestion_job`).
+pub struct SuggestJob {
+    model: Arc<RwLock<Model>>,
+    lm: Arc<CharLm>,
+    line: String,
+    k: usize,
+}
+
+impl SuggestJob {
+    pub fn run(&self) -> Vec<Suggestion> {
+        predict::suggest(
+            &self.model.read().expect("model lock"),
+            &self.lm,
+            &self.line,
+            self.k,
+        )
+    }
+}
+
 /// An editing session: the text buffer plus autocomplete, autocorrect, undo and learning.
 /// The UI only forwards keys to this and renders `text()` and `suggestions()`.
 // shortcut: the cursor is always at the end of the text, add real cursor movement when the editor needs it.
 pub struct Session {
-    model: Model,
-    lm: CharLm,
+    model: Arc<RwLock<Model>>,
+    lm: Arc<CharLm>,
     store: Store,
     speller: Speller,
     known: HashSet<String>,
@@ -49,8 +73,12 @@ pub struct Session {
     /// Text before this byte offset has already been learned.
     committed: usize,
     last: Option<Last>,
-    /// The word as typed, while the correction that replaced it is still the last thing that happened.
-    fixed_from: Option<String>,
+    /// The word as typed and what it became, while that correction is still the last thing that happened.
+    fixed_from: Option<(String, String)>,
+    /// Words you took back, kept in a file shared with the tray app.
+    dictionary: Option<Dictionary>,
+    autocorrect_on: bool,
+    learning_on: bool,
     held: Option<Held>,
     unsaved: u32,
 }
@@ -69,16 +97,143 @@ impl Session {
             known: vocab.keys().cloned().collect(),
             declined: HashSet::new(),
             speller: Speller::new(vocab),
-            lm: CharLm::bundled(),
-            model,
+            lm: Arc::new(CharLm::bundled()),
+            model: Arc::new(RwLock::new(model)),
             store,
             text: String::new(),
             history: Vec::new(),
             committed: 0,
             last: None,
             fixed_from: None,
+            dictionary: None,
+            autocorrect_on: true,
+            learning_on: true,
             held: None,
             unsaved: 0,
+        }
+    }
+
+    /// Keeps the words you take back in `dictionary`, and treats the ones already in it as yours.
+    pub fn with_dictionary(mut self, dictionary: Dictionary) -> Self {
+        let unseen: Vec<&str> = dictionary
+            .words()
+            .into_iter()
+            .filter(|w| !self.known.contains(*w))
+            .collect();
+        if !unseen.is_empty() {
+            self.model
+                .write()
+                .expect("model lock")
+                .learn(&unseen.join("\n"));
+            self.known.extend(unseen.iter().map(|w| w.to_string()));
+            self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        }
+        self.declined
+            .extend(dictionary.words().into_iter().map(String::from));
+        self.dictionary = Some(dictionary);
+        self
+    }
+
+    pub fn set_autocorrect(&mut self, on: bool) {
+        self.autocorrect_on = on;
+    }
+
+    /// Off, finished lines are no longer learned from.
+    pub fn set_learning(&mut self, on: bool) {
+        self.learning_on = on;
+    }
+
+    /// The word you just finished when it is new to the model and was left as typed, so it can be offered to your words.
+    pub fn unknown_word(&self) -> Option<String> {
+        let rest = self
+            .text
+            .strip_suffix(|c: char| !c.is_alphanumeric() && c != '\'')?;
+        let word = predict::typed_prefix(rest);
+        let plain = word.chars().count() >= 3
+            && word.chars().all(|c| c.is_alphabetic() || c == '\'')
+            && !word.chars().skip(1).any(char::is_uppercase);
+        (plain && !self.known.contains(&word.to_lowercase())).then(|| word.to_string())
+    }
+
+    /// Makes `word` yours: never corrected, and suggested from now on.
+    pub fn add_word(&mut self, word: &str) {
+        self.adopt(word);
+    }
+
+    /// What autocorrect just changed, as (the word you typed, the word it became), until the next key.
+    pub fn last_correction(&self) -> Option<(&str, &str)> {
+        let (original, fixed) = self.fixed_from.as_ref()?;
+        (self.last == Some(Last::Applied)).then_some((original.as_str(), fixed.as_str()))
+    }
+
+    /// Words you took back from autocorrect, in order.
+    pub fn adopted_words(&self) -> Vec<&str> {
+        self.dictionary
+            .as_ref()
+            .map_or_else(Vec::new, Dictionary::words)
+    }
+
+    /// Stops protecting an adopted word. (What the model already learned from it stays until you clear personal data.)
+    pub fn forget(&mut self, word: &str) {
+        let Some(dictionary) = self.dictionary.as_mut() else {
+            return;
+        };
+        let keep: Vec<String> = dictionary
+            .words()
+            .into_iter()
+            .filter(|w| !w.eq_ignore_ascii_case(word))
+            .map(String::from)
+            .collect();
+        if let Err(e) = dictionary.replace(keep) {
+            eprintln!("could not save the dictionary: {e}");
+        }
+        self.declined.remove(&word.to_lowercase());
+    }
+
+    /// Learns from existing writing (notes, emails); returns how many words it contained.
+    pub fn import(&mut self, text: &str) -> usize {
+        let words: Vec<String> = tokenize(text)
+            .into_iter()
+            .filter(|t| is_word(t))
+            .map(|t| t.to_lowercase())
+            .collect();
+        self.model.write().expect("model lock").learn(text);
+        self.known.extend(words.iter().cloned());
+        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        self.save();
+        words.len()
+    }
+
+    /// Forgets everything personal: learned words, the adopted list and the text on screen. The generic base stays.
+    pub fn clear_personal(&mut self) {
+        self.model.write().expect("model lock").clear();
+        crate::base::seed_bundled(&mut self.model.write().expect("model lock"));
+        if let Some(dictionary) = self.dictionary.as_mut()
+            && let Err(e) = dictionary.replace(Vec::new())
+        {
+            eprintln!("could not save the dictionary: {e}");
+        }
+        let vocab = self.model.read().expect("model lock").vocab();
+        self.known = vocab.keys().cloned().collect();
+        self.speller = Speller::new(vocab);
+        self.declined.clear();
+        self.text.clear();
+        self.history.clear();
+        self.committed = 0;
+        self.fixed_from = None;
+        self.held = None;
+        self.last = None;
+        self.save();
+    }
+
+    /// The same suggestions as `suggestions(k)`, as work that can run on another thread so typing never waits for it.
+    pub fn suggestion_job(&self, k: usize) -> SuggestJob {
+        let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
+        SuggestJob {
+            model: self.model.clone(),
+            lm: self.lm.clone(),
+            line: self.text[line_start..].to_string(),
+            k,
         }
     }
 
@@ -92,7 +247,12 @@ impl Session {
 
     pub fn suggestions(&self, k: usize) -> Vec<Suggestion> {
         let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
-        predict::suggest(&self.model, &self.lm, &self.text[line_start..], k)
+        predict::suggest(
+            &self.model.read().expect("model lock"),
+            &self.lm,
+            &self.text[line_start..],
+            k,
+        )
     }
 
     fn snapshot(&mut self) {
@@ -127,7 +287,10 @@ impl Session {
     }
 
     /// Corrects the word just finished; returns the word as it was typed when it was changed.
-    fn autocorrect(&mut self) -> Option<String> {
+    fn autocorrect(&mut self) -> Option<(String, String)> {
+        if !self.autocorrect_on {
+            return None;
+        }
         if !self.text.ends_with(char::is_alphanumeric) {
             return None;
         }
@@ -162,7 +325,13 @@ impl Session {
         // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
         let fixed = slip
             .or_else(|| {
-                predict::best_in_context(&self.speller, &self.lm, &self.model, word, before)
+                predict::best_in_context(
+                    &self.speller,
+                    &self.lm,
+                    &self.model.read().expect("model lock"),
+                    word,
+                    before,
+                )
             })
             .or_else(|| self.speller.squeeze(word))
             .or_else(|| {
@@ -182,7 +351,7 @@ impl Session {
         self.snapshot();
         self.text.truncate(word_start);
         self.text.push_str(&fixed);
-        Some(original)
+        Some((original, fixed))
     }
 
     /// The one clear one-edit fix of a word, also at the start of a sentence where it is capitalised.
@@ -198,7 +367,7 @@ impl Session {
     }
 
     /// Judges the held word again with the words typed since; returns it as typed when it was changed.
-    fn recheck_held(&mut self) -> Option<String> {
+    fn recheck_held(&mut self) -> Option<(String, String)> {
         let mut held = self.held.take()?;
         let end = held.start + held.word.len();
         if held.start < self.committed || self.text.get(held.start..end) != Some(held.word.as_str())
@@ -222,15 +391,20 @@ impl Session {
         };
         self.snapshot();
         self.text.replace_range(held.start..end, &fixed);
-        Some(held.word)
+        Some((held.word, fixed))
     }
 
     /// You took a correction back, so the word is yours: it is never corrected again and is suggested from now on.
     fn adopt(&mut self, word: &str) {
         self.known.insert(word.to_lowercase());
         self.declined.insert(word.to_lowercase());
-        self.model.learn(word);
-        self.speller = Speller::new(self.model.vocab());
+        self.model.write().expect("model lock").learn(word);
+        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        if let Some(dictionary) = self.dictionary.as_mut()
+            && let Err(e) = dictionary.add(word)
+        {
+            eprintln!("could not save the dictionary: {e}");
+        }
         self.unsaved += 1;
     }
 
@@ -238,7 +412,7 @@ impl Session {
     pub fn backspace(&mut self) {
         if self.last == Some(Last::Applied) {
             self.undo();
-            if let Some(word) = self.fixed_from.take() {
+            if let Some((word, _)) = self.fixed_from.take() {
                 self.adopt(&word);
             }
             return;
@@ -286,7 +460,7 @@ impl Session {
     fn learn_pending(&mut self) {
         let pending = self.text[self.committed..].to_string();
         self.committed = self.text.len();
-        if pending.trim().is_empty() {
+        if pending.trim().is_empty() || !self.learning_on {
             return;
         }
         self.known.extend(
@@ -295,7 +469,7 @@ impl Session {
                 .filter(|t| is_word(t))
                 .map(|t| t.to_lowercase()),
         );
-        self.model.learn(&pending);
+        self.model.write().expect("model lock").learn(&pending);
         self.unsaved += 1;
         if self.unsaved >= SAVE_EVERY {
             self.save();
@@ -305,7 +479,7 @@ impl Session {
     /// Learns whatever is still pending and writes everything to disk. Call on exit.
     pub fn save(&mut self) {
         self.learn_pending_if_dirty();
-        if let Err(e) = self.store.save(&self.model) {
+        if let Err(e) = self.store.save(&self.model.read().expect("model lock")) {
             eprintln!("could not save: {e}");
         }
         self.unsaved = 0;
@@ -500,6 +674,89 @@ mod tests {
             type_str(&mut s, typed);
             assert_eq!(s.text(), fixed);
         }
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn dictionary(name: &str) -> Dictionary {
+        let path =
+            std::env::temp_dir().join(format!("typeahead-{name}-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Dictionary::at(path)
+    }
+
+    #[test]
+    fn the_last_correction_is_reported_until_the_next_key() {
+        let path = db("last-correction");
+        let mut s = session(&path);
+        assert_eq!(s.last_correction(), None);
+        type_str(&mut s, "we sat at the tabel ");
+        assert_eq!(s.last_correction(), Some(("tabel", "table")));
+        type_str(&mut s, "a");
+        assert_eq!(s.last_correction(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn taking_a_correction_back_lists_the_word_and_forgetting_removes_it() {
+        let path = db("adopted-list");
+        let mut s = session(&path).with_dictionary(dictionary("adopted-list"));
+        type_str(&mut s, "we sat at the tabel ");
+        s.backspace();
+        assert_eq!(s.adopted_words(), ["tabel"]);
+        s.forget("Tabel");
+        assert!(s.adopted_words().is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn importing_teaches_words_and_clearing_forgets_them() {
+        let path = db("import-clear");
+        let mut s = session(&path).with_dictionary(dictionary("import-clear"));
+        assert_eq!(s.import("zorblat zorblat quuxify"), 3);
+        type_str(&mut s, "zorb");
+        assert!(s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        s.clear_personal();
+        assert_eq!(s.text(), "");
+        type_str(&mut s, "zorb");
+        assert!(!s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn switches_stop_autocorrect_and_learning() {
+        let path = db("switches");
+        let mut s = session(&path);
+        s.set_autocorrect(false);
+        type_str(&mut s, "the tabel ");
+        assert_eq!(s.text(), "the tabel ");
+        s.set_learning(false);
+        type_str(&mut s, "zorblat ");
+        s.newline();
+        type_str(&mut s, "zorb");
+        assert!(!s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_unknown_word_can_be_added() {
+        let path = db("unknown-word");
+        let mut s = session(&path);
+        s.set_autocorrect(false);
+        type_str(&mut s, "ami zorblat ");
+        assert_eq!(s.unknown_word().as_deref(), Some("zorblat"));
+        s.add_word("zorblat");
+        assert_eq!(s.unknown_word(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_suggestion_job_gives_the_same_answer_on_another_thread() {
+        let path = db("job");
+        let mut s = session(&path);
+        type_str(&mut s, "see you tomo");
+        let job = s.suggestion_job(3);
+        let from_thread = std::thread::spawn(move || job.run()).join().unwrap();
+        assert_eq!(from_thread, s.suggestions(3));
         let _ = std::fs::remove_file(path);
     }
 }

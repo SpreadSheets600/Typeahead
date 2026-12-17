@@ -1,6 +1,6 @@
 //! Tiny character-level transformer (int8 weights), trained by `train/`. Case-aware, so it can judge capitalization.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Mutex};
 
 /// Same order as the old lowercase-only vocabulary with capitals appended, so the shared indices (and `SPACE`) stay put.
 const VOCAB: &str = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -94,7 +94,7 @@ struct Cached {
 }
 
 pub struct CharLm {
-    cache: RefCell<Option<Cached>>,
+    cache: Mutex<Option<Cached>>,
     ctx: usize,
     dim: usize,
     heads: usize,
@@ -215,7 +215,7 @@ impl CharLm {
             });
         }
         Ok(Self {
-            cache: RefCell::new(None),
+            cache: Mutex::new(None),
             ctx,
             dim,
             heads,
@@ -295,14 +295,14 @@ impl CharLm {
             .into_iter()
             .chain(chars[start..].iter().map(|c| token(*c)))
             .collect();
-        let (mut state, mut logp, done) = match self.cache.borrow_mut().take() {
+        let (mut state, mut logp, done) = match self.cache.lock().expect("lm cache").take() {
             Some(c) if ids.starts_with(&c.ids) => (c.state, c.logp, c.ids.len()),
             _ => (self.fresh(), Vec::new(), 0),
         };
         for id in &ids[done..] {
             logp = self.step(&mut state, *id);
         }
-        *self.cache.borrow_mut() = Some(Cached {
+        *self.cache.lock().expect("lm cache") = Some(Cached {
             ids,
             state: state.clone(),
             logp: logp.clone(),
