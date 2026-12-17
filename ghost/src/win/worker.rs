@@ -210,8 +210,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || !settings.show_strip || PAUSED.load(Ordering::Relaxed)
-        {
+        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) {
             Vec::new()
         } else {
             typing.suggestions(&settings)
