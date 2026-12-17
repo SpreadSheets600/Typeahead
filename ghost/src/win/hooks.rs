@@ -11,7 +11,8 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK,
             VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK,
-            VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_TAB,
+            VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SPACE,
+            VK_TAB,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, KBDLLHOOKSTRUCT,
@@ -30,6 +31,8 @@ pub enum Event {
     Reset,
     /// Suggestion number `n` was chosen (Tab, Ctrl+digit or a click on the strip).
     Pick(usize),
+    /// Show or hide the suggestion strip (Ctrl+Alt+Space or the tray menu).
+    ToggleStrip,
     Quit,
 }
 
@@ -102,6 +105,10 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     }
     let (ctrl, alt) = (is_down(VK_CONTROL), is_down(VK_MENU));
     let shown = SHOWN.load(Ordering::Relaxed);
+    if vk == VK_SPACE && ctrl && alt {
+        send(Event::ToggleStrip);
+        return true;
+    }
     if vk == VK_TAB && !ctrl && !alt && shown > 0 {
         send(Event::Pick(0));
         return true;

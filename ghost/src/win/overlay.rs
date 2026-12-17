@@ -4,12 +4,12 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
-            ANTIALIASED_QUALITY, BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreateRoundRectRgn,
-            CreateSolidBrush, DEFAULT_CHARSET, DeleteObject, EndPaint, FF_DONTCARE, FW_NORMAL,
-            FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, HFONT,
-            InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-            OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-            SetWindowRgn, TRANSPARENT, TextOutW,
+            ANTIALIASED_QUALITY, BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen,
+            CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET, DeleteObject, EndPaint,
+            FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW,
+            GetTextExtentPoint32W, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect,
+            SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT, TextOutW,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -32,6 +32,8 @@ use windows::{
     core::{PCWSTR, w},
 };
 
+use engine::settings::Settings;
+
 use super::{
     anchor::Place,
     hooks::{Event, PAUSED, send},
@@ -47,6 +49,8 @@ const GAP_ABOVE_TEXT: i32 = 6;
 /// With no caret known, the strip sits this far above the window's bottom edge: just above a chat app's input box.
 const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
+/// Corner diameter of the strip and of the chip behind the first suggestion.
+const CORNER: i32 = 14;
 
 pub struct Strip {
     pub words: Vec<String>,
@@ -61,6 +65,10 @@ pub struct Strip {
 
 struct Palette {
     background: COLORREF,
+    /// One-pixel outline, so the strip reads on any page colour.
+    border: COLORREF,
+    /// Behind the first suggestion, the one Tab takes.
+    chip: COLORREF,
     text: COLORREF,
     muted: COLORREF,
     divider: COLORREF,
@@ -71,13 +79,17 @@ impl Strip {
         if self.dark {
             Palette {
                 background: COLORREF(0x002B_2B2B),
+                border: COLORREF(0x0048_4848),
+                chip: COLORREF(0x003E_3E3E),
                 text: COLORREF(0x00EE_EEEE),
                 muted: COLORREF(0x00A0_A0A0),
                 divider: COLORREF(0x005A_5A5A),
             }
         } else {
             Palette {
-                background: COLORREF(0x00F6_F6F6),
+                background: COLORREF(0x00FA_FAFA),
+                border: COLORREF(0x00D4_D4D4),
+                chip: COLORREF(0x00E8_E8E8),
                 text: COLORREF(0x0020_2020),
                 muted: COLORREF(0x0070_7070),
                 divider: COLORREF(0x00C8_C8C8),
@@ -243,7 +255,7 @@ unsafe fn update(hwnd: HWND) {
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
         // Rounded corners; the system takes ownership of the region.
-        let corner = height / 2;
+        let corner = CORNER.min(height);
         SetWindowRgn(
             hwnd,
             Some(CreateRoundRectRgn(
@@ -269,8 +281,32 @@ unsafe fn paint(hwnd: HWND) {
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             let background = CreateSolidBrush(colors.background);
-            FillRect(hdc, &rect, background);
+            let outline = CreatePen(PS_SOLID, 1, colors.border);
+            let (old_brush, old_pen) = (
+                SelectObject(hdc, background.into()),
+                SelectObject(hdc, outline.into()),
+            );
+            let _ = RoundRect(hdc, 0, 0, rect.right, rect.bottom, CORNER, CORNER);
+            // The first suggestion sits on a chip, so it is clear what Tab takes.
+            if let Some(&first) = shown.edges.first() {
+                let chip = CreateSolidBrush(colors.chip);
+                SelectObject(hdc, chip.into());
+                let _ = RoundRect(
+                    hdc,
+                    shown.lead + 4,
+                    4,
+                    first - 4,
+                    rect.bottom - 4,
+                    CORNER - 4,
+                    CORNER - 4,
+                );
+                SelectObject(hdc, old_brush);
+                let _ = DeleteObject(chip.into());
+            }
+            SelectObject(hdc, old_brush);
+            SelectObject(hdc, old_pen);
             let _ = DeleteObject(background.into());
+            let _ = DeleteObject(outline.into());
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, colors.text);
             let divider = CreateSolidBrush(colors.divider);
@@ -368,6 +404,16 @@ unsafe fn tray_menu(hwnd: HWND) {
             1,
             if paused { w!("Resume") } else { w!("Pause") },
         );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            4,
+            if Settings::load().show_strip {
+                w!("Hide suggestions\tCtrl+Alt+Space")
+            } else {
+                w!("Show suggestions\tCtrl+Alt+Space")
+            },
+        );
         let _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings..."));
         let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit"));
         let mut at = POINT::default();
@@ -390,6 +436,7 @@ unsafe fn tray_menu(hwnd: HWND) {
                 show(hwnd, None);
             }
             3 => open_settings(),
+            4 => send(Event::ToggleStrip),
             2 => {
                 let nid = NOTIFYICONDATAW {
                     cbSize: size_of::<NOTIFYICONDATAW>() as u32,

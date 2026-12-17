@@ -10,6 +10,8 @@ use crate::Store;
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
+    /// Draw the suggestion strip. Off, autocorrect and shortcuts still work, but Tab and Ctrl+digit are left to the app.
+    pub show_strip: bool,
     /// How many suggestions the strip shows.
     pub suggestions: usize,
     /// Typed letters before a word is completed.
@@ -33,6 +35,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
+            show_strip: true,
             suggestions: 3,
             min_letters: 2,
             next_word: true,
@@ -105,7 +108,7 @@ mod tests {
     fn missing_fields_fall_back_to_defaults() {
         let s: Settings = serde_json::from_str(r#"{"suggestions": 4}"#).unwrap();
         assert_eq!(s.suggestions, 4);
-        assert!(s.enabled && s.learn && s.next_word);
+        assert!(s.enabled && s.show_strip && s.learn && s.next_word);
     }
 
     #[test]

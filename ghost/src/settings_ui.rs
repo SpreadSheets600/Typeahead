@@ -23,7 +23,8 @@ use gpui_kit::{
 use gpui_kit::prelude::FluentBuilder as _;
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
-const TIPS: [(&str, &str); 5] = [
+const TIPS: [(&str, &str); 6] = [
+    ("Ctrl+Alt+Space", "show or hide the suggestion strip"),
     ("Tab", "take the first suggestion"),
     ("Ctrl+1 to Ctrl+5", "take another one"),
     ("Click", "pick any suggestion on the strip"),
@@ -453,38 +454,78 @@ impl SettingsView {
                         .child(div().text_color(cx.theme().muted_foreground).child(what))
                 }))
         });
+        let quick = SettingGroup::new()
+            .title("Quick switches")
+            .item(
+                SettingItem::new(
+                    "Suggest while I type",
+                    switch(&self.prefs, |p| p.enabled, |p, v| p.enabled = v),
+                )
+                .description("Everything at once: suggestions, autocorrect and learning."),
+            )
+            .item(
+                SettingItem::new(
+                    "Show the suggestion strip",
+                    switch(&self.prefs, |p| p.show_strip, |p, v| p.show_strip = v),
+                )
+                .description(
+                    "Hide the strip and keep autocorrect and shortcuts. Ctrl+Alt+Space does the same from anywhere.",
+                ),
+            );
         SettingPage::new("Overview")
             .icon(IconName::LayoutDashboard)
             .group(SettingGroup::new().item(hero).item(stats))
+            .group(quick)
             .group(SettingGroup::new().title("How to use it").item(tips))
     }
 
     fn general(&self) -> SettingPage {
         let startup = self.startup.clone();
         let startup_set = self.startup.clone();
-        SettingPage::new("General")
-            .icon(IconName::Settings)
+        SettingPage::new("General").icon(IconName::Settings).group(
+            SettingGroup::new()
+                .title("Typeahead")
+                .item(SettingItem::new(
+                    "Start with Windows",
+                    SettingField::switch(
+                        move |_| startup.get(),
+                        move |on, _| {
+                            if set_start_with_windows(on) {
+                                startup_set.set(on);
+                            }
+                        },
+                    ),
+                )),
+        )
+    }
+
+    fn appearance(&self) -> SettingPage {
+        SettingPage::new("Strip")
+            .icon(IconName::Palette)
             .group(
                 SettingGroup::new()
-                    .title("Typeahead")
+                    .title("Suggestion strip")
                     .item(
                         SettingItem::new(
-                            "Suggest while I type",
-                            switch(&self.prefs, |p| p.enabled, |p, v| p.enabled = v),
+                            "Show the strip",
+                            switch(&self.prefs, |p| p.show_strip, |p, v| p.show_strip = v),
                         )
-                        .description("Turn all suggestions on or off."),
+                        .description("Ctrl+Alt+Space or the tray menu toggles it too."),
                     )
-                    .item(SettingItem::new(
-                        "Start with Windows",
-                        SettingField::switch(
-                            move |_| startup.get(),
-                            move |on, _| {
-                                if set_start_with_windows(on) {
-                                    startup_set.set(on);
-                                }
-                            },
+                    .item(
+                        SettingItem::new(
+                            "Suggestions shown",
+                            number(
+                                &self.prefs,
+                                (1.0, 5.0),
+                                |p| p.suggestions as f64,
+                                |p, v| p.suggestions = v as usize,
+                            ),
+                        )
+                        .description(
+                            "Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one.",
                         ),
-                    )),
+                    ),
             )
             .group(
                 SettingGroup::new()
@@ -499,32 +540,19 @@ impl SettingsView {
                         ),
                     ))
                     .item(SettingItem::new(
-                        "Dark suggestion strip",
+                        "Dark strip",
                         switch(&self.prefs, |p| p.dark, |p, v| p.dark = v),
                     )),
             )
     }
 
-    fn suggestions(&self) -> SettingPage {
-        SettingPage::new("Suggestions")
-            .icon(IconName::WholeWord)
+    fn typing(&self) -> SettingPage {
+        let (read, write) = (self.dictionary.clone(), self.dictionary.clone());
+        SettingPage::new("Typing")
+            .icon(IconName::CaseSensitive)
             .group(
                 SettingGroup::new()
-                    .title("What to suggest")
-                    .item(
-                        SettingItem::new(
-                            "Suggestions shown",
-                            number(
-                                &self.prefs,
-                                (1.0, 5.0),
-                                |p| p.suggestions as f64,
-                                |p, v| p.suggestions = v as usize,
-                            ),
-                        )
-                        .description(
-                            "Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one.",
-                        ),
-                    )
+                    .title("Suggestions")
                     .item(SettingItem::new(
                         "Letters before completing a word",
                         number(
@@ -539,15 +567,9 @@ impl SettingsView {
                         switch(&self.prefs, |p| p.next_word, |p, v| p.next_word = v),
                     )),
             )
-    }
-
-    fn autocorrect(&self) -> SettingPage {
-        let (read, write) = (self.dictionary.clone(), self.dictionary.clone());
-        SettingPage::new("Autocorrect")
-            .icon(IconName::CaseSensitive)
             .group(
                 SettingGroup::new()
-                    .title("Corrections")
+                    .title("Autocorrect")
                     .item(
                         SettingItem::new(
                             "Fix typos when I finish a word",
@@ -556,24 +578,22 @@ impl SettingsView {
                         .description(
                             "Only clear slips like cna and dont. Backspace right after a fix undoes it and the word is never fixed again.",
                         ),
-                    ),
-            )
-            .group(
-                SettingGroup::new().title("My words").item(
-                    SettingItem::new(
-                        "Never change these words",
-                        SettingField::input(
-                            move |_| read.borrow().words().join(", ").into(),
-                            move |text: SharedString, _| {
-                                let words = text.split(',').map(str::to_string);
-                                if let Err(e) = write.borrow_mut().replace(words) {
-                                    eprintln!("could not save the dictionary: {e}");
-                                }
-                            },
-                        ),
                     )
-                    .description("Slang, names or Bengali written in English, separated by commas. Words you undo are added here."),
-                ),
+                    .item(
+                        SettingItem::new(
+                            "Never change these words",
+                            SettingField::input(
+                                move |_| read.borrow().words().join(", ").into(),
+                                move |text: SharedString, _| {
+                                    let words = text.split(',').map(str::to_string);
+                                    if let Err(e) = write.borrow_mut().replace(words) {
+                                        eprintln!("could not save the dictionary: {e}");
+                                    }
+                                },
+                            ),
+                        )
+                        .description("Slang, names or Bengali written in English, separated by commas. Words you undo are added here."),
+                    ),
             )
     }
 
@@ -623,11 +643,11 @@ impl Render for SettingsView {
             .with_group_variant(GroupBoxVariant::Fill)
             .sidebar_width(px(210.0))
             .page(self.overview())
-            .page(self.general())
-            .page(self.suggestions())
-            .page(self.autocorrect())
+            .page(self.appearance())
+            .page(self.typing())
             .page(self.shortcuts())
             .page(self.privacy())
+            .page(self.general())
     }
 }
 
