@@ -1,4 +1,8 @@
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, RwLock},
+};
 
 use crate::{
     charlm::CharLm,
@@ -34,12 +38,31 @@ enum Last {
     Applied,
 }
 
+/// Suggestions for one line, computed away from the session (see `Session::suggestion_job`).
+pub struct SuggestJob {
+    model: Arc<RwLock<Model>>,
+    lm: Arc<CharLm>,
+    line: String,
+    k: usize,
+}
+
+impl SuggestJob {
+    pub fn run(&self) -> Vec<Suggestion> {
+        predict::suggest(
+            &self.model.read().expect("model lock"),
+            &self.lm,
+            &self.line,
+            self.k,
+        )
+    }
+}
+
 /// An editing session: the text buffer plus autocomplete, autocorrect, undo and learning.
 /// The UI only forwards keys to this and renders `text()` and `suggestions()`.
 // shortcut: the cursor is always at the end of the text, add real cursor movement when the editor needs it.
 pub struct Session {
-    model: Model,
-    lm: CharLm,
+    model: Arc<RwLock<Model>>,
+    lm: Arc<CharLm>,
     store: Store,
     speller: Speller,
     known: HashSet<String>,
@@ -74,8 +97,8 @@ impl Session {
             known: vocab.keys().cloned().collect(),
             declined: HashSet::new(),
             speller: Speller::new(vocab),
-            lm: CharLm::bundled(),
-            model,
+            lm: Arc::new(CharLm::bundled()),
+            model: Arc::new(RwLock::new(model)),
             store,
             text: String::new(),
             history: Vec::new(),
@@ -98,9 +121,12 @@ impl Session {
             .filter(|w| !self.known.contains(*w))
             .collect();
         if !unseen.is_empty() {
-            self.model.learn(&unseen.join("\n"));
+            self.model
+                .write()
+                .expect("model lock")
+                .learn(&unseen.join("\n"));
             self.known.extend(unseen.iter().map(|w| w.to_string()));
-            self.speller = Speller::new(self.model.vocab());
+            self.speller = Speller::new(self.model.read().expect("model lock").vocab());
         }
         self.declined
             .extend(dictionary.words().into_iter().map(String::from));
@@ -171,23 +197,23 @@ impl Session {
             .filter(|t| is_word(t))
             .map(|t| t.to_lowercase())
             .collect();
-        self.model.learn(text);
+        self.model.write().expect("model lock").learn(text);
         self.known.extend(words.iter().cloned());
-        self.speller = Speller::new(self.model.vocab());
+        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
         self.save();
         words.len()
     }
 
     /// Forgets everything personal: learned words, the adopted list and the text on screen. The generic base stays.
     pub fn clear_personal(&mut self) {
-        self.model.clear();
-        crate::base::seed_bundled(&mut self.model);
-        if let Some(dictionary) = self.dictionary.as_mut() {
-            if let Err(e) = dictionary.replace(Vec::new()) {
-                eprintln!("could not save the dictionary: {e}");
-            }
+        self.model.write().expect("model lock").clear();
+        crate::base::seed_bundled(&mut self.model.write().expect("model lock"));
+        if let Some(dictionary) = self.dictionary.as_mut()
+            && let Err(e) = dictionary.replace(Vec::new())
+        {
+            eprintln!("could not save the dictionary: {e}");
         }
-        let vocab = self.model.vocab();
+        let vocab = self.model.read().expect("model lock").vocab();
         self.known = vocab.keys().cloned().collect();
         self.speller = Speller::new(vocab);
         self.declined.clear();
@@ -200,6 +226,17 @@ impl Session {
         self.save();
     }
 
+    /// The same suggestions as `suggestions(k)`, as work that can run on another thread so typing never waits for it.
+    pub fn suggestion_job(&self, k: usize) -> SuggestJob {
+        let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
+        SuggestJob {
+            model: self.model.clone(),
+            lm: self.lm.clone(),
+            line: self.text[line_start..].to_string(),
+            k,
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -210,7 +247,12 @@ impl Session {
 
     pub fn suggestions(&self, k: usize) -> Vec<Suggestion> {
         let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
-        predict::suggest(&self.model, &self.lm, &self.text[line_start..], k)
+        predict::suggest(
+            &self.model.read().expect("model lock"),
+            &self.lm,
+            &self.text[line_start..],
+            k,
+        )
     }
 
     fn snapshot(&mut self) {
@@ -283,7 +325,13 @@ impl Session {
         // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
         let fixed = slip
             .or_else(|| {
-                predict::best_in_context(&self.speller, &self.lm, &self.model, word, before)
+                predict::best_in_context(
+                    &self.speller,
+                    &self.lm,
+                    &self.model.read().expect("model lock"),
+                    word,
+                    before,
+                )
             })
             .or_else(|| self.speller.squeeze(word))
             .or_else(|| {
@@ -350,12 +398,12 @@ impl Session {
     fn adopt(&mut self, word: &str) {
         self.known.insert(word.to_lowercase());
         self.declined.insert(word.to_lowercase());
-        self.model.learn(word);
-        self.speller = Speller::new(self.model.vocab());
-        if let Some(dictionary) = self.dictionary.as_mut() {
-            if let Err(e) = dictionary.add(word) {
-                eprintln!("could not save the dictionary: {e}");
-            }
+        self.model.write().expect("model lock").learn(word);
+        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        if let Some(dictionary) = self.dictionary.as_mut()
+            && let Err(e) = dictionary.add(word)
+        {
+            eprintln!("could not save the dictionary: {e}");
         }
         self.unsaved += 1;
     }
@@ -421,7 +469,7 @@ impl Session {
                 .filter(|t| is_word(t))
                 .map(|t| t.to_lowercase()),
         );
-        self.model.learn(&pending);
+        self.model.write().expect("model lock").learn(&pending);
         self.unsaved += 1;
         if self.unsaved >= SAVE_EVERY {
             self.save();
@@ -431,7 +479,7 @@ impl Session {
     /// Learns whatever is still pending and writes everything to disk. Call on exit.
     pub fn save(&mut self) {
         self.learn_pending_if_dirty();
-        if let Err(e) = self.store.save(&self.model) {
+        if let Err(e) = self.store.save(&self.model.read().expect("model lock")) {
             eprintln!("could not save: {e}");
         }
         self.unsaved = 0;
@@ -698,6 +746,17 @@ mod tests {
         assert_eq!(s.unknown_word().as_deref(), Some("zorblat"));
         s.add_word("zorblat");
         assert_eq!(s.unknown_word(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_suggestion_job_gives_the_same_answer_on_another_thread() {
+        let path = db("job");
+        let mut s = session(&path);
+        type_str(&mut s, "see you tomo");
+        let job = s.suggestion_job(3);
+        let from_thread = std::thread::spawn(move || job.run()).join().unwrap();
+        assert_eq!(from_thread, s.suggestions(3));
         let _ = std::fs::remove_file(path);
     }
 }

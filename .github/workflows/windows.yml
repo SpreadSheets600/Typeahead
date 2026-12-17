@@ -13,9 +13,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p engine -p typeahead
-      - run: cargo build --release -p typeahead
+      - run: cargo test -p engine -p typeahead -p ac-desktop
+      - run: cargo build --release -p typeahead -p ac-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: typeahead-windows
           path: target/release/typeahead.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typeahead-editor-windows
+          path: target/release/ac-desktop.exe
