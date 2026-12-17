@@ -201,6 +201,11 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                     replace_text(fix.erase, &fix.text);
                 }
             }
+            Event::UndoFix => {
+                if let Some(fix) = typing.undo_correction() {
+                    replace_text(fix.erase, &fix.text);
+                }
+            }
             Event::ToggleStrip => {
                 settings.show_strip = !settings.show_strip;
                 if let Err(e) = settings.save() {
@@ -216,9 +221,14 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             typing.suggestions(&settings)
         };
         SHOWN.store(words.len(), Ordering::Relaxed);
-        let strip = (settings.show_strip && !words.is_empty()).then(|| Strip {
+        // Right after a correction the strip offers to take it back, even when there is nothing to suggest.
+        let undo = (!suppressed && !idle)
+            .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
+            .flatten();
+        let strip = (settings.show_strip && (!words.is_empty() || undo.is_some())).then(|| Strip {
             words,
-            typed: typing.typed_word().to_string(),
+            undo: undo.is_some(),
+            typed: undo.unwrap_or_else(|| typing.typed_word().to_string()),
             place: anchor::locate(uia.as_ref()),
             text_size: settings.text_size,
             dark: settings.dark,

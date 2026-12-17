@@ -31,6 +31,8 @@ pub enum Event {
     Reset,
     /// Suggestion number `n` was chosen (Tab, Ctrl+digit or a click on the strip).
     Pick(usize),
+    /// The undo chip on the strip was clicked: take the last correction back.
+    UndoFix,
     /// Show or hide the suggestion strip (Ctrl+Alt+Space or the tray menu).
     ToggleStrip,
     Quit,

@@ -148,9 +148,9 @@ fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
 fn strip_preview(prefs: &Shared) -> impl IntoElement + use<> {
     let p = prefs.borrow();
     let (bg, border, chip, text, muted) = if p.dark {
-        (0x1E2040, 0x3A3E6E, 0x35386A, 0xECE9F5, 0x9A98B8)
+        (0x242426, 0x38383B, 0x38383B, 0xE6E6E8, 0x9A9A9F)
     } else {
-        (0xFFFFFF, 0xD7D5EA, 0xE6E5F6, 0x1B1C33, 0x6C6A8C)
+        (0xFFFFFF, 0xDCDCD8, 0xEEEEEC, 0x242426, 0x6A6A6F)
     };
     let size = px(p.text_size as f32);
     let words = ["table", "tabs", "tab", "tablet", "tabel"];
@@ -710,44 +710,44 @@ impl Render for SettingsView {
     }
 }
 
-/// Indigo ink with a saffron accent (dark), lavender-white with indigo (light). The suggestion strip uses the same colours.
+/// Neutral greys with one blue accent, the same palette as the suggestion strip and the editor.
 fn typeahead_theme(cx: &mut App) {
     let color = |hex: u32| -> Hsla { rgb(hex).into() };
     Theme::update(cx, |theme| {
         let dark = theme.mode.is_dark();
         let c = &mut theme.colors;
         if dark {
-            c.background = color(0x15162A);
-            c.foreground = color(0xECE9F5);
-            c.muted_foreground = color(0x9A98B8);
-            c.border = color(0x2E3158);
-            c.input = color(0x2E3158);
-            c.group_box = color(0x1E2040);
-            c.sidebar = color(0x111224);
-            c.sidebar_border = color(0x111224);
-            c.sidebar_accent = color(0x2A2D56);
-            c.sidebar_accent_foreground = color(0xF4B942);
-            c.primary = color(0xF4B942);
-            c.primary_hover = color(0xFFCB5C);
-            c.primary_active = color(0xD99E2B);
-            c.primary_foreground = color(0x15162A);
-            c.ring = color(0xF4B942);
+            c.background = color(0x1C1C1E);
+            c.foreground = color(0xE6E6E8);
+            c.muted_foreground = color(0x9A9A9F);
+            c.border = color(0x38383B);
+            c.input = color(0x38383B);
+            c.group_box = color(0x242426);
+            c.sidebar = color(0x161618);
+            c.sidebar_border = color(0x161618);
+            c.sidebar_accent = color(0x2C2C2F);
+            c.sidebar_accent_foreground = color(0x8AB4F8);
+            c.primary = color(0x8AB4F8);
+            c.primary_hover = color(0xA3C4FA);
+            c.primary_active = color(0x6F9BE6);
+            c.primary_foreground = color(0x1C1C1E);
+            c.ring = color(0x8AB4F8);
         } else {
-            c.background = color(0xF5F4FA);
-            c.foreground = color(0x1B1C33);
-            c.muted_foreground = color(0x6C6A8C);
-            c.border = color(0xDDDBEE);
-            c.input = color(0xDDDBEE);
+            c.background = color(0xF6F6F4);
+            c.foreground = color(0x242426);
+            c.muted_foreground = color(0x6A6A6F);
+            c.border = color(0xDCDCD8);
+            c.input = color(0xDCDCD8);
             c.group_box = color(0xFFFFFF);
-            c.sidebar = color(0xECEBF6);
-            c.sidebar_border = color(0xECEBF6);
-            c.sidebar_accent = color(0xDCDAF2);
-            c.sidebar_accent_foreground = color(0x3B3FA8);
-            c.primary = color(0x3B3FA8);
-            c.primary_hover = color(0x2E3290);
-            c.primary_active = color(0x2E3290);
+            c.sidebar = color(0xECECEA);
+            c.sidebar_border = color(0xECECEA);
+            c.sidebar_accent = color(0xDEDEDB);
+            c.sidebar_accent_foreground = color(0x2F6FDD);
+            c.primary = color(0x2F6FDD);
+            c.primary_hover = color(0x2559B8);
+            c.primary_active = color(0x2559B8);
             c.primary_foreground = color(0xFFFFFF);
-            c.ring = color(0x3B3FA8);
+            c.ring = color(0x2F6FDD);
         }
         theme.radius = px(8.0);
         theme.radius_lg = px(12.0);
