@@ -1,37 +1,21 @@
 //! The settings window (`typeahead.exe --settings`). It only edits settings.json; the tray app picks changes up within a second.
 
-use std::{
-    cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::Command, rc::Rc,
-    sync::Arc,
-};
+use std::{cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::Command, rc::Rc};
 
 use engine::{Store, dictionary::Dictionary, settings::Settings as Prefs};
 use gpui_kit::{
     component::{
         ActiveTheme, IconName, Sizable as _, Theme,
         button::{Button, ButtonVariants as _},
-        group_box::GroupBoxVariant,
         h_flex,
         input::{Input, InputEvent, InputState},
-        setting::{
-            NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
-        },
     },
     *,
 };
 
 use gpui_kit::prelude::FluentBuilder as _;
 
-const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
-const TIPS: [(&str, &str); 6] = [
-    ("Ctrl+Alt+Space", "show or hide the suggestion strip"),
-    ("Tab", "take the first suggestion"),
-    ("Ctrl+1 to Ctrl+5", "take another one"),
-    ("Click", "pick any suggestion on the strip"),
-    ("Backspace", "right after a fix: undo it and keep your word"),
-    (";email then space", "insert a shortcut"),
-];
-
+const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -77,43 +61,6 @@ fn save(prefs: &Shared) {
     }
 }
 
-fn switch(
-    prefs: &Shared,
-    get: fn(&Prefs) -> bool,
-    set: fn(&mut Prefs, bool),
-) -> SettingField<bool> {
-    let (read, write) = (prefs.clone(), prefs.clone());
-    SettingField::switch(
-        move |_| get(&read.borrow()),
-        move |on, _| {
-            set(&mut write.borrow_mut(), on);
-            save(&write);
-        },
-    )
-}
-
-fn number(
-    prefs: &Shared,
-    range: (f64, f64),
-    get: fn(&Prefs) -> f64,
-    set: fn(&mut Prefs, f64),
-) -> SettingField<f64> {
-    let (read, write) = (prefs.clone(), prefs.clone());
-    let options = NumberFieldOptions {
-        min: range.0,
-        max: range.1,
-        step: 1.0,
-    };
-    SettingField::number_input(
-        options,
-        move |_| get(&read.borrow()),
-        move |value, _| {
-            set(&mut write.borrow_mut(), value);
-            save(&write);
-        },
-    )
-}
-
 /// Shortcuts that are always listed (even when empty); any others are the ones you added.
 const NAMED_SHORTCUTS: [(&str, &str); 4] = [
     ("email", "Email"),
@@ -122,7 +69,7 @@ const NAMED_SHORTCUTS: [(&str, &str); 4] = [
     ("address", "Address"),
 ];
 
-/// A labelled number on the overview page.
+/// A labelled number on the shortcuts page.
 fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
     div()
         .flex_1()
@@ -430,292 +377,462 @@ impl Render for ShortcutsView {
 
 struct SettingsView {
     prefs: Shared,
-    icon: Arc<Image>,
     learned: usize,
     dictionary: Rc<RefCell<Dictionary>>,
     startup: Rc<Cell<bool>>,
     shortcuts: Entity<ShortcutsView>,
+    words: Entity<InputState>,
+    apps: Entity<InputState>,
+    _edits: Vec<Subscription>,
+}
+
+/// The theme colours the settings rows are drawn with.
+struct Tokens {
+    text: Hsla,
+    muted: Hsla,
+    faint: Hsla,
+    surface: Hsla,
+    raised: Hsla,
+    accent: Hsla,
+    on_accent: Hsla,
+}
+
+impl Tokens {
+    fn of(cx: &App) -> Self {
+        let t = cx.theme();
+        Self {
+            text: t.foreground,
+            muted: t.muted_foreground,
+            faint: t.muted_foreground.opacity(0.75),
+            surface: t.group_box,
+            raised: t.sidebar_accent,
+            accent: t.primary,
+            on_accent: t.primary_foreground,
+        }
+    }
 }
 
 impl SettingsView {
-    fn overview(&self) -> SettingPage {
-        let icon = self.icon.clone();
-        let (prefs, dictionary, learned) =
-            (self.prefs.clone(), self.dictionary.clone(), self.learned);
-        let hero = SettingItem::render(move |_, _, cx| {
+    fn new(
+        prefs: Shared,
+        learned: usize,
+        dictionary: Rc<RefCell<Dictionary>>,
+        startup: Rc<Cell<bool>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let shortcuts = cx.new(|cx| ShortcutsView::new(prefs.clone(), window, cx));
+        let kept = dictionary.borrow().words().join(", ");
+        let words = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(kept)
+                .placeholder("slang, names, Bengali in English")
+        });
+        let excluded = prefs.borrow().excluded_apps.join(", ");
+        let apps = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(excluded)
+                .placeholder("keepass.exe, bank.exe")
+        });
+        let _edits = vec![
+            cx.subscribe(&words, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value();
+                    let words = text.split(',').map(str::to_string);
+                    if let Err(e) = this.dictionary.borrow_mut().replace(words) {
+                        eprintln!("could not save the dictionary: {e}");
+                    }
+                }
+            }),
+            cx.subscribe(&apps, |this, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value();
+                    this.prefs.borrow_mut().excluded_apps =
+                        text.split(',').map(str::to_string).collect();
+                    save(&this.prefs);
+                }
+            }),
+        ];
+        Self {
+            prefs,
+            learned,
+            dictionary,
+            startup,
+            shortcuts,
+            words,
+            apps,
+            _edits,
+        }
+    }
+
+    fn changed(&self, cx: &mut Context<Self>) {
+        save(&self.prefs);
+        cx.notify();
+    }
+
+    fn section(&self, k: &Tokens, title: &'static str) -> Div {
+        div()
+            .pt_6()
+            .pb_1()
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(k.muted)
+            .child(title)
+    }
+
+    fn row(
+        &self,
+        k: &Tokens,
+        label: &'static str,
+        hint: &'static str,
+        control: impl IntoElement,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_6()
+            .py_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(14.0)).text_color(k.text).child(label))
+                    .child(div().text_size(px(12.0)).text_color(k.faint).child(hint)),
+            )
+            .child(control)
+    }
+
+    fn toggle(
+        &self,
+        k: &Tokens,
+        id: &'static str,
+        get: fn(&Prefs) -> bool,
+        set: fn(&mut Prefs, bool),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let on = get(&self.prefs.borrow());
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .flex_none()
+            .w(px(40.0))
+            .h(px(22.0))
+            .px(px(3.0))
+            .rounded(px(11.0))
+            .cursor_pointer()
+            .bg(if on { k.accent } else { k.raised })
+            .when(on, |d| d.justify_end())
+            .child(
+                div()
+                    .size(px(16.0))
+                    .rounded(px(8.0))
+                    .bg(if on { k.on_accent } else { k.muted }),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let now = get(&this.prefs.borrow());
+                set(&mut this.prefs.borrow_mut(), !now);
+                this.changed(cx);
+            }))
+    }
+
+    /// One choice out of a few, like a segmented control.
+    fn choice(
+        &self,
+        k: &Tokens,
+        options: [(&'static str, bool, fn(&mut Prefs)); 3],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .gap_1()
+            .p(px(2.0))
+            .rounded(px(8.0))
+            .bg(k.surface)
+            .children(options.map(|(label, on, set)| {
+                div()
+                    .id(label)
+                    .px_3()
+                    .h(px(26.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .text_size(px(13.0))
+                    .when(on, |d| d.bg(k.raised).text_color(k.text))
+                    .when(!on, |d| d.text_color(k.muted))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        set(&mut this.prefs.borrow_mut());
+                        this.changed(cx);
+                    }))
+            }))
+    }
+
+    fn stepper(
+        &self,
+        k: &Tokens,
+        id: &'static str,
+        value: String,
+        steps: (fn(&mut Prefs), fn(&mut Prefs)),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let button = |label: &'static str,
+                      name: &'static str,
+                      step: fn(&mut Prefs),
+                      cx: &mut Context<Self>| {
             div()
+                .id((id, name))
                 .flex()
                 .items_center()
-                .gap_4()
-                .child(img(icon.clone()).size(px(72.0)).rounded(px(16.0)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_2xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Typeahead"),
-                        )
-                        .child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Suggestions and autocorrect in every app, learned from how you write. Nothing leaves your computer."),
-                        ),
-                )
-        });
-        let stats = SettingItem::render(move |_, _, cx| {
-            div()
-                .flex()
-                .gap_3()
-                .child(stat(learned, "words learned from you", cx))
-                .child(stat(
-                    dictionary.borrow().words().len(),
-                    "in your dictionary",
-                    cx,
-                ))
-                .child(stat(prefs.borrow().shortcuts.len(), "shortcuts", cx))
-        });
-        let tips = SettingItem::render(|_, _, cx| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(TIPS.map(|(keys, what)| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .w(px(150.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(keys),
-                        )
-                        .child(div().text_color(cx.theme().muted_foreground).child(what))
+                .justify_center()
+                .size(px(26.0))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .bg(k.surface)
+                .text_color(k.text)
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    step(&mut this.prefs.borrow_mut());
+                    this.changed(cx);
                 }))
-        });
-        let quick = SettingGroup::new()
-            .title("Quick switches")
-            .item(
-                SettingItem::new(
-                    "Suggest while I type",
-                    switch(&self.prefs, |p| p.enabled, |p, v| p.enabled = v),
-                )
-                .description("Everything at once: suggestions, autocorrect and learning."),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(button("−", "down", steps.0, cx))
+            .child(
+                div()
+                    .w(px(32.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(13.0))
+                    .text_color(k.text)
+                    .child(value),
             )
-            .item(
-                SettingItem::new(
-                    "Show the suggestion strip",
-                    switch(&self.prefs, |p| p.show_strip, |p, v| p.show_strip = v),
-                )
-                .description(
-                    "Hide the strip; Tab still completes and autocorrect keeps working. Ctrl+Alt+Space does the same from anywhere.",
-                ),
-            );
-        SettingPage::new("Overview")
-            .icon(IconName::LayoutDashboard)
-            .group(SettingGroup::new().item(hero).item(stats))
-            .group(quick)
-            .group(SettingGroup::new().title("How to use it").item(tips))
-    }
-
-    fn general(&self) -> SettingPage {
-        let startup = self.startup.clone();
-        let startup_set = self.startup.clone();
-        SettingPage::new("General").icon(IconName::Settings).group(
-            SettingGroup::new()
-                .title("Typeahead")
-                .item(SettingItem::new(
-                    "Start with Windows",
-                    SettingField::switch(
-                        move |_| startup.get(),
-                        move |on, _| {
-                            if set_start_with_windows(on) {
-                                startup_set.set(on);
-                            }
-                        },
-                    ),
-                )),
-        )
-    }
-
-    fn appearance(&self) -> SettingPage {
-        let prefs = self.prefs.clone();
-        let preview = SettingItem::render(move |_, _, _| strip_preview(&prefs));
-        SettingPage::new("Strip")
-            .icon(IconName::Palette)
-            .group(SettingGroup::new().title("Preview").item(preview))
-            .group(
-                SettingGroup::new()
-                    .title("Suggestion strip")
-                    .item(
-                        SettingItem::new(
-                            "Show the strip",
-                            switch(&self.prefs, |p| p.show_strip, |p, v| p.show_strip = v),
-                        )
-                        .description("Ctrl+Alt+Space or the tray menu toggles it too."),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Ghost text",
-                            switch(&self.prefs, |p| p.ghost, |p, v| p.ghost = v),
-                        )
-                        .description(
-                            "Show the best suggestion as faint text after the caret. Tab takes it. Works with or without the strip.",
-                        ),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Suggestions shown",
-                            number(
-                                &self.prefs,
-                                (1.0, 5.0),
-                                |p| p.suggestions as f64,
-                                |p, v| p.suggestions = v as usize,
-                            ),
-                        )
-                        .description(
-                            "Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one.",
-                        ),
-                    ),
-            )
-            .group(
-                SettingGroup::new()
-                    .title("Look")
-                    .item(SettingItem::new(
-                        "Text size",
-                        number(
-                            &self.prefs,
-                            (12.0, 32.0),
-                            |p| f64::from(p.text_size),
-                            |p, v| p.text_size = v as u32,
-                        ),
-                    ))
-                    .item(SettingItem::new(
-                        "Dark strip",
-                        switch(&self.prefs, |p| p.dark, |p, v| p.dark = v),
-                    )),
-            )
-    }
-
-    fn typing(&self) -> SettingPage {
-        let (read, write) = (self.dictionary.clone(), self.dictionary.clone());
-        SettingPage::new("Typing")
-            .icon(IconName::CaseSensitive)
-            .group(
-                SettingGroup::new()
-                    .title("Suggestions")
-                    .item(SettingItem::new(
-                        "Letters before completing a word",
-                        number(
-                            &self.prefs,
-                            (1.0, 4.0),
-                            |p| p.min_letters as f64,
-                            |p, v| p.min_letters = v as usize,
-                        ),
-                    ))
-                    .item(SettingItem::new(
-                        "Suggest the next word after a space",
-                        switch(&self.prefs, |p| p.next_word, |p, v| p.next_word = v),
-                    )),
-            )
-            .group(
-                SettingGroup::new()
-                    .title("Autocorrect")
-                    .item(
-                        SettingItem::new(
-                            "Fix typos when I finish a word",
-                            switch(&self.prefs, |p| p.autocorrect, |p, v| p.autocorrect = v),
-                        )
-                        .description(
-                            "Only clear slips like cna and dont. Backspace right after a fix undoes it and the word is never fixed again.",
-                        ),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Capitalise new sentences",
-                            switch(&self.prefs, |p| p.capitalise, |p, v| p.capitalise = v),
-                        )
-                        .description("The first word after . ! or ? and after Enter. Backspace right after takes it back."),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Fix common grammar slips",
-                            switch(&self.prefs, |p| p.grammar, |p, v| p.grammar = v),
-                        )
-                        .description("a apple, your welcome, its not, the the, could of, better then."),
-                    )
-                    .item(
-                        SettingItem::new(
-                            "Never change these words",
-                            SettingField::input(
-                                move |_| read.borrow().words().join(", ").into(),
-                                move |text: SharedString, _| {
-                                    let words = text.split(',').map(str::to_string);
-                                    if let Err(e) = write.borrow_mut().replace(words) {
-                                        eprintln!("could not save the dictionary: {e}");
-                                    }
-                                },
-                            ),
-                        )
-                        .description("Slang, names or Bengali written in English, separated by commas. Words you undo are added here."),
-                    ),
-            )
-    }
-
-    fn shortcuts(&self) -> SettingPage {
-        let view = self.shortcuts.clone();
-        SettingPage::new("Shortcuts")
-            .icon(IconName::Replace)
-            .group(SettingGroup::new().item(SettingItem::render(move |_, _, _| view.clone())))
-    }
-
-    fn privacy(&self) -> SettingPage {
-        let (read, write) = (self.prefs.clone(), self.prefs.clone());
-        SettingPage::new("Privacy").icon(IconName::EyeOff).group(
-            SettingGroup::new()
-                .title("Learning")
-                .item(
-                    SettingItem::new(
-                        "Learn from what I type",
-                        switch(&self.prefs, |p| p.learn, |p, v| p.learn = v),
-                    )
-                    .description("Password fields are never read or learned."),
-                )
-                .item(
-                    SettingItem::new(
-                        "Leave these programs alone",
-                        SettingField::input(
-                            move |_| read.borrow().excluded_apps.join(", ").into(),
-                            move |text: SharedString, _| {
-                                write.borrow_mut().excluded_apps =
-                                    text.split(',').map(str::to_string).collect();
-                                save(&write);
-                            },
-                        ),
-                    )
-                    .description(
-                        "Program names separated by commas, for example keepass.exe, bank.exe",
-                    ),
-                ),
-        )
+            .child(button("+", "up", steps.1, cx))
     }
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Settings::new("typeahead-settings")
-            .searchable(false)
-            .with_group_variant(GroupBoxVariant::Fill)
-            .sidebar_width(px(210.0))
-            .page(self.overview())
-            .page(self.appearance())
-            .page(self.typing())
-            .page(self.shortcuts())
-            .page(self.privacy())
-            .page(self.general())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let k = Tokens::of(cx);
+        let (show_strip, ghost, suggestions, letters, size) = {
+            let p = self.prefs.borrow();
+            (
+                p.show_strip,
+                p.ghost,
+                p.suggestions,
+                p.min_letters,
+                p.text_size,
+            )
+        };
+        let completion = self.choice(
+            &k,
+            [
+                ("Strip", show_strip && !ghost, |p| {
+                    (p.show_strip, p.ghost) = (true, false)
+                }),
+                ("Ghost", !show_strip && ghost, |p| {
+                    (p.show_strip, p.ghost) = (false, true)
+                }),
+                ("Both", show_strip && ghost, |p| {
+                    (p.show_strip, p.ghost) = (true, true)
+                }),
+            ],
+            cx,
+        );
+        let startup = self.startup.clone();
+        let started = startup.get();
+        let start_toggle = div()
+            .id("startup")
+            .flex()
+            .items_center()
+            .flex_none()
+            .w(px(40.0))
+            .h(px(22.0))
+            .px(px(3.0))
+            .rounded(px(11.0))
+            .cursor_pointer()
+            .bg(if started { k.accent } else { k.raised })
+            .when(started, |d| d.justify_end())
+            .child(div().size(px(16.0)).rounded(px(8.0)).bg(if started {
+                k.on_accent
+            } else {
+                k.muted
+            }))
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                if set_start_with_windows(!startup.get()) {
+                    startup.set(!startup.get());
+                }
+                cx.notify();
+            }));
+        let content = div()
+            .w_full()
+            .max_w(px(620.0))
+            .px_6()
+            .pb_8()
+            .flex()
+            .flex_col()
+            .child(self.section(&k, "Typeahead"))
+            .child(self.row(
+                &k,
+                "Suggest while I type",
+                "Everything at once: suggestions, autocorrect and learning.",
+                self.toggle(&k, "enabled", |p| p.enabled, |p, v| p.enabled = v, cx),
+            ))
+            .child(self.row(
+                &k,
+                "Start with Windows",
+                "Runs in the tray when you sign in.",
+                start_toggle,
+            ))
+            .child(self.section(&k, "Suggestions"))
+            .child(self.row(
+                &k,
+                "Completion",
+                "The strip of words, faint ghost text after the caret, or both. Ctrl+Alt+Space hides the strip.",
+                completion,
+            ))
+            .child(self.row(
+                &k,
+                "Suggestions shown",
+                "Tab takes the first, Ctrl+1 to Ctrl+5 the others, or click one.",
+                self.stepper(
+                    &k,
+                    "shown",
+                    suggestions.to_string(),
+                    (
+                        |p| p.suggestions = p.suggestions.saturating_sub(1).max(1),
+                        |p| p.suggestions = (p.suggestions + 1).min(5),
+                    ),
+                    cx,
+                ),
+            ))
+            .child(self.row(
+                &k,
+                "Letters before completing",
+                "How much of a word you type before it is completed.",
+                self.stepper(
+                    &k,
+                    "letters",
+                    letters.to_string(),
+                    (
+                        |p| p.min_letters = p.min_letters.saturating_sub(1).max(1),
+                        |p| p.min_letters = (p.min_letters + 1).min(4),
+                    ),
+                    cx,
+                ),
+            ))
+            .child(self.row(
+                &k,
+                "Suggest the next word",
+                "After a space, offer the likely next word.",
+                self.toggle(&k, "next", |p| p.next_word, |p, v| p.next_word = v, cx),
+            ))
+            .child(self.section(&k, "Autocorrect"))
+            .child(self.row(
+                &k,
+                "Fix clear typos",
+                "When you finish a word. Backspace right after undoes it.",
+                self.toggle(&k, "typos", |p| p.autocorrect, |p, v| p.autocorrect = v, cx),
+            ))
+            .child(self.row(
+                &k,
+                "Capitalise new sentences",
+                "After . ! or ? and after Enter.",
+                self.toggle(&k, "caps", |p| p.capitalise, |p, v| p.capitalise = v, cx),
+            ))
+            .child(self.row(
+                &k,
+                "Fix common grammar slips",
+                "a apple, your welcome, its not, the the, could of.",
+                self.toggle(&k, "grammar", |p| p.grammar, |p, v| p.grammar = v, cx),
+            ))
+            .child(self.row(
+                &k,
+                "Never change these words",
+                "Separated by commas. Words you undo are added here.",
+                div().w(px(250.0)).child(Input::new(&self.words)),
+            ))
+            .child(self.section(&k, "Learning"))
+            .child(self.row(
+                &k,
+                "Learn from what I type",
+                "Password fields are never read or learned.",
+                self.toggle(&k, "learn", |p| p.learn, |p, v| p.learn = v, cx),
+            ))
+            .child(self.row(
+                &k,
+                "Leave these programs alone",
+                "Program names separated by commas.",
+                div().w(px(250.0)).child(Input::new(&self.apps)),
+            ))
+            .child(self.section(&k, "Shortcuts"))
+            .child(self.shortcuts.clone())
+            .child(self.section(&k, "Appearance"))
+            .child(div().py_2().child(strip_preview(&self.prefs)))
+            .child(self.row(
+                &k,
+                "Text size",
+                "Of the strip and the ghost text.",
+                self.stepper(
+                    &k,
+                    "size",
+                    size.to_string(),
+                    (
+                        |p| p.text_size = p.text_size.saturating_sub(1).max(12),
+                        |p| p.text_size = (p.text_size + 1).min(32),
+                    ),
+                    cx,
+                ),
+            ))
+            .child(self.row(
+                &k,
+                "Dark strip",
+                "Off gives a white strip.",
+                self.toggle(&k, "dark", |p| p.dark, |p, v| p.dark = v, cx),
+            ))
+            .child(
+                div()
+                    .pt_6()
+                    .text_size(px(12.0))
+                    .text_color(k.faint)
+                    .child(format!(
+                        "{} words learned from you, {} in your dictionary. Nothing leaves your computer.",
+                        self.learned,
+                        self.dictionary.borrow().words().len()
+                    )),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(k.text)
+            .child(
+                div()
+                    .flex_none()
+                    .px_6()
+                    .py_4()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .id("settings-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .justify_center()
+                    .child(content),
+            )
     }
 }
 
@@ -758,6 +875,7 @@ fn typeahead_theme(cx: &mut App) {
             c.primary_foreground = color(0xFFFFFF);
             c.ring = color(0x2F6FDD);
         }
+        theme.font_family = "Inter".into();
         theme.radius = px(8.0);
         theme.radius_lg = px(12.0);
     });
@@ -768,12 +886,15 @@ pub fn run() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.text_system()
+                .add_fonts(vec![std::borrow::Cow::Borrowed(INTER)])
+                .expect("the bundled font loads");
             Theme::sync_system_appearance(None, cx);
             typeahead_theme(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(900.0), px(640.0)),
+                    size(px(760.0), px(720.0)),
                     cx,
                 ))),
                 titlebar: Some(TitlebarOptions {
@@ -788,21 +909,12 @@ pub fn run() {
                 .and_then(|store| store.personal_word_count().ok())
                 .unwrap_or(0);
             let prefs: Shared = Rc::new(RefCell::new(Prefs::load()));
-            let icon = Arc::new(Image::from_bytes(ImageFormat::Png, ICON_PNG.to_vec()));
             let dictionary = Rc::new(RefCell::new(
                 Dictionary::load().expect("the data folder exists"),
             ));
             let startup = Rc::new(Cell::new(starts_with_windows()));
             gpui_kit::open_window(options, cx, move |window, cx| {
-                let shortcuts = cx.new(|cx| ShortcutsView::new(prefs.clone(), window, cx));
-                cx.new(|_| SettingsView {
-                    prefs,
-                    icon,
-                    learned,
-                    dictionary,
-                    startup,
-                    shortcuts,
-                })
+                cx.new(|cx| SettingsView::new(prefs, learned, dictionary, startup, window, cx))
             })
             .detach_and_log_err(cx);
             cx.on_window_closed(|cx, _| {
