@@ -19,6 +19,10 @@ use windows::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
                 SendInput, VIRTUAL_KEY, VK_BACK,
             },
+            Shell::{
+                QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+                SHQueryUserNotificationState,
+            },
             WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
         },
     },
@@ -37,6 +41,16 @@ use crate::typing::Typing;
 const SAVE_EVERY: u32 = 10;
 /// Changes made in the settings window are picked up within this time.
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
+
+/// A game, video or presentation owns the screen: Windows reports it the same way it holds back notifications.
+fn fullscreen_app() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| {
+        matches!(
+            state,
+            QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+        )
+    })
+}
 
 /// File name (lowercase) of the program that owns `window`, e.g. `notepad.exe`.
 fn process_name(window: HWND) -> Option<String> {
@@ -123,6 +137,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
     let (mut suppressed, mut learn_ok, mut unsaved) = (false, false, 0);
     // Apps the user excluded: nothing is read, shown or learned there.
     let mut excluded = false;
+    // Nothing is read, shown or learned while an app is full screen.
+    let mut fullscreen = false;
 
     for event in events {
         if matches!(event, Event::Quit) {
@@ -141,8 +157,9 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             }
             foreground = now;
             excluded = process_name(now).is_some_and(|name| settings.is_excluded(&name));
+            fullscreen = fullscreen_app();
         }
-        let idle = excluded || !settings.enabled;
+        let idle = excluded || fullscreen || !settings.enabled;
         match event {
             Event::Char(c) => {
                 if typing.is_empty() {
@@ -200,7 +217,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             typing.suggestions(&settings)
         };
         SHOWN.store(words.len(), Ordering::Relaxed);
-        let strip = (!words.is_empty()).then(|| Strip {
+        let strip = (settings.show_strip && !words.is_empty()).then(|| Strip {
             words,
             typed: typing.typed_word().to_string(),
             place: anchor::locate(uia.as_ref()),

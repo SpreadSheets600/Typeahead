@@ -469,7 +469,7 @@ impl SettingsView {
                     switch(&self.prefs, |p| p.show_strip, |p, v| p.show_strip = v),
                 )
                 .description(
-                    "Hide the strip and keep autocorrect and shortcuts. Ctrl+Alt+Space does the same from anywhere.",
+                    "Hide the strip; Tab still completes and autocorrect keeps working. Ctrl+Alt+Space does the same from anywhere.",
                 ),
             );
         SettingPage::new("Overview")

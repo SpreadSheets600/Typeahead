@@ -10,7 +10,7 @@ use crate::Store;
 #[serde(default)]
 pub struct Settings {
     pub enabled: bool,
-    /// Draw the suggestion strip. Off, autocorrect and shortcuts still work, but Tab and Ctrl+digit are left to the app.
+    /// Draw the suggestion strip. Off, Tab and Ctrl+digit still take the (unseen) suggestions and autocorrect keeps working.
     pub show_strip: bool,
     /// How many suggestions the strip shows.
     pub suggestions: usize,
