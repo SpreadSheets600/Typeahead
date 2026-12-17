@@ -11,9 +11,19 @@ use crate::{
     tokenize::{is_word, tokenize},
 };
 
+/// A word the sentence could not decide on yet, kept so it can be judged again once the words after it are typed.
+struct Held {
+    start: usize,
+    word: String,
+    /// Words typed after it that were not enough to decide.
+    waited: u8,
+}
+
+/// How many following words a held word waits for before it is left as typed.
+const HOLD_WORDS: u8 = 2;
 /// Save to disk after this many learned lines.
 const SAVE_EVERY: u32 = 10;
-/// Shorter words are too ambiguous to autocorrect safely.
+/// Shorter words are too ambiguous to autocorrect without the sentence; it has to decide.
 const MIN_AUTOCORRECT_LEN: usize = 4;
 
 #[derive(PartialEq)]
@@ -37,6 +47,9 @@ pub struct Session {
     /// Text before this byte offset has already been learned.
     committed: usize,
     last: Option<Last>,
+    /// The word as typed, while the correction that replaced it is still the last thing that happened.
+    fixed_from: Option<String>,
+    held: Option<Held>,
     unsaved: u32,
 }
 
@@ -60,6 +73,8 @@ impl Session {
             history: Vec::new(),
             committed: 0,
             last: None,
+            fixed_from: None,
+            held: None,
             unsaved: 0,
         }
     }
@@ -91,7 +106,15 @@ impl Session {
             self.snapshot();
         }
         let ends_sentence = matches!(first, ' ' | '.' | ',' | '!' | '?' | ';' | ':');
-        let corrected = ends_sentence && s.chars().count() == 1 && self.autocorrect();
+        let fixed_from = if ends_sentence && s.chars().count() == 1 {
+            // An earlier undecided word first: the word just finished may now settle it.
+            let rechecked = self.recheck_held();
+            self.autocorrect().or(rechecked)
+        } else {
+            None
+        };
+        let corrected = fixed_from.is_some();
+        self.fixed_from = fixed_from;
         self.text.push_str(s);
         self.last = Some(if corrected {
             Last::Applied
@@ -100,9 +123,10 @@ impl Session {
         });
     }
 
-    fn autocorrect(&mut self) -> bool {
+    /// Corrects the word just finished; returns the word as it was typed when it was changed.
+    fn autocorrect(&mut self) -> Option<String> {
         if !self.text.ends_with(char::is_alphanumeric) {
-            return false;
+            return None;
         }
         let word_start = self
             .text
@@ -113,29 +137,94 @@ impl Session {
         let word = &self.text[word_start..];
         let before = self.text[..word_start].trim_end();
         let at_sentence_start = before.is_empty() || before.ends_with(['.', '!', '?']);
-        let skip = word.chars().count() < MIN_AUTOCORRECT_LEN
+        let skip = word.chars().count() < predict::MIN_CONTEXT_LEN
             || word.chars().any(|c| c.is_ascii_digit())
             || word.chars().skip(1).any(char::is_uppercase)
             || (word.starts_with(char::is_uppercase) && !at_sentence_start)
             || self.known.contains(&word.to_lowercase());
         if skip {
-            return false;
+            return None;
         }
+        // The sentence decides first. Without it only the safest fixes apply (a repeated letter, one clear edit), the same
+        // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
         let fixed = predict::best_in_context(&self.speller, &self.lm, word, before)
-            .or_else(|| self.speller.correct(word));
+            .or_else(|| self.speller.squeeze(word))
+            .or_else(|| {
+                (word.chars().count() >= MIN_AUTOCORRECT_LEN)
+                    .then(|| self.confident(word))
+                    .flatten()
+            });
         let Some(fixed) = fixed else {
-            return false;
+            self.held = Some(Held {
+                start: word_start,
+                word: word.to_string(),
+                waited: 0,
+            });
+            return None;
         };
+        let original = word.to_string();
         self.snapshot();
         self.text.truncate(word_start);
         self.text.push_str(&fixed);
-        true
+        Some(original)
+    }
+
+    /// The one clear one-edit fix of a word, also at the start of a sentence where it is capitalised.
+    fn confident(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        let fixed = self.speller.correct_confident(&lower)?;
+        if !word.starts_with(char::is_uppercase) {
+            return Some(fixed);
+        }
+        let mut chars = fixed.chars();
+        let first = chars.next()?;
+        Some(first.to_uppercase().chain(chars).collect())
+    }
+
+    /// Judges the held word again with the words typed since; returns it as typed when it was changed.
+    fn recheck_held(&mut self) -> Option<String> {
+        let mut held = self.held.take()?;
+        let end = held.start + held.word.len();
+        if held.start < self.committed || self.text.get(held.start..end) != Some(held.word.as_str())
+        {
+            return None;
+        }
+        let right = &self.text[end..];
+        if !right.contains(char::is_alphanumeric) || right.contains('\n') {
+            self.held = Some(held);
+            return None;
+        }
+        let left = self.text[..held.start].trim_end();
+        let Some(fixed) =
+            predict::best_with_right(&self.speller, &self.lm, &held.word, left, right)
+        else {
+            held.waited += 1;
+            if held.waited < HOLD_WORDS {
+                self.held = Some(held);
+            }
+            return None;
+        };
+        self.snapshot();
+        self.text.replace_range(held.start..end, &fixed);
+        Some(held.word)
+    }
+
+    /// You took a correction back, so the word is yours: it is never corrected again and is suggested from now on.
+    fn adopt(&mut self, word: &str) {
+        self.known.insert(word.to_lowercase());
+        self.model.learn(word);
+        self.speller = Speller::new(self.model.vocab());
+        self.unsaved += 1;
     }
 
     /// Backspace deletes a character, or reverts the correction/suggestion just applied.
     pub fn backspace(&mut self) {
         if self.last == Some(Last::Applied) {
-            return self.undo();
+            self.undo();
+            if let Some(word) = self.fixed_from.take() {
+                self.adopt(&word);
+            }
+            return;
         }
         if self.last != Some(Last::Backspace) {
             self.snapshot();
@@ -153,6 +242,7 @@ impl Session {
         };
         self.snapshot();
         self.text = edit::accept(&self.text, &s.text);
+        self.fixed_from = None;
         self.last = Some(Last::Applied);
         true
     }
@@ -169,6 +259,8 @@ impl Session {
     pub fn newline(&mut self) {
         self.snapshot();
         self.autocorrect();
+        self.fixed_from = None;
+        self.held = None;
         self.text.push('\n');
         self.learn_pending();
         self.last = None;
@@ -206,5 +298,159 @@ impl Session {
         if self.text.len() > self.committed {
             self.learn_pending();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base;
+
+    fn db(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("typeahead-{name}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    fn session(path: &Path) -> Session {
+        let mut model = Model::default();
+        base::seed_bundled(&mut model);
+        Session::new(model, Store::open(path).unwrap())
+    }
+
+    fn type_str(s: &mut Session, text: &str) {
+        for c in text.chars() {
+            s.insert(&c.to_string());
+        }
+    }
+
+    fn suggested(s: &Session) -> Vec<String> {
+        s.suggestions(5).into_iter().map(|x| x.text).collect()
+    }
+
+    #[test]
+    fn undoing_a_correction_keeps_the_word_and_suggests_it() {
+        let path = db("undo-keeps");
+        let mut s = session(&path);
+        type_str(&mut s, "we sat at the tabel ");
+        assert_eq!(s.text(), "we sat at the table ");
+        s.backspace();
+        assert_eq!(s.text(), "we sat at the tabel");
+        // The same word is not corrected a second time.
+        type_str(&mut s, " ");
+        assert_eq!(s.text(), "we sat at the tabel ");
+        s.newline();
+        type_str(&mut s, "we sat at the tab");
+        assert!(
+            suggested(&s).contains(&"tabel".to_string()),
+            "{:?}",
+            suggested(&s)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_adopted_word_survives_a_restart() {
+        let path = db("restart");
+        {
+            let mut s = session(&path);
+            type_str(&mut s, "we sat at the tabel ");
+            s.backspace();
+            s.save();
+        }
+        let mut s = Session::open(&path).unwrap();
+        type_str(&mut s, "we sat at the tabel ");
+        assert_eq!(s.text(), "we sat at the tabel ");
+        type_str(&mut s, "tab");
+        assert!(suggested(&s).contains(&"tabel".to_string()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn accepting_a_suggestion_does_not_adopt_anything() {
+        let path = db("accept");
+        let mut s = session(&path);
+        type_str(&mut s, "we sat at the tabel ");
+        type_str(&mut s, "th");
+        assert!(s.accept(0));
+        s.backspace();
+        s.newline();
+        type_str(&mut s, "we sat at the tabel ");
+        assert!(
+            s.text().ends_with("the table "),
+            "tabel was never taken back: {:?}",
+            s.text()
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_sentence_fixes_short_words_but_leaves_unclear_ones() {
+        let path = db("short");
+        for (typed, fixed) in [
+            ("a lot eof people ", "a lot of people "),
+            ("give it to teh man ", "give it to the man "),
+            ("so tui ", "so tui "),
+            ("there is no sdo ", "there is no sdo "),
+        ] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), fixed);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_word_the_sentence_could_not_decide_is_fixed_when_the_next_word_arrives() {
+        let path = db("right-context");
+        for (typed, fixed) in [
+            ("eof the best ", "of the best "),
+            ("eof people ", "of people "),
+            ("lte me know ", "let me know "),
+        ] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), fixed);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn words_with_no_english_neighbour_are_left_alone() {
+        let path = db("right-bengali");
+        for typed in ["ami bhalobashi korbo ", "ami korbo jabo "] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), typed);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn taking_back_a_late_fix_adopts_the_word() {
+        let path = db("right-undo");
+        let mut s = session(&path);
+        type_str(&mut s, "eof the ");
+        assert_eq!(s.text(), "of the ");
+        s.backspace();
+        assert_eq!(s.text(), "eof the");
+        type_str(&mut s, " ");
+        assert_eq!(s.text(), "eof the ", "eof is yours now");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn repeated_letters_are_squeezed_but_your_words_are_not_guessed_at() {
+        let path = db("squeeze");
+        for (typed, fixed) in [
+            ("he is a gooood man ", "he is a good man "),
+            ("well helllo there ", "well hello there "),
+            ("ami bhalobashi korbo ", "ami bhalobashi korbo "),
+        ] {
+            let mut s = session(&path);
+            type_str(&mut s, typed);
+            assert_eq!(s.text(), fixed);
+        }
+        let _ = std::fs::remove_file(path);
     }
 }

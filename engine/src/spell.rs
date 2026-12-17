@@ -111,6 +111,15 @@ impl Speller {
 
     /// Known words within `max_dist` edits that start with the same letter (slips rarely change it), most common first.
     pub fn candidates(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
+        self.near(word, max_dist, limit, true)
+    }
+
+    /// Like `candidates`, but the first letter may differ: a stray first letter ("eof" for "of") or a wrong one.
+    pub fn candidates_any_start(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
+        self.near(word, max_dist, limit, false)
+    }
+
+    fn near(&self, word: &str, max_dist: usize, limit: usize, same_first: bool) -> Vec<String> {
         let lower = word.to_lowercase();
         let Some(first) = lower.chars().next() else {
             return Vec::new();
@@ -119,7 +128,8 @@ impl Speller {
         let mut near: Vec<(&String, f64)> = self
             .vocab
             .iter()
-            .filter(|(c, _)| c.starts_with(first) && c.chars().count().abs_diff(len) <= max_dist)
+            .filter(|(c, _)| !same_first || c.starts_with(first))
+            .filter(|(c, _)| c.chars().count().abs_diff(len) <= max_dist)
             .filter(|(c, _)| (1..=max_dist).contains(&distance(&lower, c)))
             .map(|(c, w)| (c, *w))
             .collect();
@@ -136,6 +146,27 @@ impl Speller {
         let (_, fix) = TYPOS.iter().find(|(typo, _)| *typo == lower)?;
         let fixed = match_case(word, fix);
         (fixed != word).then_some(fixed)
+    }
+
+    /// Letters held down or repeated by accident ("gooood", "helllo"): runs of 3+ cut back to a double, then to a single,
+    /// kept only when the result is a known word. Nothing else is touched, so unfamiliar words stay as typed.
+    pub fn squeeze(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        if self.vocab.contains_key(&lower) || !lower.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        [2usize, 1].into_iter().find_map(|keep| {
+            let mut out = String::new();
+            let (mut prev, mut run) = (None, 0);
+            for c in lower.chars() {
+                run = if prev == Some(c) { run + 1 } else { 1 };
+                prev = Some(c);
+                if run <= keep || run == 2 {
+                    out.push(c);
+                }
+            }
+            (out != lower && self.vocab.contains_key(&out)).then(|| match_case(word, &out))
+        })
     }
 
     /// A correction only when it is safe: a known slip (`cna`), or a word of 4+ letters that is one edit away from exactly one
