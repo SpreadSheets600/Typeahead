@@ -1,7 +1,7 @@
 use std::{
     mem::size_of,
     sync::Mutex,
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicIsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -32,7 +32,7 @@ use windows::{
                 SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
                 TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP,
                 WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -48,6 +48,7 @@ use super::{
 
 const WM_STRIP: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
+const WM_GHOST: u32 = WM_APP + 3;
 /// Space around each word, and between the strip and the taskbar.
 const PAD_X: i32 = 16;
 const PAD_Y: i32 = 9;
@@ -56,6 +57,8 @@ const GAP_ABOVE_TEXT: i32 = 6;
 /// With no caret known, the strip sits this far above the window's bottom edge: just above a chat app's input box.
 const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
+/// Space on each side of the ghost text.
+const GHOST_PAD: i32 = 2;
 /// Corner diameter of the strip and of the chip behind the first suggestion.
 const CORNER: i32 = 14;
 
@@ -90,29 +93,42 @@ struct Palette {
     divider: COLORREF,
 }
 
+/// What follows the caret as faint text: the rest of the word Tab would complete.
+pub struct Ghost {
+    pub text: String,
+    /// Only a known caret position gets ghost text; a guess would put it over the wrong words.
+    pub place: Option<Place>,
+    pub text_size: u32,
+    pub dark: bool,
+}
+
 impl Strip {
     fn palette(&self) -> Palette {
-        // Neutral greys with one blue accent, the same palette as the settings window and the editor.
-        if self.dark {
-            Palette {
-                background: rgb(0x242426),
-                border: rgb(0x38383B),
-                chip: rgb(0x38383B),
-                accent: rgb(0x8AB4F8),
-                text: rgb(0xE6E6E8),
-                muted: rgb(0x9A9A9F),
-                divider: rgb(0x38383B),
-            }
-        } else {
-            Palette {
-                background: rgb(0xFFFFFF),
-                border: rgb(0xDCDCD8),
-                chip: rgb(0xEEEEEC),
-                accent: rgb(0x2F6FDD),
-                text: rgb(0x242426),
-                muted: rgb(0x6A6A6F),
-                divider: rgb(0xE4E4E0),
-            }
+        palette(self.dark)
+    }
+}
+
+fn palette(dark: bool) -> Palette {
+    // Neutral greys with one blue accent, the same palette as the settings window and the editor.
+    if dark {
+        Palette {
+            background: rgb(0x242426),
+            border: rgb(0x38383B),
+            chip: rgb(0x38383B),
+            accent: rgb(0x8AB4F8),
+            text: rgb(0xE6E6E8),
+            muted: rgb(0x9A9A9F),
+            divider: rgb(0x38383B),
+        }
+    } else {
+        Palette {
+            background: rgb(0xFFFFFF),
+            border: rgb(0xDCDCD8),
+            chip: rgb(0xEEEEEC),
+            accent: rgb(0x2F6FDD),
+            text: rgb(0x242426),
+            muted: rgb(0x6A6A6F),
+            divider: rgb(0xE4E4E0),
         }
     }
 }
@@ -126,6 +142,9 @@ struct Shown {
 }
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
+static GHOST: Mutex<Option<Ghost>> = Mutex::new(None);
+/// The click-through window that draws the ghost text.
+static GHOST_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// The strip fades in and rises into place when it appears; later changes while it is up are not animated.
 const FADE: Duration = Duration::from_millis(140);
@@ -182,6 +201,93 @@ unsafe fn step(hwnd: HWND) {
     }
 }
 
+/// Shows the ghost text, or with None hides it. Safe to call from any thread.
+pub fn show_ghost(overlay: HWND, ghost: Option<Ghost>) {
+    *GHOST.lock().expect("ghost lock") = ghost;
+    unsafe {
+        let _ = PostMessageW(Some(overlay), WM_GHOST, WPARAM(0), LPARAM(0));
+    }
+}
+
+unsafe fn update_ghost() {
+    let window = HWND(GHOST_WINDOW.load(Ordering::Relaxed) as *mut _);
+    let guard = GHOST.lock().expect("ghost lock");
+    let Some(ghost) = guard.as_ref() else {
+        unsafe {
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        return;
+    };
+    let Some(Place::Above { x, top }) = ghost.place else {
+        unsafe {
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        return;
+    };
+    unsafe {
+        let hdc = GetDC(Some(window));
+        let text: Vec<u16> = ghost.text.encode_utf16().collect();
+        let font = font(ghost.text_size, false);
+        let old = SelectObject(hdc, font.into());
+        let mut size = SIZE::default();
+        let _ = GetTextExtentPoint32W(hdc, &text, &mut size);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(font.into());
+        ReleaseDC(Some(window), hdc);
+        let _ = SetWindowPos(
+            window,
+            Some(HWND_TOPMOST),
+            x,
+            top,
+            size.cx + 2 * GHOST_PAD,
+            size.cy,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = InvalidateRect(Some(window), None, true);
+    }
+}
+
+unsafe fn paint_ghost(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    unsafe {
+        let hdc = BeginPaint(hwnd, &mut ps);
+        if let Some(ghost) = GHOST.lock().expect("ghost lock").as_ref() {
+            let colors = palette(ghost.dark);
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            let background = CreateSolidBrush(colors.background);
+            FillRect(hdc, &rect, background);
+            let _ = DeleteObject(background.into());
+            let font = font(ghost.text_size, false);
+            let old = SelectObject(hdc, font.into());
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, colors.muted);
+            let text: Vec<u16> = ghost.text.encode_utf16().collect();
+            let _ = TextOutW(hdc, GHOST_PAD, 0, &text);
+            SelectObject(hdc, old);
+            let _ = DeleteObject(font.into());
+        }
+        let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+unsafe extern "system" fn ghost_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_PAINT => {
+                paint_ghost(hwnd);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
 /// Shows the strip, or with None hides it. Safe to call from any thread.
 pub fn show(overlay: HWND, strip: Option<Strip>) {
     *STRIP.lock().expect("strip lock") = strip.map(|strip| Shown {
@@ -222,6 +328,31 @@ pub fn create() -> HWND {
         )
         .expect("strip window");
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        // Clicks and the mouse pointer go straight through the ghost text to the app below.
+        let ghost_class = w!("TypeaheadGhost");
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(ghost_proc),
+            hInstance: instance.into(),
+            lpszClassName: ghost_class,
+            ..Default::default()
+        });
+        let ghost = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+            ghost_class,
+            w!("Typeahead ghost"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .expect("ghost window");
+        let _ = SetLayeredWindowAttributes(ghost, COLORREF(0), 210, LWA_ALPHA);
+        GHOST_WINDOW.store(ghost.0 as isize, Ordering::Relaxed);
         add_tray(hwnd);
         hwnd
     }
@@ -579,6 +710,7 @@ unsafe extern "system" fn window_proc(
     unsafe {
         match msg {
             WM_STRIP => update(hwnd),
+            WM_GHOST => update_ghost(),
             WM_TIMER => step(hwnd),
             WM_PAINT => paint(hwnd),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),

@@ -387,6 +387,20 @@ fn capitalise(word: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The part of the top suggestion still to be typed: the rest of the word, or the whole next word after a space.
+fn ghost_text(top: &str, typed: &str) -> Option<String> {
+    let rest = if typed.is_empty() {
+        top
+    } else {
+        let head = top.get(..typed.len())?;
+        if !head.eq_ignore_ascii_case(typed) {
+            return None;
+        }
+        &top[typed.len()..]
+    };
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,5 +695,14 @@ mod tests {
         assert_eq!(t.last_fix(), None);
         t.push(' ');
         assert!(t.autocorrect(&s).is_none(), "cna is yours now");
+    }
+
+    #[test]
+    fn ghost_text_is_what_is_left_to_type() {
+        assert_eq!(ghost_text("tomorrow", "tomo").as_deref(), Some("rrow"));
+        assert_eq!(ghost_text("Tomorrow", "tomo").as_deref(), Some("rrow"));
+        assert_eq!(ghost_text("table", "tabel"), None);
+        assert_eq!(ghost_text("table", "table"), None);
+        assert_eq!(ghost_text("you", "").as_deref(), Some("you"));
     }
 }

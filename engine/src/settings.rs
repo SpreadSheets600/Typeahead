@@ -12,6 +12,8 @@ pub struct Settings {
     pub enabled: bool,
     /// Draw the suggestion strip. Off, Tab and Ctrl+digit still take the (unseen) suggestions and autocorrect keeps working.
     pub show_strip: bool,
+    /// Show the best suggestion as faint text after the caret. Works alone or together with the strip; Tab takes it either way.
+    pub ghost: bool,
     /// How many suggestions the strip shows.
     pub suggestions: usize,
     /// Typed letters before a word is completed.
@@ -40,6 +42,7 @@ impl Default for Settings {
         Self {
             enabled: true,
             show_strip: true,
+            ghost: false,
             suggestions: 3,
             min_letters: 2,
             next_word: true,
