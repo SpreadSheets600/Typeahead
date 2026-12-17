@@ -18,6 +18,8 @@ Local only. One small exe. No account, no cloud, no telemetry.
 - **Autocorrect that stays out of your way.** It fixes clear slips (`cna`, `teh`, `dont`, `workds`) when you finish a
   word, and leaves names, slang and other languages alone. `Backspace` right after a fix undoes it, and that word is
   never corrected again.
+- **Capitals and grammar.** The first word of a sentence gets a capital, and a few clear slips are fixed (`a apple`,
+  `your welcome`, `its not`, `the the`, `could of`). Both can be switched off in Settings, and Backspace takes one back.
 - **Your words.** Anything you un-correct goes into a personal dictionary and is suggested from then on. Slang
   (`lol`, `idk`, `tbh`) is built in.
 - **Shortcuts.** Type `;email` and a space to insert your email address. The Shortcuts page of the settings lists
