@@ -5,7 +5,7 @@ use std::{cell::Cell, cell::RefCell, os::windows::process::CommandExt, process::
 use engine::{Store, dictionary::Dictionary, settings::Settings as Prefs};
 use gpui_kit::{
     component::{
-        ActiveTheme, IconName, Sizable as _, Theme,
+        ActiveTheme, Sizable as _, Theme,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -583,7 +583,7 @@ impl SettingsView {
                       step: fn(&mut Prefs),
                       cx: &mut Context<Self>| {
             div()
-                .id((id, name))
+                .id(SharedString::from(format!("{id}-{name}")))
                 .flex()
                 .items_center()
                 .justify_center()
