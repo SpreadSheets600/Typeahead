@@ -2,6 +2,7 @@ use std::{collections::HashSet, path::Path};
 
 use crate::{
     charlm::CharLm,
+    dictionary::Dictionary,
     edit,
     model::Model,
     model::Suggestion,
@@ -49,8 +50,10 @@ pub struct Session {
     /// Text before this byte offset has already been learned.
     committed: usize,
     last: Option<Last>,
-    /// The word as typed, while the correction that replaced it is still the last thing that happened.
-    fixed_from: Option<String>,
+    /// The word as typed and what it became, while that correction is still the last thing that happened.
+    fixed_from: Option<(String, String)>,
+    /// Words you took back, kept in a file shared with the tray app.
+    dictionary: Option<Dictionary>,
     held: Option<Held>,
     unsaved: u32,
 }
@@ -77,9 +80,94 @@ impl Session {
             committed: 0,
             last: None,
             fixed_from: None,
+            dictionary: None,
             held: None,
             unsaved: 0,
         }
+    }
+
+    /// Keeps the words you take back in `dictionary`, and treats the ones already in it as yours.
+    pub fn with_dictionary(mut self, dictionary: Dictionary) -> Self {
+        let unseen: Vec<&str> = dictionary
+            .words()
+            .into_iter()
+            .filter(|w| !self.known.contains(*w))
+            .collect();
+        if !unseen.is_empty() {
+            self.model.learn(&unseen.join("\n"));
+            self.known.extend(unseen.iter().map(|w| w.to_string()));
+            self.speller = Speller::new(self.model.vocab());
+        }
+        self.declined
+            .extend(dictionary.words().into_iter().map(String::from));
+        self.dictionary = Some(dictionary);
+        self
+    }
+
+    /// What autocorrect just changed, as (the word you typed, the word it became), until the next key.
+    pub fn last_correction(&self) -> Option<(&str, &str)> {
+        let (original, fixed) = self.fixed_from.as_ref()?;
+        (self.last == Some(Last::Applied)).then_some((original.as_str(), fixed.as_str()))
+    }
+
+    /// Words you took back from autocorrect, in order.
+    pub fn adopted_words(&self) -> Vec<&str> {
+        self.dictionary
+            .as_ref()
+            .map_or_else(Vec::new, Dictionary::words)
+    }
+
+    /// Stops protecting an adopted word. (What the model already learned from it stays until you clear personal data.)
+    pub fn forget(&mut self, word: &str) {
+        let Some(dictionary) = self.dictionary.as_mut() else {
+            return;
+        };
+        let keep: Vec<String> = dictionary
+            .words()
+            .into_iter()
+            .filter(|w| !w.eq_ignore_ascii_case(word))
+            .map(String::from)
+            .collect();
+        if let Err(e) = dictionary.replace(keep) {
+            eprintln!("could not save the dictionary: {e}");
+        }
+        self.declined.remove(&word.to_lowercase());
+    }
+
+    /// Learns from existing writing (notes, emails); returns how many words it contained.
+    pub fn import(&mut self, text: &str) -> usize {
+        let words: Vec<String> = tokenize(text)
+            .into_iter()
+            .filter(|t| is_word(t))
+            .map(|t| t.to_lowercase())
+            .collect();
+        self.model.learn(text);
+        self.known.extend(words.iter().cloned());
+        self.speller = Speller::new(self.model.vocab());
+        self.save();
+        words.len()
+    }
+
+    /// Forgets everything personal: learned words, the adopted list and the text on screen. The generic base stays.
+    pub fn clear_personal(&mut self) {
+        self.model.clear();
+        crate::base::seed_bundled(&mut self.model);
+        if let Some(dictionary) = self.dictionary.as_mut() {
+            if let Err(e) = dictionary.replace(Vec::new()) {
+                eprintln!("could not save the dictionary: {e}");
+            }
+        }
+        let vocab = self.model.vocab();
+        self.known = vocab.keys().cloned().collect();
+        self.speller = Speller::new(vocab);
+        self.declined.clear();
+        self.text.clear();
+        self.history.clear();
+        self.committed = 0;
+        self.fixed_from = None;
+        self.held = None;
+        self.last = None;
+        self.save();
     }
 
     pub fn text(&self) -> &str {
@@ -127,7 +215,7 @@ impl Session {
     }
 
     /// Corrects the word just finished; returns the word as it was typed when it was changed.
-    fn autocorrect(&mut self) -> Option<String> {
+    fn autocorrect(&mut self) -> Option<(String, String)> {
         if !self.text.ends_with(char::is_alphanumeric) {
             return None;
         }
@@ -182,7 +270,7 @@ impl Session {
         self.snapshot();
         self.text.truncate(word_start);
         self.text.push_str(&fixed);
-        Some(original)
+        Some((original, fixed))
     }
 
     /// The one clear one-edit fix of a word, also at the start of a sentence where it is capitalised.
@@ -198,7 +286,7 @@ impl Session {
     }
 
     /// Judges the held word again with the words typed since; returns it as typed when it was changed.
-    fn recheck_held(&mut self) -> Option<String> {
+    fn recheck_held(&mut self) -> Option<(String, String)> {
         let mut held = self.held.take()?;
         let end = held.start + held.word.len();
         if held.start < self.committed || self.text.get(held.start..end) != Some(held.word.as_str())
@@ -222,7 +310,7 @@ impl Session {
         };
         self.snapshot();
         self.text.replace_range(held.start..end, &fixed);
-        Some(held.word)
+        Some((held.word, fixed))
     }
 
     /// You took a correction back, so the word is yours: it is never corrected again and is suggested from now on.
@@ -231,6 +319,11 @@ impl Session {
         self.declined.insert(word.to_lowercase());
         self.model.learn(word);
         self.speller = Speller::new(self.model.vocab());
+        if let Some(dictionary) = self.dictionary.as_mut() {
+            if let Err(e) = dictionary.add(word) {
+                eprintln!("could not save the dictionary: {e}");
+            }
+        }
         self.unsaved += 1;
     }
 
@@ -238,7 +331,7 @@ impl Session {
     pub fn backspace(&mut self) {
         if self.last == Some(Last::Applied) {
             self.undo();
-            if let Some(word) = self.fixed_from.take() {
+            if let Some((word, _)) = self.fixed_from.take() {
                 self.adopt(&word);
             }
             return;
@@ -500,6 +593,51 @@ mod tests {
             type_str(&mut s, typed);
             assert_eq!(s.text(), fixed);
         }
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn dictionary(name: &str) -> Dictionary {
+        let path =
+            std::env::temp_dir().join(format!("typeahead-{name}-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Dictionary::at(path)
+    }
+
+    #[test]
+    fn the_last_correction_is_reported_until_the_next_key() {
+        let path = db("last-correction");
+        let mut s = session(&path);
+        assert_eq!(s.last_correction(), None);
+        type_str(&mut s, "we sat at the tabel ");
+        assert_eq!(s.last_correction(), Some(("tabel", "table")));
+        type_str(&mut s, "a");
+        assert_eq!(s.last_correction(), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn taking_a_correction_back_lists_the_word_and_forgetting_removes_it() {
+        let path = db("adopted-list");
+        let mut s = session(&path).with_dictionary(dictionary("adopted-list"));
+        type_str(&mut s, "we sat at the tabel ");
+        s.backspace();
+        assert_eq!(s.adopted_words(), ["tabel"]);
+        s.forget("Tabel");
+        assert!(s.adopted_words().is_empty());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn importing_teaches_words_and_clearing_forgets_them() {
+        let path = db("import-clear");
+        let mut s = session(&path).with_dictionary(dictionary("import-clear"));
+        assert_eq!(s.import("zorblat zorblat quuxify"), 3);
+        type_str(&mut s, "zorb");
+        assert!(s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        s.clear_personal();
+        assert_eq!(s.text(), "");
+        type_str(&mut s, "zorb");
+        assert!(!s.suggestions(3).iter().any(|x| x.text == "zorblat"));
         let _ = std::fs::remove_file(path);
     }
 }
