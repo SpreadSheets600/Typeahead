@@ -147,7 +147,7 @@ impl Session {
         }
         // The sentence decides first. Without it only the safest fixes apply (a repeated letter, one clear edit), the same
         // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
-        let fixed = predict::best_in_context(&self.speller, &self.lm, word, before)
+        let fixed = predict::best_in_context(&self.speller, &self.lm, &self.model, word, before)
             .or_else(|| self.speller.squeeze(word))
             .or_else(|| {
                 (word.chars().count() >= MIN_AUTOCORRECT_LEN)
