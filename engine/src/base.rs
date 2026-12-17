@@ -19,24 +19,38 @@ fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
     })
 }
 
-/// Seeds a model with the generic English bundled into the binary (the 18k most common words and their likeliest followers).
+/// Seeds a model with the generic English bundled into the binary (the 18k most common words and their likeliest followers),
+/// plus chat slang and the Hinglish and Banglish people type in English letters.
 pub fn seed_bundled(model: &mut Model) {
-    // Chat words go first: seed() keeps the first VOCAB lines, so a few of the rarest English words make room for them.
-    let words = format!(
-        "{}{}",
+    // These go first and sit on top of the English cut, so they never push English words out.
+    let extra = format!(
+        "{}{}{}",
         include_str!("../assets/slang.txt"),
-        include_str!("../assets/base_1w.txt")
+        include_str!("../assets/banglish.txt"),
+        include_str!("../assets/romanized_1w.txt")
     );
-    seed(model, &words, include_str!("../assets/base_2w.txt"));
+    let pairs = format!(
+        "{}{}",
+        include_str!("../assets/base_2w.txt"),
+        include_str!("../assets/romanized_2w.txt")
+    );
+    seed_with(model, &extra, include_str!("../assets/base_1w.txt"), &pairs);
 }
 
 /// Seeds a model with generic English from word-count lists ("word\tcount" and "w1 w2\tcount", most frequent first).
 /// Your own typing outweighs it quickly, but it fills in everything you haven't typed yet. Re-seeding replaces it.
 pub fn seed(model: &mut Model, unigrams: &str, bigrams: &str) {
+    seed_with(model, "", unigrams, bigrams);
+}
+
+/// `extra` words are all kept; `unigrams` is cut to the VOCAB most frequent. A word in both counts once, the first time.
+fn seed_with(model: &mut Model, extra: &str, unigrams: &str, bigrams: &str) {
     model.clear_base();
-    let words: Vec<(String, f64)> = parse(unigrams, 1)
-        .take(VOCAB)
+    let mut listed = HashSet::new();
+    let words: Vec<(String, f64)> = parse(extra, 1)
+        .chain(parse(unigrams, 1).take(VOCAB))
         .map(|(w, c)| (w[0].to_lowercase(), c))
+        .filter(|(w, _)| listed.insert(w.clone()))
         .collect();
     let total: f64 = words.iter().map(|(_, c)| c).sum();
     for (w, c) in &words {
