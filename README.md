@@ -40,6 +40,7 @@ dictionary, settings) lives in `%LOCALAPPDATA%\ac\`.
 
 | Key | Does |
 | --- | --- |
+| `Ctrl+Alt+Space` | show or hide the suggestion strip (autocorrect keeps working) |
 | `Tab` | take the first suggestion |
 | `Ctrl+1` … `Ctrl+5` | take another one |
 | click | pick any suggestion on the strip |

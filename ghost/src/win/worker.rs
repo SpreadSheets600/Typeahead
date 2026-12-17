@@ -184,10 +184,17 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                     replace_text(fix.erase, &fix.text);
                 }
             }
+            Event::ToggleStrip => {
+                settings.show_strip = !settings.show_strip;
+                if let Err(e) = settings.save() {
+                    eprintln!("could not save settings: {e}");
+                }
+            }
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) {
+        let words = if suppressed || idle || !settings.show_strip || PAUSED.load(Ordering::Relaxed)
+        {
             Vec::new()
         } else {
             typing.suggestions(&settings)
