@@ -626,6 +626,20 @@ impl SettingsView {
                     )
                     .item(
                         SettingItem::new(
+                            "Capitalise new sentences",
+                            switch(&self.prefs, |p| p.capitalise, |p, v| p.capitalise = v),
+                        )
+                        .description("The first word after . ! or ? and after Enter. Backspace right after takes it back."),
+                    )
+                    .item(
+                        SettingItem::new(
+                            "Fix common grammar slips",
+                            switch(&self.prefs, |p| p.grammar, |p, v| p.grammar = v),
+                        )
+                        .description("a apple, your welcome, its not, the the, could of, better then."),
+                    )
+                    .item(
+                        SettingItem::new(
                             "Never change these words",
                             SettingField::input(
                                 move |_| read.borrow().words().join(", ").into(),

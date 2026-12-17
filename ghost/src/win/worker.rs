@@ -171,7 +171,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                     typing.push(c);
                     let fix = typing
                         .expand(&settings)
-                        .or_else(|| settings.autocorrect.then(|| typing.autocorrect()).flatten());
+                        .or_else(|| typing.autocorrect(&settings));
                     if let Some(fix) = fix {
                         replace_text(fix.erase, &fix.text);
                     }
