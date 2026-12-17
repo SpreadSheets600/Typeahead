@@ -145,7 +145,7 @@ fn stat(value: usize, label: &'static str, cx: &App) -> impl IntoElement {
 }
 
 /// What the strip looks like with the current settings: the word being typed, then the suggestions, the first on a chip.
-fn strip_preview(prefs: &Shared) -> impl IntoElement {
+fn strip_preview(prefs: &Shared) -> impl IntoElement + use<> {
     let p = prefs.borrow();
     let (bg, border, chip, text, muted) = if p.dark {
         (0x1E2040, 0x3A3E6E, 0x35386A, 0xECE9F5, 0x9A98B8)
