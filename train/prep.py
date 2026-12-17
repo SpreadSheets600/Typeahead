@@ -11,6 +11,9 @@ BOOKS = [
 ]
 WIKI = "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/wikitext-103-raw-v1/train-00000-of-00002.parquet"
 DOLLY = "https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl"
+HINGLISH = "https://huggingface.co/datasets/Abhishekcr448/Hinglish-Everyday-Conversations-1M/resolve/main/hinglish_conversations.csv"
+# Romanised Hindi is a small slice so English stays the model's main language; it only has to stop finding Hinglish alien.
+HINGLISH_CHARS = 6_000_000
 # Encyclopedic text is plentiful and formal; capped so the chatty, everyday writing people actually type still dominates.
 WIKI_CHARS = 40_000_000
 MAX_UNKNOWN = 0.03
@@ -124,12 +127,46 @@ for para in paras:
 
 print("with wikitext:", len(docs))
 
-random.shuffle(docs)
-cut = len(docs) // 50
+import csv
 
-(data / "val.txt").write_text("\n".join(docs[:cut]), encoding="utf-8")
-(data / "train.txt").write_text("\n".join(docs[cut:]), encoding="utf-8")
+hinglish = fetch(HINGLISH, data / "hinglish_conversations.csv")
+pairs: set[tuple[str, str]] = set()
 
-print(
-    "train chars:", sum(map(len, docs[cut:])), "val chars:", sum(map(len, docs[:cut]))
-)
+with open(hinglish, encoding="utf-8", newline="") as f:
+    for row in csv.DictReader(f):
+        pairs.add((row["input"], row["output"]))
+
+pairs = sorted(pairs)
+random.shuffle(pairs)
+hi_docs: list[str] = []
+used = 0
+
+for a, b in pairs:
+    if used >= HINGLISH_CHARS:
+        break
+
+    if t := normalize(f"{a}\n{b}"):
+        hi_docs.append(t)
+        used += len(t)
+
+print("hinglish docs:", len(hi_docs))
+
+
+def split(items: list[str]):
+    random.shuffle(items)
+    cut = len(items) // 50
+    return items[:cut], items[cut:]
+
+
+# Validation is kept per language so a change can be checked for harming English.
+en_val, en_train = split(docs)
+hi_val, hi_train = split(hi_docs)
+train = en_train + hi_train
+random.shuffle(train)
+
+(data / "val_en.txt").write_text("\n".join(en_val), encoding="utf-8")
+(data / "val_hi.txt").write_text("\n".join(hi_val), encoding="utf-8")
+(data / "val.txt").write_text("\n".join(en_val + hi_val), encoding="utf-8")
+(data / "train.txt").write_text("\n".join(train), encoding="utf-8")
+
+print("train chars:", sum(map(len, train)), "val chars:", sum(map(len, en_val + hi_val)))
