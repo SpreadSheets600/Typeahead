@@ -1,9 +1,12 @@
 //! What is being typed in the foreground app, and the suggestions to offer for it. No OS code here.
 
+use std::collections::HashSet;
+
 use engine::{
     Model, Speller,
     charlm::CharLm,
     dictionary::Dictionary,
+    grammar,
     predict::{self, typed_prefix},
     settings::Settings,
 };
@@ -25,8 +28,11 @@ pub struct Fix {
 
 /// The last correction, kept only until the next key so Backspace right after it can take it back.
 struct Undo {
+    /// The text the fix replaced and what it was replaced by; these can span the word before the one just finished.
     original: String,
     fixed: String,
+    /// The word to adopt as yours when the fix is taken back (spelling fixes). Grammar and capital fixes are only remembered.
+    taught: Option<String>,
 }
 
 /// One entry of the strip: `text` replaces the last `replaces` typed characters (0 means it continues what is typed).
@@ -47,6 +53,10 @@ pub struct Typing {
     speller: Speller,
     dictionary: Dictionary,
     undo: Option<Undo>,
+    /// Grammar and capital fixes you took back, so the same text isn't fixed again.
+    declined: HashSet<String>,
+    /// Nothing has been typed since Enter, so the next word starts a paragraph.
+    fresh: bool,
     line: String,
     /// The completions last shown, with the line they were for, so finishing the word can tell what was skipped.
     shown: Option<(String, Vec<String>)>,
@@ -71,6 +81,8 @@ impl Typing {
             lm: CharLm::bundled(),
             dictionary,
             undo: None,
+            declined: HashSet::new(),
+            fresh: false,
             line: String::new(),
             shown: None,
             choices: Vec::new(),
@@ -116,8 +128,9 @@ impl Typing {
         Some(Fix { erase, text })
     }
 
-    /// Call right after `push` of a word separator: fixes the word before it if it is a clear slip.
-    pub fn autocorrect(&mut self) -> Option<Fix> {
+    /// Call right after `push` of a word separator: fixes the word before it (a clear slip), then the grammar and
+    /// capitals around it, as far as `settings` allow.
+    pub fn autocorrect(&mut self, settings: &Settings) -> Option<Fix> {
         let sep = self
             .line
             .chars()
@@ -135,20 +148,42 @@ impl Typing {
             return None;
         }
         let left = &before[..start];
-        // A known slip wins; otherwise the sentence decides, and plain frequency only when context can't.
-        let fixed = self
-            .speller
-            .slip(word)
-            .or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
-            .or_else(|| self.speller.correct_confident(word))?;
-        let original = word.to_string();
+        let spelled = settings
+            .autocorrect
+            .then(|| self.spelling_fix(word, left))
+            .flatten();
+        let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
+        let tidy = grammar::fix(&current, settings.grammar, settings.capitalise, self.fresh);
+        let (cut, fixed) = match tidy {
+            Some(t) => (t.start, t.text),
+            None => (start, spelled.clone()?),
+        };
+        let original = before[cut..].to_string();
+        let already_declined =
+            spelled.is_none() && self.declined.contains(&original.to_lowercase());
+        if fixed == original || already_declined {
+            return None;
+        }
         let erase = original.chars().count() + 1;
-        self.line.truncate(start);
+        let taught = spelled.map(|_| word.to_string());
+        self.line.truncate(cut);
         self.line.push_str(&fixed);
         self.line.push(sep);
         let text = format!("{fixed}{sep}");
-        self.undo = Some(Undo { original, fixed });
+        self.undo = Some(Undo {
+            original,
+            fixed,
+            taught,
+        });
         Some(Fix { erase, text })
+    }
+
+    /// A known slip wins; otherwise the sentence decides, and plain frequency only when context can't.
+    fn spelling_fix(&self, word: &str, left: &str) -> Option<String> {
+        self.speller
+            .slip(word)
+            .or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
+            .or_else(|| self.speller.correct_confident(word))
     }
 
     /// Backspace pressed. Right after a correction it takes the correction back and remembers the word as yours,
@@ -156,15 +191,26 @@ impl Typing {
     pub fn backspace(&mut self) -> Option<Fix> {
         let undo = self.undo.take();
         self.line.pop();
-        let Undo { original, fixed } = undo?;
+        let Undo {
+            original,
+            fixed,
+            taught,
+        } = undo?;
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
-        if let Err(e) = self.dictionary.add(&original) {
-            eprintln!("could not save the dictionary: {e}");
+        match taught {
+            Some(word) => {
+                if let Err(e) = self.dictionary.add(&word) {
+                    eprintln!("could not save the dictionary: {e}");
+                }
+                // Undoing a fix says the word is yours: suggest it from now on.
+                self.model.learn(&word);
+                self.refresh_vocabulary();
+            }
+            None => {
+                self.declined.insert(original.to_lowercase());
+            }
         }
-        // Undoing a fix says the word is yours: suggest it from now on.
-        self.model.learn(&original);
-        self.refresh_vocabulary();
         Some(Fix {
             erase: fixed.chars().count(),
             text: original,
@@ -182,6 +228,7 @@ impl Typing {
         self.shown = None;
         self.choices.clear();
         self.line.clear();
+        self.fresh = false;
     }
 
     /// Enter pressed: learns the finished line (if `learn`) and starts a new one.
@@ -199,6 +246,7 @@ impl Typing {
         }
         self.shown = None;
         self.line.clear();
+        self.fresh = true;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -422,7 +470,9 @@ mod tests {
         let mut t = typing();
         type_str(&mut t, "so cna");
         t.push(' ');
-        let fix = t.autocorrect().expect("cna is a known slip");
+        let fix = t
+            .autocorrect(&Settings::default())
+            .expect("cna is a known slip");
         assert_eq!((fix.erase, fix.text.as_str()), (4, "can "));
     }
 
@@ -431,7 +481,7 @@ mod tests {
         let mut t = typing();
         type_str(&mut t, "so korbo");
         t.push(' ');
-        assert!(t.autocorrect().is_none());
+        assert!(t.autocorrect(&Settings::default()).is_none());
     }
 
     #[test]
@@ -439,12 +489,12 @@ mod tests {
         let mut t = typing();
         type_str(&mut t, "so cna");
         t.push(' ');
-        t.autocorrect().unwrap();
+        t.autocorrect(&Settings::default()).unwrap();
         let undo = t.backspace().expect("undo right after the fix");
         assert_eq!((undo.erase, undo.text.as_str()), (3, "cna"));
         t.push(' ');
         assert!(
-            t.autocorrect().is_none(),
+            t.autocorrect(&Settings::default()).is_none(),
             "the loop: it must not fix it again"
         );
     }
@@ -454,7 +504,7 @@ mod tests {
         let mut t = typing();
         type_str(&mut t, "so cna");
         t.push(' ');
-        t.autocorrect().unwrap();
+        t.autocorrect(&Settings::default()).unwrap();
         t.push('x');
         assert!(t.backspace().is_none());
     }
@@ -470,7 +520,9 @@ mod tests {
         let mut t = Typing::new(m, dictionary());
         type_str(&mut t, "the dictionary lists many workds");
         t.push(' ');
-        let fix = t.autocorrect().expect("workds is a typo");
+        let fix = t
+            .autocorrect(&Settings::default())
+            .expect("workds is a typo");
         assert_eq!(fix.text, "words ");
     }
 
@@ -513,7 +565,7 @@ mod tests {
         let mut t = typing();
         type_str(&mut t, "so cna");
         t.push(' ');
-        t.autocorrect().unwrap();
+        t.autocorrect(&Settings::default()).unwrap();
         t.backspace().unwrap();
         t.reset();
         type_str(&mut t, "cn");
@@ -535,5 +587,56 @@ mod tests {
         type_str(&mut t, "or a;email");
         t.push(' ');
         assert!(t.expand(&s).is_none(), "only at the start of a word");
+    }
+
+    #[test]
+    fn a_new_sentence_gets_a_capital_and_a_before_a_vowel_gets_an() {
+        let (mut t, s) = (typing(), Settings::default());
+        type_str(&mut t, "it works. so");
+        t.push(' ');
+        let fix = t.autocorrect(&s).expect("sentence start");
+        assert_eq!((fix.erase, fix.text.as_str()), (3, "So "));
+        type_str(&mut t, "i ate a apple");
+        t.push(' ');
+        let fix = t.autocorrect(&s).expect("a before a vowel");
+        assert_eq!((fix.erase, fix.text.as_str()), (8, "an apple "));
+    }
+
+    #[test]
+    fn the_first_word_after_enter_is_capitalised_but_not_after_a_click() {
+        let (mut t, s) = (typing(), Settings::default());
+        t.enter(false);
+        type_str(&mut t, "hello");
+        t.push(' ');
+        assert_eq!(t.autocorrect(&s).map(|f| f.text).as_deref(), Some("Hello "));
+        t.reset();
+        type_str(&mut t, "hello");
+        t.push(' ');
+        assert!(t.autocorrect(&s).is_none());
+    }
+
+    #[test]
+    fn taking_back_a_grammar_fix_does_not_adopt_a_word_and_is_not_repeated() {
+        let (mut t, s) = (typing(), Settings::default());
+        type_str(&mut t, "your welcome");
+        t.push(' ');
+        assert!(t.autocorrect(&s).is_some());
+        let undo = t.backspace().expect("undo");
+        assert_eq!(undo.text, "your welcome");
+        type_str(&mut t, " ");
+        assert!(t.autocorrect(&s).is_none());
+    }
+
+    #[test]
+    fn grammar_and_capitals_can_be_switched_off() {
+        let mut t = typing();
+        let s = Settings {
+            grammar: false,
+            capitalise: false,
+            ..Settings::default()
+        };
+        type_str(&mut t, "it works. so a apple");
+        t.push(' ');
+        assert!(t.autocorrect(&s).is_none());
     }
 }

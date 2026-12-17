@@ -20,6 +20,10 @@ pub struct Settings {
     pub next_word: bool,
     /// Fix clear typos (and missing apostrophes) when you finish a word.
     pub autocorrect: bool,
+    /// Capitalise the first word of a sentence.
+    pub capitalise: bool,
+    /// Fix clear grammar slips: a/an, you're, it's, doubled words, "could of".
+    pub grammar: bool,
     /// Text inserted by typing `;` and a name, then a space: `;email ` becomes your email address.
     pub shortcuts: BTreeMap<String, String>,
     /// Learn from what you type (never in password fields).
@@ -40,6 +44,8 @@ impl Default for Settings {
             min_letters: 2,
             next_word: true,
             autocorrect: true,
+            capitalise: true,
+            grammar: true,
             shortcuts: BTreeMap::new(),
             learn: true,
             excluded_apps: Vec::new(),
