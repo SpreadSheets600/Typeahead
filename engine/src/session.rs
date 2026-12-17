@@ -54,6 +54,8 @@ pub struct Session {
     fixed_from: Option<(String, String)>,
     /// Words you took back, kept in a file shared with the tray app.
     dictionary: Option<Dictionary>,
+    autocorrect_on: bool,
+    learning_on: bool,
     held: Option<Held>,
     unsaved: u32,
 }
@@ -81,6 +83,8 @@ impl Session {
             last: None,
             fixed_from: None,
             dictionary: None,
+            autocorrect_on: true,
+            learning_on: true,
             held: None,
             unsaved: 0,
         }
@@ -102,6 +106,32 @@ impl Session {
             .extend(dictionary.words().into_iter().map(String::from));
         self.dictionary = Some(dictionary);
         self
+    }
+
+    pub fn set_autocorrect(&mut self, on: bool) {
+        self.autocorrect_on = on;
+    }
+
+    /// Off, finished lines are no longer learned from.
+    pub fn set_learning(&mut self, on: bool) {
+        self.learning_on = on;
+    }
+
+    /// The word you just finished when it is new to the model and was left as typed, so it can be offered to your words.
+    pub fn unknown_word(&self) -> Option<String> {
+        let rest = self
+            .text
+            .strip_suffix(|c: char| !c.is_alphanumeric() && c != '\'')?;
+        let word = predict::typed_prefix(rest);
+        let plain = word.chars().count() >= 3
+            && word.chars().all(|c| c.is_alphabetic() || c == '\'')
+            && !word.chars().skip(1).any(char::is_uppercase);
+        (plain && !self.known.contains(&word.to_lowercase())).then(|| word.to_string())
+    }
+
+    /// Makes `word` yours: never corrected, and suggested from now on.
+    pub fn add_word(&mut self, word: &str) {
+        self.adopt(word);
     }
 
     /// What autocorrect just changed, as (the word you typed, the word it became), until the next key.
@@ -216,6 +246,9 @@ impl Session {
 
     /// Corrects the word just finished; returns the word as it was typed when it was changed.
     fn autocorrect(&mut self) -> Option<(String, String)> {
+        if !self.autocorrect_on {
+            return None;
+        }
         if !self.text.ends_with(char::is_alphanumeric) {
             return None;
         }
@@ -379,7 +412,7 @@ impl Session {
     fn learn_pending(&mut self) {
         let pending = self.text[self.committed..].to_string();
         self.committed = self.text.len();
-        if pending.trim().is_empty() {
+        if pending.trim().is_empty() || !self.learning_on {
             return;
         }
         self.known.extend(
@@ -638,6 +671,33 @@ mod tests {
         assert_eq!(s.text(), "");
         type_str(&mut s, "zorb");
         assert!(!s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn switches_stop_autocorrect_and_learning() {
+        let path = db("switches");
+        let mut s = session(&path);
+        s.set_autocorrect(false);
+        type_str(&mut s, "the tabel ");
+        assert_eq!(s.text(), "the tabel ");
+        s.set_learning(false);
+        type_str(&mut s, "zorblat ");
+        s.newline();
+        type_str(&mut s, "zorb");
+        assert!(!s.suggestions(3).iter().any(|x| x.text == "zorblat"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_unknown_word_can_be_added() {
+        let path = db("unknown-word");
+        let mut s = session(&path);
+        s.set_autocorrect(false);
+        type_str(&mut s, "ami zorblat ");
+        assert_eq!(s.unknown_word().as_deref(), Some("zorblat"));
+        s.add_word("zorblat");
+        assert_eq!(s.unknown_word(), None);
         let _ = std::fs::remove_file(path);
     }
 }
