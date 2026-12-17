@@ -63,6 +63,8 @@ pub struct Strip {
     pub words: Vec<String>,
     /// The half-typed word, shown in front of the suggestions so you don't have to look back at the text box.
     pub typed: String,
+    /// `typed` is the "keep ..." chip that takes the last correction back, and a click on it does so.
+    pub undo: bool,
     /// Where the strip goes; None docks it above the taskbar.
     pub place: Option<Place>,
     /// Font height in pixels.
@@ -81,6 +83,8 @@ struct Palette {
     border: COLORREF,
     /// Behind the first suggestion, the one Tab takes.
     chip: COLORREF,
+    /// The undo chip's text.
+    accent: COLORREF,
     text: COLORREF,
     muted: COLORREF,
     divider: COLORREF,
@@ -88,24 +92,26 @@ struct Palette {
 
 impl Strip {
     fn palette(&self) -> Palette {
-        // Indigo ink with a saffron-tinted chip, the same palette as the settings window.
+        // Neutral greys with one blue accent, the same palette as the settings window and the editor.
         if self.dark {
             Palette {
-                background: rgb(0x1E2040),
-                border: rgb(0x3A3E6E),
-                chip: rgb(0x35386A),
-                text: rgb(0xECE9F5),
-                muted: rgb(0x9A98B8),
-                divider: rgb(0x34376A),
+                background: rgb(0x242426),
+                border: rgb(0x38383B),
+                chip: rgb(0x38383B),
+                accent: rgb(0x8AB4F8),
+                text: rgb(0xE6E6E8),
+                muted: rgb(0x9A9A9F),
+                divider: rgb(0x38383B),
             }
         } else {
             Palette {
                 background: rgb(0xFFFFFF),
-                border: rgb(0xD7D5EA),
-                chip: rgb(0xE6E5F6),
-                text: rgb(0x1B1C33),
-                muted: rgb(0x6C6A8C),
-                divider: rgb(0xE0DFF0),
+                border: rgb(0xDCDCD8),
+                chip: rgb(0xEEEEEC),
+                accent: rgb(0x2F6FDD),
+                text: rgb(0x242426),
+                muted: rgb(0x6A6A6F),
+                divider: rgb(0xE4E4E0),
             }
         }
     }
@@ -407,7 +413,14 @@ unsafe fn paint(hwnd: HWND) {
             if shown.lead > 0 {
                 let font = font(shown.strip.text_size, false);
                 let old = SelectObject(hdc, font.into());
-                SetTextColor(hdc, colors.muted);
+                SetTextColor(
+                    hdc,
+                    if shown.strip.undo {
+                        colors.accent
+                    } else {
+                        colors.muted
+                    },
+                );
                 let typed: Vec<u16> = shown.strip.typed.encode_utf16().collect();
                 let _ = TextOutW(hdc, PAD_X, PAD_Y, &typed);
                 SelectObject(hdc, old);
@@ -451,6 +464,9 @@ fn click(x: i32) {
     let guard = STRIP.lock().expect("strip lock");
     let Some(shown) = guard.as_ref() else { return };
     if x < shown.lead {
+        if shown.strip.undo {
+            send(Event::UndoFix);
+        }
         return;
     }
     if let Some(index) = shown.edges.iter().position(|&right| x < right) {

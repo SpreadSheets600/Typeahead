@@ -198,12 +198,45 @@ impl Typing {
         } = undo?;
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
+        self.forgive(&original, taught);
+        Some(Fix {
+            erase: fixed.chars().count(),
+            text: original,
+        })
+    }
+
+    /// The word you typed, while the correction that replaced it can still be taken back.
+    pub fn last_fix(&self) -> Option<&str> {
+        let undo = self.undo.as_ref()?;
+        Some(undo.taught.as_deref().unwrap_or(&undo.original))
+    }
+
+    /// Takes the last correction back from the strip (the separator after it is still in the app), keeping your word.
+    pub fn undo_correction(&mut self) -> Option<Fix> {
+        let Undo {
+            original,
+            fixed,
+            taught,
+        } = self.undo.take()?;
+        let sep = self.line.pop()?;
+        self.line.truncate(self.line.len() - fixed.len());
+        self.line.push_str(&original);
+        self.line.push(sep);
+        self.forgive(&original, taught);
+        Some(Fix {
+            erase: fixed.chars().count() + 1,
+            text: format!("{original}{sep}"),
+        })
+    }
+
+    /// Taking a fix back says the text is yours: a word goes to your dictionary and is suggested from now on, other fixes
+    /// are just not made again.
+    fn forgive(&mut self, original: &str, taught: Option<String>) {
         match taught {
             Some(word) => {
                 if let Err(e) = self.dictionary.add(&word) {
                     eprintln!("could not save the dictionary: {e}");
                 }
-                // Undoing a fix says the word is yours: suggest it from now on.
                 self.model.learn(&word);
                 self.refresh_vocabulary();
             }
@@ -211,10 +244,6 @@ impl Typing {
                 self.declined.insert(original.to_lowercase());
             }
         }
-        Some(Fix {
-            erase: fixed.chars().count(),
-            text: original,
-        })
     }
 
     /// Words learned since startup count as known from now on.
@@ -638,5 +667,19 @@ mod tests {
         type_str(&mut t, "it works. so a apple");
         t.push(' ');
         assert!(t.autocorrect(&s).is_none());
+    }
+
+    #[test]
+    fn the_strip_can_take_a_correction_back() {
+        let (mut t, s) = (typing(), Settings::default());
+        type_str(&mut t, "cna");
+        t.push(' ');
+        t.autocorrect(&s).expect("cna is a known slip");
+        assert_eq!(t.last_fix(), Some("cna"));
+        let fix = t.undo_correction().expect("a correction to take back");
+        assert_eq!((fix.erase, fix.text.as_str()), (4, "cna "));
+        assert_eq!(t.last_fix(), None);
+        t.push(' ');
+        assert!(t.autocorrect(&s).is_none(), "cna is yours now");
     }
 }
