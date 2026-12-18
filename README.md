@@ -20,7 +20,7 @@ word, or the rest of the one you are typing. `Tab` takes it.
 <br>
 
 <p align="center">
-  <video src=".github/assests/demo.gif" alt="Demo GIF" width="800" />
+  <img src=".github/assests/demo.gif" alt="Demo GIF" width="800" />
 </p>
 
 <br>
