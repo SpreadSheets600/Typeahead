@@ -1,6 +1,3 @@
-//! The settings view: a sidebar of sections and one page of rows, in place of the writing page. Rows edit the settings
-//! the tray app also reads (`settings.json`) and the editor's own look (`desktop.json`).
-
 use engine::Store;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, div, prelude::*, px,
@@ -57,7 +54,6 @@ impl Section {
     }
 }
 
-/// The text boxes on the settings pages.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Search,
@@ -88,7 +84,6 @@ impl Inputs {
     }
 }
 
-/// `reg.exe` is enough for one value and keeps the registry API out of this program.
 #[cfg(windows)]
 mod startup {
     use std::{os::windows::process::CommandExt, process::Command};
@@ -108,7 +103,6 @@ mod startup {
         reg(&["query", RUN_KEY, "/v", "Typeahead"])
     }
 
-    /// Starts this program (the tray app) when you sign in.
     pub fn set(on: bool) -> bool {
         if !on {
             return reg(&["delete", RUN_KEY, "/v", "Typeahead", "/f"]);
@@ -131,11 +125,9 @@ mod startup {
     }
 }
 
-/// A change a settings row makes to the editor.
 type Change = fn(&mut Editor);
 
 impl Editor {
-    /// Saves everything the settings pages can change, and applies it to the session.
     pub fn persist(&mut self, cx: &mut Context<Self>) {
         self.save_prefs();
         if let Err(e) = self.core.save() {
@@ -348,7 +340,6 @@ impl Editor {
             .flex()
             .child(sidebar)
             .child(
-                // A plain block inside the scrolling box: in a flex row the page would be squeezed to the window height.
                 div()
                     .id("settings-page")
                     .flex_1()

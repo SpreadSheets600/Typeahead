@@ -2,24 +2,19 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::tokenize::{BOS, is_word, tokenize, with_boundaries};
 
-/// Context lengths 0..=3, i.e. unigram up to 4-gram predictions.
 pub const MAX_CTX: usize = 3;
 const WEIGHTS: [f64; MAX_CTX + 1] = [0.1, 0.3, 0.6, 1.0];
-/// Each learn() call makes new evidence worth this much more than the previous call's (half-life ~100 calls).
-/// Per call, not per token, so bulk-importing old notes doesn't make the early ones count as ancient.
+
 const GROWTH: f64 = 1.007;
 const RESCALE_AT: f64 = 1e30;
-/// Pseudo-evidence (in units of one recent sighting) that the context is new, so one sighting isn't certainty.
+
 const SMOOTH: f64 = 3.0;
 
-/// How many recently typed words the completion cache remembers.
 const RECENT: usize = 300;
-/// Boost for the word typed last; each word further back counts `CACHE_DECAY` times the one after it, so the boost
-/// fades over a few dozen words.
+
 const CACHE_WEIGHT: f64 = 0.3;
 const CACHE_DECAY: f64 = 0.95;
 
-/// A word's accept/skip record counts for less until it has this many (smoothing) sightings.
 const FEEDBACK_SMOOTH: f64 = 5.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,11 +23,10 @@ pub struct Suggestion {
     pub score: f64,
 }
 
-/// Every distinct token is stored once; n-grams refer to it by id, which keeps the model several times smaller.
 #[derive(Default)]
 struct Words {
     text: Vec<String>,
-    /// Id of each word's lowercase form (itself when already lowercase).
+
     lower: Vec<u32>,
     ids: HashMap<String, u32>,
 }
@@ -61,7 +55,7 @@ impl Words {
 #[derive(Default)]
 struct Ctx {
     total: f64,
-    /// Sorted by word id.
+
     next: Vec<(u32, f32)>,
 }
 
@@ -75,7 +69,6 @@ impl Ctx {
     }
 }
 
-/// Up to `MAX_CTX` lowercase word ids packed into a key (0 means the empty context).
 fn key(ctx: &[u32]) -> u128 {
     assert!(
         ctx.len() <= MAX_CTX,
@@ -94,18 +87,15 @@ fn unkey(mut key: u128) -> Vec<u32> {
     ids
 }
 
-/// Personal n-gram model. Contexts are lowercased; predictions keep the surface form you typed,
-/// which is how capitalization and punctuation habits are learned.
 pub struct Model {
     words: Words,
     ctxs: HashMap<u128, Ctx>,
-    /// Generic English. Never decays: it always counts as `base * inc`, i.e. like recent evidence.
+
     base: HashMap<u128, Ctx>,
     inc: f64,
-    /// Words typed lately (surface forms, newest last), so names and jargon from this document complete quickly.
-    /// Not persisted: it describes this session, not your habits.
+
     recent: VecDeque<u32>,
-    /// Per lowercase word: (times you took or typed it when it was offered, times it was offered and you wrote something else).
+
     feedback: HashMap<String, (f32, f32)>,
 }
 
@@ -193,7 +183,6 @@ impl Model {
         self.inc *= f;
     }
 
-    /// Next-word suggestions, or completions of the word being typed when `before` doesn't end in a space.
     pub fn suggest(&self, before: &str, k: usize) -> Vec<Suggestion> {
         let mut tokens = tokenize(before);
         let typing_word =
@@ -204,7 +193,7 @@ impl Model {
             String::new()
         };
         let seq = with_boundaries(&tokens);
-        // Words never seen have no id, so no n-gram can start with them.
+
         let ids: Vec<Option<u32>> = seq
             .iter()
             .map(|w| self.words.get(&w.to_lowercase()))
@@ -257,8 +246,6 @@ impl Model {
         out
     }
 
-    /// Boosts words used lately that continue `prefix`: first those in the line being typed (`line`, not learned yet,
-    /// so possibly unknown to the model and returned in `unseen`), then those in the recent-words cache.
     fn add_recent(
         &self,
         line: &[String],
@@ -290,7 +277,6 @@ impl Model {
         }
     }
 
-    /// Notes that `chosen` was what you ended up with while `offered` were on the strip.
     pub fn record_choice(&mut self, offered: &[String], chosen: &str) {
         let chosen = chosen.to_lowercase();
         self.feedback.entry(chosen.clone()).or_default().0 += 1.0;
@@ -302,7 +288,6 @@ impl Model {
         }
     }
 
-    /// How much suggestions of `word` have paid off, from -1 (always skipped) to 1 (always taken); 0 when unknown.
     pub fn feedback(&self, word: &str) -> f64 {
         let Some(&(hits, misses)) = self.feedback.get(&word.to_lowercase()) else {
             return 0.0;
@@ -322,7 +307,6 @@ impl Model {
         entry.1 += misses as f32;
     }
 
-    /// Of the words you have typed that start with `prefix`, the share of your usage each one has (sums to 1).
     pub fn habit_shares(&self, prefix: &str) -> HashMap<String, f64> {
         let mut shares: HashMap<String, f64> = HashMap::new();
         if prefix.is_empty() {
@@ -339,7 +323,6 @@ impl Model {
         shares
     }
 
-    /// Known words (lowercased) with their weights, for spell checking.
     pub fn vocab(&self) -> HashMap<String, f64> {
         let mut v: HashMap<String, f64> = HashMap::new();
         for (layer, scale) in [(&self.ctxs, 1.0), (&self.base, self.inc)] {
@@ -385,7 +368,6 @@ impl Model {
         self.dump(&self.base)
     }
 
-    /// Forgets everything personal; the generic base stays.
     pub fn clear(&mut self) {
         let base = std::mem::take(&mut self.base);
         let words = std::mem::take(&mut self.words);

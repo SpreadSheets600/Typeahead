@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 const MAX_DIST: usize = 2;
 
-/// Slips common enough to fix even in three-letter words, and missing apostrophes. Anything else must look like a clear slip.
 const TYPOS: &[(&str, &str)] = &[
     ("i", "I"),
     ("im", "I'm"),
@@ -79,16 +78,13 @@ const TYPOS: &[(&str, &str)] = &[
     ("suprise", "surprise"),
     ("writting", "writing"),
 ];
-/// The best fix must be this many times more common than the runner-up, or the word is left alone.
+
 const CLEAR_WINNER: f64 = 5.0;
 
-/// Looks words up by scanning the vocabulary; a SymSpell delete index was ~150 MB for ~20k words.
-// shortcut: lookup is O(vocab), about a millisecond for 20k words; rebuild an index if vocabularies reach ~500k.
 pub struct Speller {
     vocab: HashMap<String, f64>,
 }
 
-/// Optimal string alignment distance (insert, delete, substitute, adjacent swap).
 fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
@@ -117,8 +113,6 @@ impl Speller {
         Self { vocab }
     }
 
-    /// Best correction for `word`, or None if it's already known or nothing is close.
-    /// Closer words win; ties go to the word you use more.
     pub fn correct(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
         if self.vocab.contains_key(&lower) {
@@ -145,12 +139,10 @@ impl Speller {
         self.vocab.contains_key(&word.to_lowercase())
     }
 
-    /// Known words within `max_dist` edits that start with the same letter (slips rarely change it), most common first.
     pub fn candidates(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
         self.near(word, max_dist, limit, true)
     }
 
-    /// Like `candidates`, but the first letter may differ: a stray first letter ("eof" for "of") or a wrong one.
     pub fn candidates_any_start(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
         self.near(word, max_dist, limit, false)
     }
@@ -176,7 +168,6 @@ impl Speller {
             .collect()
     }
 
-    /// The fix for a well-known slip (`cna`, `dont`); these win over anything the vocabulary or context suggests.
     pub fn slip(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
         let (_, fix) = TYPOS.iter().find(|(typo, _)| *typo == lower)?;
@@ -184,8 +175,6 @@ impl Speller {
         (fixed != word).then_some(fixed)
     }
 
-    /// Letters held down or repeated by accident ("gooood", "helllo"): runs of 3+ cut back to a double, then to a single,
-    /// kept only when the result is a known word. Nothing else is touched, so unfamiliar words stay as typed.
     pub fn squeeze(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
         if self.vocab.contains_key(&lower) || !lower.chars().all(char::is_alphabetic) {
@@ -205,12 +194,9 @@ impl Speller {
         })
     }
 
-    /// A correction only when it is safe: a known slip (`cna`), or a word of 4+ letters that is one edit away from exactly one
-    /// clearly more common word with the same first letter. Capitalised words (names) and words with digits or inner capitals
-    /// are left alone, and so is anything the vocabulary already contains, which is how your own words and slang survive.
     pub fn correct_confident(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
-        // The slip list wins over the vocabulary: "dont" and "thats" are frequent words there, but not what was meant.
+
         if TYPOS.iter().any(|(typo, _)| *typo == lower) {
             return self.slip(word);
         }

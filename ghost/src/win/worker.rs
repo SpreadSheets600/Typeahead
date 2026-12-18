@@ -37,12 +37,10 @@ use super::{
 };
 use crate::typing::{Typing, ghost_text};
 
-/// Save to disk after this many learned lines.
 const SAVE_EVERY: u32 = 10;
-/// Changes made in the settings window are picked up within this time.
+
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
-/// A game, video or presentation owns the screen: Windows reports it the same way it holds back notifications.
 fn fullscreen_app() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| {
         matches!(
@@ -52,7 +50,6 @@ fn fullscreen_app() -> bool {
     })
 }
 
-/// File name (lowercase) of the program that owns `window`, e.g. `notepad.exe`.
 fn process_name(window: HWND) -> Option<String> {
     let mut pid = 0;
     unsafe {
@@ -97,8 +94,6 @@ fn key(
     }
 }
 
-/// Deletes `erase` characters before the caret, then types `text` into the focused app as Unicode input.
-/// The hook ignores these keys (they are flagged as injected).
 fn replace_text(erase: usize, text: &str) {
     let mut inputs = Vec::new();
     for _ in 0..erase {
@@ -124,7 +119,6 @@ fn save(store: &mut Store, model: &Model) {
     }
 }
 
-/// Consumes keyboard events, keeps track of what is being typed and drives the suggestion strip.
 pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Store) {
     let uia = Uia::new();
     let dictionary =
@@ -133,11 +127,11 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
     let mut settings = Settings::load();
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
-    // Password fields are never read. Learning needs a positive "not a password" answer from UI Automation.
+
     let (mut suppressed, mut learn_ok, mut unsaved) = (false, false, 0);
-    // Apps the user excluded: nothing is read, shown or learned there.
+
     let mut excluded = false;
-    // Nothing is read, shown or learned while an app is full screen.
+
     let mut fullscreen = false;
 
     for event in events {
@@ -234,7 +228,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             .map(|text| Ghost {
                 text,
                 typed: typing.typed_word().to_string(),
-                // With the strip on, it is already shown where the caret is unknown.
+
                 floating: !settings.show_strip,
                 place,
                 text_size: settings.ghost_size,
@@ -242,7 +236,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 opacity: settings.ghost_opacity,
             });
         overlay::show_ghost(overlay, ghost);
-        // Right after a correction the strip offers to take it back, even when there is nothing to suggest.
+
         let undo = (!suppressed && !idle)
             .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
             .flatten();

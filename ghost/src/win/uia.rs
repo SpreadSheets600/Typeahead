@@ -1,5 +1,3 @@
-//! UI Automation: asks the focused control whether it is a password field and where its caret and box are.
-
 use std::ffi::c_void;
 
 use windows::{
@@ -21,7 +19,6 @@ use windows::{
 
 pub struct Uia(IUIAutomation);
 
-/// A screen rectangle in physical pixels.
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -29,7 +26,6 @@ pub struct Rect {
     pub h: i32,
 }
 
-/// Bounding rectangles of a text range as (left, top, width, height).
 fn rects(range: &IUIAutomationTextRange) -> Option<Vec<Rect>> {
     unsafe {
         let array = range.GetBoundingRectangles().ok()?;
@@ -64,7 +60,6 @@ fn rects(range: &IUIAutomationTextRange) -> Option<Vec<Rect>> {
 }
 
 impl Uia {
-    /// Must be created on the thread that will use it.
     pub fn new() -> Option<Self> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -74,7 +69,6 @@ impl Uia {
         }
     }
 
-    /// None when the focused control can't be queried.
     pub fn is_password(&self) -> Option<bool> {
         unsafe {
             let focused = self.0.GetFocusedElement().ok()?;
@@ -82,7 +76,6 @@ impl Uia {
         }
     }
 
-    /// The on-screen box of the focused control as (left, top, width, height).
     pub fn focus_rect(&self) -> Option<Rect> {
         unsafe {
             let focused = self.0.GetFocusedElement().ok()?;
@@ -96,7 +89,6 @@ impl Uia {
         }
     }
 
-    /// The caret as a text range: TextPattern2 knows it directly (Edge, Word, newer apps), older apps expose it as the selection.
     fn caret_range(focused: &IUIAutomationElement) -> Option<IUIAutomationTextRange> {
         unsafe {
             if let Ok(pattern) =
@@ -117,11 +109,10 @@ impl Uia {
         }
     }
 
-    /// The right edge of the character before the caret, in the focused text control.
     pub fn caret(&self) -> Option<Rect> {
         unsafe {
             let focused = self.0.GetFocusedElement().ok()?;
-            // A collapsed caret has no rectangle of its own, so measure the character just before it.
+
             let before = Self::caret_range(&focused)?.Clone().ok()?;
             before
                 .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)

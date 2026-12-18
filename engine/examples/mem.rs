@@ -1,5 +1,3 @@
-//! Resident memory cost of each component, loaded one after another (Linux: reads /proc/self/status).
-//! usage: AC_DB=<db> cargo run --release -p engine --example mem
 use engine::{Speller, Store, charlm::CharLm};
 
 fn rss_mb() -> f64 {

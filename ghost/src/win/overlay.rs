@@ -68,68 +68,66 @@ use super::{
 const WM_STRIP: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_GHOST: u32 = WM_APP + 3;
-/// Space around each word, and between the strip and the taskbar.
+
 const PAD_X: i32 = 12;
 const PAD_Y: i32 = 6;
-/// The strip is a rounded tray with each word in a cell inside it, like the segmented controls in the app.
+
 const INSET: i32 = 4;
 const GAP_ABOVE_TASKBAR: i32 = 14;
 const GAP_ABOVE_TEXT: i32 = 6;
-/// With no caret known, the strip sits this far above the window's bottom edge: just above a chat app's input box.
+
 const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
-/// Space on each side of the ghost text.
+
 const GHOST_PAD: i32 = 2;
-/// Space around the pill the ghost text floats on when the caret is unknown.
+
 const FLOAT_PAD_X: i32 = 10;
 const FLOAT_PAD_Y: i32 = 4;
-/// Corner diameter of the strip and of the chip behind the first suggestion.
+
 const CORNER: i32 = 16;
-/// Corner diameter of the cell behind the first suggestion.
+
 const CELL_CORNER: i32 = 12;
 
 pub struct Strip {
     pub words: Vec<String>,
-    /// The half-typed word, shown in front of the suggestions so you don't have to look back at the text box.
+
     pub typed: String,
-    /// `typed` is the "keep ..." chip that takes the last correction back, and a click on it does so.
+
     pub undo: bool,
-    /// Where the strip goes; None docks it above the taskbar.
+
     pub place: Option<Place>,
-    /// Font height in pixels.
+
     pub text_size: u32,
     pub dark: bool,
 }
 
-/// 0xRRGGBB as GDI wants it (0x00BBGGRR).
 const fn rgb(hex: u32) -> COLORREF {
     COLORREF(((hex & 0xFF) << 16) | (hex & 0xFF00) | (hex >> 16))
 }
 
 struct Palette {
     background: COLORREF,
-    /// One-pixel outline, so the strip reads on any page colour.
+
     border: COLORREF,
-    /// Behind the first suggestion, the one Tab takes.
+
     chip: COLORREF,
-    /// The undo chip's text.
+
     accent: COLORREF,
     text: COLORREF,
     muted: COLORREF,
 }
 
-/// What follows the caret as faint text: the rest of the word Tab would complete.
 pub struct Ghost {
     pub text: String,
-    /// The letters already typed, shown in front of `text` when the ghost floats instead of following the caret.
+
     pub typed: String,
-    /// Where the caret is unknown, show the whole word on a small pill near the text box instead of hiding.
+
     pub floating: bool,
-    /// Only a known caret position gets ghost text; a guess would put it over the wrong words.
+
     pub place: Option<Place>,
     pub text_size: u32,
     pub dark: bool,
-    /// Percent.
+
     pub opacity: u32,
 }
 
@@ -140,7 +138,6 @@ impl Strip {
 }
 
 fn palette(dark: bool) -> Palette {
-    // Neutral greys with one blue accent, the same palette as the settings window and the editor.
     if dark {
         Palette {
             background: rgb(0x242426),
@@ -162,20 +159,18 @@ fn palette(dark: bool) -> Palette {
     }
 }
 
-/// What is on screen, plus the right edge of each word's cell so a click can be mapped to a suggestion.
 struct Shown {
     strip: Strip,
-    /// Width of the typed-word cell in front of the suggestions (0 when empty).
+
     lead: i32,
     edges: Vec<i32>,
 }
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
 static GHOST: Mutex<Option<Ghost>> = Mutex::new(None);
-/// The click-through window that draws the ghost text.
+
 static GHOST_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-/// The strip fades in and rises into place when it appears; later changes while it is up are not animated.
 const FADE: Duration = Duration::from_millis(140);
 const RISE: i32 = 6;
 const ANIM_TIMER: usize = 1;
@@ -190,7 +185,6 @@ struct Anim {
 
 static ANIM: Mutex<Option<Anim>> = Mutex::new(None);
 
-/// Off when Windows animations are turned off, so reduced motion is respected.
 fn animations_enabled() -> bool {
     let mut on = windows::core::BOOL(1);
     unsafe {
@@ -205,7 +199,6 @@ fn animations_enabled() -> bool {
     }
 }
 
-/// Puts the strip where the animation says it is right now, and stops the timer once it has arrived.
 unsafe fn step(hwnd: HWND) {
     let mut guard = ANIM.lock().expect("anim lock");
     let Some(anim) = guard.as_ref() else { return };
@@ -230,7 +223,6 @@ unsafe fn step(hwnd: HWND) {
     }
 }
 
-/// Shows the ghost text, or with None hides it. Safe to call from any thread.
 pub fn show_ghost(overlay: HWND, ghost: Option<Ghost>) {
     *GHOST.lock().expect("ghost lock") = ghost;
     unsafe {
@@ -314,7 +306,7 @@ unsafe fn update_ghost() {
             height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
-        // The floating pill has rounded corners like the strip; text at the caret stays a plain rectangle.
+
         let round = if at_caret.is_none() {
             CORNER.min(height)
         } else {
@@ -366,7 +358,6 @@ unsafe fn paint_ghost(hwnd: HWND) {
                 let text: Vec<u16> = ghost.text.encode_utf16().collect();
                 let _ = TextOutW(hdc, GHOST_PAD, 0, &text);
             } else {
-                // Floating: what you typed in the normal colour, the rest faint.
                 let typed: Vec<u16> = ghost.typed.encode_utf16().collect();
                 let mut size = SIZE::default();
                 let _ = GetTextExtentPoint32W(hdc, &typed, &mut size);
@@ -400,7 +391,6 @@ unsafe extern "system" fn ghost_proc(
     }
 }
 
-/// Shows the strip, or with None hides it. Safe to call from any thread.
 pub fn show(overlay: HWND, strip: Option<Strip>) {
     *STRIP.lock().expect("strip lock") = strip.map(|strip| Shown {
         strip,
@@ -412,7 +402,6 @@ pub fn show(overlay: HWND, strip: Option<Strip>) {
     }
 }
 
-/// The app's font, for the strip as well. GDI sees it only while this program runs.
 const INTER: &[u8] = include_bytes!("../../../desktop/assets/fonts/Inter.ttf");
 
 pub fn create() -> HWND {
@@ -428,7 +417,7 @@ pub fn create() -> HWND {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        // No WS_EX_TRANSPARENT: the strip is clicked. WS_EX_NOACTIVATE keeps focus (and the caret) in the app being typed in.
+
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             class,
@@ -445,7 +434,7 @@ pub fn create() -> HWND {
         )
         .expect("strip window");
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-        // Clicks and the mouse pointer go straight through the ghost text to the app below.
+
         let ghost_class = w!("TypeaheadGhost");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(ghost_proc),
@@ -496,7 +485,6 @@ unsafe fn font(height: u32, bold: bool) -> HFONT {
     }
 }
 
-/// The first word (the one Tab takes) is drawn semi-bold.
 fn is_primary(index: usize) -> bool {
     index == 0
 }
@@ -551,8 +539,7 @@ unsafe fn update(hwnd: HWND) {
         let screen = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(screen, &mut monitor);
         let work = monitor.rcWork;
-        // Just above the text being typed when we know where it is (and there is room), else near the bottom of
-        // the window being typed in, else centered above the taskbar.
+
         let fit_x = |x: i32| x.clamp(work.left, (work.right - width).max(work.left));
         let (x, y) = match shown.strip.place {
             Some(Place::Above { x, top }) if top - height - GAP_ABOVE_TEXT >= work.top => {
@@ -603,7 +590,7 @@ unsafe fn update(hwnd: HWND) {
         }
         drop(anim);
         step(hwnd);
-        // Rounded corners; the system takes ownership of the region.
+
         let corner = CORNER.min(height);
         SetWindowRgn(
             hwnd,
@@ -636,7 +623,7 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(hdc, outline.into()),
             );
             let _ = RoundRect(hdc, 0, 0, rect.right, rect.bottom, CORNER, CORNER);
-            // The first suggestion sits on a raised cell, so it is clear what Tab takes.
+
             if let Some(&first) = shown.edges.first() {
                 let chip = CreateSolidBrush(colors.chip);
                 let none = CreatePen(PS_SOLID, 1, colors.chip);
@@ -700,7 +687,7 @@ unsafe fn paint(hwnd: HWND) {
                         right,
                         bottom: rect.bottom - INSET,
                     };
-                    // GDI draws emoji in one colour; DirectWrite draws the system's colour emoji.
+
                     if draw_emoji(hdc, &text, cell, shown.strip.text_size).is_err() {
                         let _ = TextOutW(hdc, left + PAD_X, top, &text);
                     }
@@ -716,7 +703,6 @@ unsafe fn paint(hwnd: HWND) {
     }
 }
 
-/// Draws an emoji centred in `cell` in colour, like the rest of Windows shows it.
 unsafe fn draw_emoji(hdc: HDC, text: &[u16], cell: RECT, size: u32) -> windows::core::Result<()> {
     unsafe {
         let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -726,7 +712,7 @@ unsafe fn draw_emoji(hdc: HDC, text: &[u16], cell: RECT, size: u32) -> windows::
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
             },
-            // 96 dpi: one unit is one pixel, like the GDI text around it.
+
             dpiX: 96.0,
             dpiY: 96.0,
             usage: D2D1_RENDER_TARGET_USAGE_NONE,
@@ -766,7 +752,6 @@ unsafe fn draw_emoji(hdc: HDC, text: &[u16], cell: RECT, size: u32) -> windows::
     }
 }
 
-/// A click on the strip picks the suggestion under the pointer.
 fn click(x: i32) {
     let guard = STRIP.lock().expect("strip lock");
     let Some(shown) = guard.as_ref() else { return };
@@ -791,7 +776,6 @@ unsafe fn add_tray(hwnd: HWND) {
         ..Default::default()
     };
     unsafe {
-        // The app icon embedded by build.rs (resource 1), at the small-icon size the tray uses.
         let instance = GetModuleHandleW(None).expect("own module handle");
         nid.hIcon = LoadImageW(
             Some(instance.into()),
@@ -835,7 +819,7 @@ unsafe fn tray_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit"));
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
-        // The menu only closes when clicking elsewhere if its owner is the foreground window.
+
         let _ = SetForegroundWindow(hwnd);
         let choice = TrackPopupMenu(
             menu,
@@ -870,8 +854,6 @@ unsafe fn tray_menu(hwnd: HWND) {
     }
 }
 
-/// The editor (with the settings) is this same program started with `--editor` or `--settings`, so its GPU memory is
-/// released when the window closes.
 fn open_app(arg: &str) {
     let started =
         std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(arg).spawn());

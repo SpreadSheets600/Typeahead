@@ -1,6 +1,3 @@
-//! Words the user has told us are theirs (slang, names, Bengali typed in English): never corrected.
-//! One lowercase word per line in `dictionary.txt` beside the database.
-
 use std::{collections::HashSet, fs, io::Write, path::PathBuf};
 
 use crate::Store;
@@ -17,7 +14,6 @@ impl Dictionary {
         ))
     }
 
-    /// Empty when the file does not exist yet.
     pub fn at(path: PathBuf) -> Self {
         let words = fs::read_to_string(&path)
             .unwrap_or_default()
@@ -51,7 +47,6 @@ impl Dictionary {
         writeln!(file, "{word}").map_err(|e| e.to_string())
     }
 
-    /// Replaces the whole list (used by the settings window).
     pub fn replace(&mut self, words: impl IntoIterator<Item = String>) -> Result<(), String> {
         self.words = words
             .into_iter()

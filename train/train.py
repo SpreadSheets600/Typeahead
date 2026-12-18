@@ -7,17 +7,22 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
 def _env(name, default):
     return type(default)(os.environ.get(name, default))
 
+CTX, DIM, LAYERS, HEADS = (
+    _env("CTX", 128),
+    _env("DIM", 128),
+    _env("LAYERS", 4),
+    _env("HEADS", 4),
+)
 
-# Size and schedule come from the environment so the same script runs locally or on Colab.
-CTX, DIM, LAYERS, HEADS = _env("CTX", 128), _env("DIM", 128), _env("LAYERS", 4), _env("HEADS", 4)
 BATCH, STEPS, LR = _env("BATCH", 128), _env("STEPS", 8000), _env("LR", 3e-3)
 WARMUP, COMPILE = _env("WARMUP", 500), _env("COMPILE", 0)
 CKPT = os.environ.get("CKPT", "charlm.pt")
-stoi = {c: i for i, c in enumerate(VOCAB)}
 
+stoi = {c: i for i, c in enumerate(VOCAB)}
 
 class Block(nn.Module):
     def __init__(self):
@@ -38,7 +43,6 @@ class Block(nn.Module):
         x = x + self.proj(a.transpose(1, 2).reshape(b, t, DIM))
         return x + self.down(F.gelu(self.up(self.ln2(x)), approximate="tanh"))
 
-
 class Model(nn.Module):
     def __init__(self):
         super().__init__()
@@ -52,8 +56,7 @@ class Model(nn.Module):
         for b in self.blocks:
             x = b(x)
 
-        return self.ln(x) @ self.tok.weight.T  # output head tied to the embedding
-
+        return self.ln(x) @ self.tok.weight.T
 
 def load(path: str):
     return torch.tensor(
@@ -61,7 +64,6 @@ def load(path: str):
             Path(path).read_text(encoding="utf-8").encode(), dtype=np.uint8
         ).copy()
     )
-
 
 def encode(raw: torch.Tensor):
     lut = torch.zeros(256, dtype=torch.long)
@@ -71,14 +73,12 @@ def encode(raw: torch.Tensor):
 
     return lut[raw.long()]
 
-
 def batch(data: torch.Tensor, dev):
     ix = torch.randint(len(data) - CTX - 1, (BATCH,))
     x = torch.stack([data[i : i + CTX] for i in ix])
     y = torch.stack([data[i + 1 : i + CTX + 1] for i in ix])
 
     return x.to(dev), y.to(dev)
-
 
 @torch.no_grad()
 def evaluate(model, data, dev, batches=20):
@@ -97,7 +97,6 @@ def evaluate(model, data, dev, batches=20):
     model.train()
     return loss, acc
 
-
 if __name__ == "__main__":
     dev = "cuda"
 
@@ -106,14 +105,19 @@ if __name__ == "__main__":
 
     print("params:", sum(p.numel() for p in model.parameters()))
 
-    # Decay only the weight matrices: decaying norms, biases and embeddings hurts small models.
-    decay = [p for p in model.parameters() if p.dim() == 2 and p is not model.tok.weight and p is not model.pos.weight]
+    decay = [
+        p
+        for p in model.parameters()
+        if p.dim() == 2 and p is not model.tok.weight and p is not model.pos.weight
+    ]
+
     rest = [p for p in model.parameters() if all(p is not d for d in decay)]
     opt = torch.optim.AdamW(
         [{"params": decay, "weight_decay": 0.1}, {"params": rest, "weight_decay": 0.0}],
         lr=LR,
         betas=(0.9, 0.95),
     )
+
     run = torch.compile(model) if COMPILE else model
     start = time.time()
 
@@ -151,5 +155,6 @@ if __name__ == "__main__":
             )
 
     vl, va = evaluate(model, val, dev, batches=200)
+
     print(f"final val {vl:.4f} acc {va:.4f}", flush=True)
     torch.save(model.state_dict(), CKPT)

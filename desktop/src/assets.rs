@@ -1,5 +1,3 @@
-//! Icons (Lucide, 1.5 px stroke) and fonts, compiled into the exe.
-
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};

@@ -38,7 +38,6 @@ enum Overlay {
     ConfirmClear,
 }
 
-/// What fills the window: the page being written, or the settings with their sidebar.
 enum View {
     Write,
     Settings(Section),
@@ -72,13 +71,13 @@ struct Editor {
     focus: FocusHandle,
     scroll: ScrollHandle,
     prefs: Prefs,
-    /// The settings the tray app shares (`settings.json`).
+
     core: Core,
     view: View,
     field: Option<Field>,
     inputs: Inputs,
     overlay: Overlay,
-    /// Bumped whenever the text may have changed, so suggestions are computed once per change and not on every frame.
+
     rev: u64,
     cache: Option<(u64, Vec<Suggestion>)>,
     last_key: Instant,
@@ -109,19 +108,16 @@ impl Editor {
         self.prefs.save();
     }
 
-    /// The latest suggestions computed; they trail the text by a few milliseconds while a new batch is being worked out.
     fn suggestions(&self) -> &[Suggestion] {
         self.cache
             .as_ref()
             .map_or(&[], |(_, found)| found.as_slice())
     }
 
-    /// True when the suggestions are for the text as it is now (ghost text must not show letters for an older word).
     fn fresh(&self) -> bool {
         self.cache.as_ref().is_some_and(|(rev, _)| *rev == self.rev)
     }
 
-    /// The text changed: work out new suggestions on another thread, so typing never waits for the language model.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.touch();
         let (job, rev, trace) = (self.session.suggestion_job(5), self.rev, self.trace);
@@ -368,7 +364,6 @@ impl Editor {
         self.session.set_learning(self.core.learn);
     }
 
-    /// The last line with the caret, a flash on a word just corrected, and the top suggestion's rest as faint ghost text.
     fn current_line(&mut self, theme: &Theme, caret_on: bool) -> StyledText {
         let ghost_wanted = self.core.ghost && self.fresh();
         let top = self.suggestions().first().map(|s| s.text.clone());
@@ -488,7 +483,7 @@ impl Editor {
             .take(count)
             .map(|s| s.text.clone())
             .collect();
-        // Emoji come after the words; their rank is their place in the full list, which is what `accept` counts.
+
         let emoji: Vec<(usize, String)> = self
             .suggestions()
             .iter()
@@ -504,7 +499,7 @@ impl Editor {
         if found.is_empty() && emoji.is_empty() && correction.is_none() && unknown.is_none() {
             return None;
         }
-        // The best one sits in the middle, the alternatives alternate to its left and right.
+
         let mut order: Vec<usize> = Vec::new();
         for rank in 0..found.len() {
             if rank == 0 || rank % 2 == 0 {
@@ -741,7 +736,7 @@ impl Render for Editor {
             (StripPlace::Pinned, strip) => pinned = strip,
             _ => {}
         }
-        // Keep the line being typed in view.
+
         let max = self.scroll.max_offset();
         self.scroll.set_offset(point(px(0.0), -max.y));
 
@@ -1051,7 +1046,6 @@ impl Editor {
             .justify_between()
             .gap_4()
             .py_2()
-            // The text wraps inside the row; a long hint must not push the control out of line with the other rows.
             .child(
                 div()
                     .flex_1()
@@ -1074,7 +1068,7 @@ fn open_session() -> Result<Session, String> {
     let path = Store::default_path()?;
     let store = Store::open(&path).map_err(|e| e.to_string())?;
     let mut model = store.load().map_err(|e| e.to_string())?;
-    // The English base lives in the exe, so it is always the current one.
+
     base::seed_bundled(&mut model);
     let session = Session::new(model, store);
     Ok(match Dictionary::load() {
@@ -1083,7 +1077,6 @@ fn open_session() -> Result<Session, String> {
     })
 }
 
-/// Runs the editor window until it is closed. With `--settings` it opens on the settings view.
 pub fn run() -> ExitCode {
     let session = match open_session() {
         Ok(s) => s,
@@ -1152,7 +1145,7 @@ pub fn run() -> ExitCode {
                         editor.changed(cx);
                         editor
                     });
-                    // Blink the caret and let the status bar and the fix highlight settle without a key being pressed.
+
                     editor.update(cx, |_, cx| {
                         cx.spawn(async move |this, cx| {
                             loop {
