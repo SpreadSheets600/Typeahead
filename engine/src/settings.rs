@@ -65,6 +65,8 @@ pub struct Settings {
 
     pub learn: bool,
 
+    pub learn_fixes: bool,
+
     pub excluded_apps: Vec<String>,
 
     pub text_size: u32,
@@ -90,6 +92,7 @@ impl Default for Settings {
             grammar: true,
             shortcuts: BTreeMap::new(),
             learn: true,
+            learn_fixes: true,
             excluded_apps: Vec::new(),
             text_size: 16,
             dark: true,

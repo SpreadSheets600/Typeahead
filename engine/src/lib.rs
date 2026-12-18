@@ -1,5 +1,6 @@
 pub mod base;
 pub mod charlm;
+pub mod corrections;
 pub mod dictionary;
 pub mod edit;
 pub mod emoji;

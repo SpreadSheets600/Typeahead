@@ -3,11 +3,15 @@ use std::collections::HashSet;
 use engine::{
     Model, Speller,
     charlm::CharLm,
+    corrections::Corrections,
     dictionary::Dictionary,
     emoji, grammar,
     predict::{self, typed_prefix},
     settings::{Behaviour, Settings},
+    spell::{distance, match_case},
 };
+
+const WATCHED: usize = 6;
 
 const SHORTCUT: char = ';';
 const SEPARATORS: &str = " ,!?;:";
@@ -21,7 +25,15 @@ struct Undo {
     fixed: String,
     original: String,
     taught: Option<String>,
+    learned: Option<String>,
 }
+
+struct Watch {
+    word: String,
+    start: usize,
+    editing: bool,
+}
+
 struct Offer {
     text: String,
     replaces: usize,
@@ -37,6 +49,8 @@ pub struct Typing {
     lm: CharLm,
     speller: Speller,
     dictionary: Dictionary,
+    corrections: Corrections,
+    watches: Vec<Watch>,
     undo: Option<Undo>,
     declined: HashSet<String>,
     fresh: bool,
@@ -46,7 +60,7 @@ pub struct Typing {
 }
 
 impl Typing {
-    pub fn new(mut model: Model, dictionary: Dictionary) -> Self {
+    pub fn new(mut model: Model, dictionary: Dictionary, corrections: Corrections) -> Self {
         let known = model.vocab();
         let unseen: Vec<&str> = dictionary
             .words()
@@ -63,6 +77,8 @@ impl Typing {
             model,
             lm: CharLm::bundled(),
             dictionary,
+            corrections,
+            watches: Vec::new(),
             undo: None,
             declined: HashSet::new(),
             fresh: false,
@@ -114,6 +130,71 @@ impl Typing {
     }
 
     pub fn autocorrect(&mut self, settings: &Settings) -> Option<Fix> {
+        let finished = self.finished_word();
+        let fix = self.fix_word(settings);
+        if let Some((word, start)) = finished {
+            self.track(word, start, fix.is_none(), settings);
+        }
+        fix
+    }
+
+    fn finished_word(&self) -> Option<(String, usize)> {
+        let sep = self
+            .line
+            .chars()
+            .last()
+            .filter(|c| SEPARATORS.contains(*c))?;
+        let before = &self.line[..self.line.len() - sep.len_utf8()];
+        let word = typed_prefix(before);
+        let start = before.len() - word.len();
+        let after_space = before[..start]
+            .chars()
+            .last()
+            .is_none_or(|c| c.is_whitespace() || "(\"".contains(c));
+        (!word.is_empty() && after_space).then(|| (word.to_string(), start))
+    }
+
+    fn track(&mut self, word: String, start: usize, untouched: bool, settings: &Settings) {
+        let edited = self
+            .watches
+            .iter()
+            .find(|w| w.start == start && w.editing)
+            .map(|w| w.word.clone());
+        if let Some(old) = edited
+            && untouched
+            && settings.learn_fixes
+            && self.is_manual_fix(&old, &word)
+        {
+            let real_word = self.speller.knows(&old);
+            if let Err(e) = self.corrections.learn(&old, &word, real_word) {
+                eprintln!("could not save the corrections: {e}");
+            }
+        }
+        self.watches.retain(|w| w.start < start);
+        if untouched {
+            self.watches.push(Watch {
+                word,
+                start,
+                editing: false,
+            });
+            let extra = self.watches.len().saturating_sub(WATCHED);
+            self.watches.drain(..extra);
+        }
+    }
+
+    fn is_manual_fix(&self, old: &str, new: &str) -> bool {
+        let (old, new) = (old.to_lowercase(), new.to_lowercase());
+        let plain = |w: &str| w.chars().all(char::is_alphabetic);
+        let apart = distance(&old, &new);
+        let near = if old.chars().count() <= 3 { 1 } else { 2 };
+        old != new
+            && plain(&old)
+            && plain(&new)
+            && (1..=near).contains(&apart)
+            && self.speller.knows(&new)
+    }
+
+    fn fix_word(&mut self, settings: &Settings) -> Option<Fix> {
         let sep = self
             .line
             .chars()
@@ -127,15 +208,27 @@ impl Typing {
             .chars()
             .last()
             .is_none_or(|c| c.is_whitespace() || "(\"".contains(c));
-        if word.is_empty() || !after_space || self.dictionary.contains(word) {
+        if word.is_empty() || !after_space {
+            return None;
+        }
+        let learned = (settings.autocorrect && settings.learn_fixes)
+            .then(|| {
+                self.corrections
+                    .get(word)
+                    .map(|meant| match_case(word, meant))
+            })
+            .flatten();
+        if learned.is_none() && self.dictionary.contains(word) {
             return None;
         }
 
         let left = &before[..start];
-        let spelled = settings
-            .autocorrect
-            .then(|| self.spelling_fix(word, left, settings))
-            .flatten();
+        let spelled = learned.clone().or_else(|| {
+            settings
+                .autocorrect
+                .then(|| self.spelling_fix(word, left, settings))
+                .flatten()
+        });
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
         let tidy = grammar::fix(&current, settings.grammar, settings.capitalise, self.fresh);
         let (cut, fixed) = match tidy {
@@ -151,7 +244,8 @@ impl Typing {
         }
 
         let erase = original.chars().count() + 1;
-        let taught = spelled.map(|_| word.to_string());
+        let taught = (spelled.is_some() && learned.is_none()).then(|| word.to_string());
+        let learned = learned.map(|_| word.to_string());
 
         self.line.truncate(cut);
         self.line.push_str(&fixed);
@@ -162,6 +256,7 @@ impl Typing {
             original,
             fixed,
             taught,
+            learned,
         });
         Some(Fix { erase, text })
     }
@@ -184,14 +279,16 @@ impl Typing {
     pub fn backspace(&mut self) -> Option<Fix> {
         let undo = self.undo.take();
         self.line.pop();
+        self.note_backspace();
         let Undo {
             original,
             fixed,
             taught,
+            learned,
         } = undo?;
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
-        self.forgive(&original, taught);
+        self.forgive(&original, taught, learned);
         Some(Fix {
             erase: fixed.chars().count(),
             text: original,
@@ -208,19 +305,33 @@ impl Typing {
             original,
             fixed,
             taught,
+            learned,
         } = self.undo.take()?;
         let sep = self.line.pop()?;
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
         self.line.push(sep);
-        self.forgive(&original, taught);
+        self.forgive(&original, taught, learned);
         Some(Fix {
             erase: fixed.chars().count() + 1,
             text: format!("{original}{sep}"),
         })
     }
 
-    fn forgive(&mut self, original: &str, taught: Option<String>) {
+    fn note_backspace(&mut self) {
+        let end = self.line.len();
+        self.watches.retain(|w| w.start <= end);
+        for watch in &mut self.watches {
+            watch.editing |= end <= watch.start + watch.word.len();
+        }
+    }
+
+    fn forgive(&mut self, original: &str, taught: Option<String>, learned: Option<String>) {
+        if let Some(typed) = learned
+            && let Err(e) = self.corrections.forget(&typed)
+        {
+            eprintln!("could not save the corrections: {e}");
+        }
         match taught {
             Some(word) => {
                 if let Err(e) = self.dictionary.add(&word) {
@@ -244,6 +355,7 @@ impl Typing {
         self.shown = None;
         self.choices.clear();
         self.line.clear();
+        self.watches.clear();
         self.fresh = false;
     }
 
