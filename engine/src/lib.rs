@@ -3,6 +3,7 @@ pub mod charlm;
 pub mod dictionary;
 pub mod edit;
 pub mod grammar;
+pub mod lang;
 pub mod markdown;
 pub mod model;
 pub mod predict;

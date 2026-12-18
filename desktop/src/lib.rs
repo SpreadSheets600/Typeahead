@@ -363,6 +363,7 @@ impl Editor {
     }
 
     fn apply_switches(&mut self) {
+        self.session.set_tuning(&self.core);
         self.session.set_autocorrect(self.core.autocorrect);
         self.session.set_learning(self.core.learn);
     }

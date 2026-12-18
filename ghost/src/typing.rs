@@ -8,11 +8,8 @@ use engine::{
     dictionary::Dictionary,
     grammar,
     predict::{self, typed_prefix},
-    settings::Settings,
+    settings::{Behaviour, Settings},
 };
-
-/// A next-word guess (nothing typed yet) is only shown when the n-gram model is this sure of it.
-const NEXT_WORD_CONFIDENCE: f64 = 0.25;
 
 /// Starts a shortcut name: `;email` then a space inserts the email address from the settings.
 const SHORTCUT: char = ';';
@@ -150,7 +147,7 @@ impl Typing {
         let left = &before[..start];
         let spelled = settings
             .autocorrect
-            .then(|| self.spelling_fix(word, left))
+            .then(|| self.spelling_fix(word, left, settings))
             .flatten();
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
         let tidy = grammar::fix(&current, settings.grammar, settings.capitalise, self.fresh);
@@ -179,11 +176,19 @@ impl Typing {
     }
 
     /// A known slip wins; otherwise the sentence decides, and plain frequency only when context can't.
-    fn spelling_fix(&self, word: &str, left: &str) -> Option<String> {
-        self.speller
-            .slip(word)
-            .or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
+    fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
+        let slip = self.speller.slip(word);
+        if settings.behaviour == Behaviour::Careful {
+            return slip;
+        }
+        slip.or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
             .or_else(|| self.speller.correct_confident(word))
+            .or_else(|| {
+                (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
+                    .then(|| self.speller.correct(word))
+                    .flatten()
+            })
+            .filter(|fixed| settings.allows(fixed) && !engine::lang::is_rare(fixed))
     }
 
     /// Backspace pressed. Right after a correction it takes the correction back and remembers the word as yours,
@@ -311,13 +316,16 @@ impl Typing {
                 .model
                 .suggest(&self.line, 1)
                 .first()
-                .is_some_and(|s| s.score >= NEXT_WORD_CONFIDENCE);
+                .is_some_and(|s| s.score >= settings.behaviour.next_word_confidence());
         if !typing_word && !next_word {
             return Vec::new();
         }
         let completions: Vec<Offer> =
-            predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions)
+            // A few extra, because switched-off languages are dropped below.
+            predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions + 4)
                 .into_iter()
+                .filter(|s| settings.allows(&s.text))
+                .take(settings.suggestions)
                 .map(|s| Offer {
                     text: s.text,
                     replaces: 0,

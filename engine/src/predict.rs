@@ -33,6 +33,8 @@ const FOLLOW_SCALE: f64 = 10.0;
 
 /// How many n-gram candidates the character model re-ranks.
 const POOL: usize = 12;
+/// What a Hinglish or Banglish completion scores in place of the English character model: a little worse than a good English one.
+const ROMANIZED_LM_SCORE: f64 = -6.0;
 /// Weight of the n-gram log-score against the character model's log-probability, tuned with `examples/eval.rs`:
 /// higher favors your own phrasing (technical notes), lower favors general English.
 pub const NGRAM_WEIGHT: f64 = 3.0;
@@ -75,7 +77,12 @@ pub fn suggest_with(
         .map(|Suggestion { text, score: n }| {
             let rest: String = text.chars().skip(prefix.chars().count()).collect();
             let end = if is_word(&text) { " " } else { "" };
-            let lm_score = f64::from(ctx.score(&format!("{rest}{end}")));
+            // The character model only knows English; Hindi and Bengali words compete on how often they are used.
+            let lm_score = if crate::lang::is_romanized(&text) {
+                ROMANIZED_LM_SCORE
+            } else {
+                f64::from(ctx.score(&format!("{rest}{end}")))
+            };
             let habit = habits.get(&text.to_lowercase()).copied().unwrap_or(0.0);
             Suggestion {
                 score: ngram_weight * n.ln()
