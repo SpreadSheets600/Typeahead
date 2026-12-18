@@ -1033,8 +1033,11 @@ impl Editor {
             .justify_between()
             .gap_4()
             .py_2()
+            // The text wraps inside the row; a long hint must not push the control out of line with the other rows.
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(div().text_size(px(13.0)).child(label))
@@ -1045,7 +1048,7 @@ impl Editor {
                             .child(hint),
                     ),
             )
-            .child(control)
+            .child(div().flex_none().child(control))
     }
 }
 
