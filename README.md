@@ -15,7 +15,7 @@ One small exe. Everything stays on your computer.
 <br>
 
 Typeahead sits in the tray and watches what you type in any program. A quiet strip offers the next
-word, or the rest of the one you are typing. `Tab` takes it.
+word, or the rest of the one you are typing. <kbd>Tab</kbd> takes it.
 
 <br>
 
@@ -25,50 +25,68 @@ word, or the rest of the one you are typing. `Tab` takes it.
 
 <br>
 
+---
+
 ## What you get
 
-|                                              |                                                                                                                                                                 |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Suggestions**                              | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings.                                                          |
-| **Autocorrect**                              | Fixes clear slips when you finish a word. `Backspace` right after takes it back, and the word is yours from then on.                                            |
-| **Capitals and grammar**                     | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the` and `could of` are fixed.                                                          |
-| **Learns you**                               | Every finished line teaches it your words and phrasing. Passwords are never read.                                                                               |
+| Feature | What it does |
+| :-- | :-- |
+| **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings. |
+| **Autocorrect** | Fixes clear slips when you finish a word. <kbd>Backspace</kbd> right after takes it back, and the word is yours from then on. |
+| **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the` and `could of` are fixed. |
+| **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
 | **English first, Hinglish and Banglish too** | English always ranks first. Hindi and Bengali written in English letters are known words, suggested after English, never "corrected". Each can be switched off. |
-| **Shortcuts**                                | Type `;email` and a space to insert your address.                                                                                                               |
-| **Emoji**                                    | Type `lol` and 😂 is offered. Type `;crying face` to search every emoji by name.                                                                                |
-| **A writing app**                            | The same exe opens a calm editor with the settings in a sidebar.                                                                                                |
+| **Shortcuts** | Type `;email` and a space to insert your address. |
+| **Emoji** | Type `lol` and the laughing emoji is offered. Type `;crying face` to search every emoji by name. |
+| **A writing app** | The same exe opens a calm editor with the settings in a sidebar. |
+
+<br>
 
 ## Get it
 
 Download `typeahead.exe` from the [latest release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and
 run it. It starts in the tray: right-click the icon for **Settings**, **Open editor**, **Pause** and **Quit**.
-Nothing to set up; the language data is inside the exe. Windows may ask you to confirm the first run because the exe
-is not code-signed.
+Nothing to set up; the language data is inside the exe.
 
-| Key                     |                                                |
-| ----------------------- | ---------------------------------------------- |
-| `Tab`                   | take the first suggestion                      |
-| `Ctrl+1` … `Ctrl+5`     | take another                                   |
-| `Ctrl+Alt+Space`        | show or hide the strip (`Tab` still completes) |
-| `Backspace` after a fix | undo it and keep your word                     |
-| `;name` then space      | insert a shortcut                              |
+> [!NOTE]
+> Windows may ask you to confirm the first run because the exe is not code-signed.
+
+### Keys
+
+| Key | Action |
+| :-- | :-- |
+| <kbd>Tab</kbd> | take the first suggestion |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>Ctrl</kbd> + <kbd>5</kbd> | take another |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | show or hide the strip (<kbd>Tab</kbd> still completes) |
+| <kbd>Backspace</kbd> after a fix | undo it and keep your word |
+| `;name` then <kbd>Space</kbd> | insert a shortcut |
+
+<br>
 
 ## Make it yours
 
 Settings has a sidebar of pages:
 
-- **Suggestions**: the strip on or off; how many suggestions; text size; strip position (above, below or bottom).
-- **Prediction**: _Behaviour_ (Careful fixes only slips it knows, Balanced is the default, Eager also fixes any word
-  one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions.
-- **Autocorrect**: typos, capitals, grammar.
-- **Learning**: learn on or off, programs to leave alone, import notes, your words, clear everything.
-- **Shortcuts**, **Appearance** (light, dark or system; writing font and size), **General** (start with Windows).
+| Page | What you can change |
+| :-- | :-- |
+| **Suggestions** | The strip on or off; how many suggestions; text size; strip position (above, below or bottom). |
+| **Prediction** | _Behaviour_ (**Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions. |
+| **Autocorrect** | Typos, capitals, grammar. |
+| **Learning** | Learn on or off, programs to leave alone, import notes, your words, clear everything. |
+| **Shortcuts** | Your text shortcuts. |
+| **Appearance** | Light, dark or system; writing font and size. |
+| **General** | Start with Windows. |
 
-Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.
+> [!TIP]
+> Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.
+
+<br>
 
 ## How it works
 
-![working](.github/assests/working.png)
+<p align="center">
+  <img src=".github/assests/working.png" alt="working" width="800" />
+</p>
 
 - **Two-stage prediction.** An n-gram model proposes candidates and learns from you instantly. A 4M-parameter
   character model, trained on English only, re-ranks them by how well they fit the sentence. Scoring a dozen
@@ -82,12 +100,16 @@ Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.
 - **One exe, two processes.** The tray app is plain Win32 and stays light. The editor and settings are the same exe
   started with `--editor` or `--settings`, so their memory is released when you close the window.
 
-|                  |                                                                |
-| ---------------- | -------------------------------------------------------------- |
-| Character model  | 4.0M parameters, 5 layers, int8, 4.1 MB                        |
+### By the numbers
+
+| Metric | Value |
+| :-- | :-- |
+| Character model | 4.0M parameters, 5 layers, int8, 4.1 MB |
 | Held-out English | 1.04 nats per character (the Hinglish-mixed model scored 1.09) |
-| One suggestion   | about 24 ms, off the typing thread                             |
-| Editor window    | about 95 MB while open                                         |
+| One suggestion | about 24 ms, off the typing thread |
+| Editor window | about 95 MB while open |
+
+<br>
 
 ## Build it
 
@@ -96,13 +118,17 @@ cargo test -p engine -p typeahead -p ac-desktop
 cargo build --release -p typeahead      # Windows exe; CI builds it on every push
 ```
 
-| Path       |                                                                                    |
-| ---------- | ---------------------------------------------------------------------------------- |
-| `engine/`  | n-grams, character model (int8, AVX2), speller, dictionary, settings, SQLite store |
-| `ghost/`   | `typeahead.exe`: keyboard hook, strip, caret finding, tray             |
-| `desktop/` | the editor and settings window ([GPUI](https://gpui.rs)), run by `typeahead.exe`   |
-| `train/`   | PyTorch training and int8 export of the character model, word-list builders        |
-| `cli/`     | `ac`, a command line tool for development                                          |
+### Layout
+
+| Path | What lives there |
+| :-- | :-- |
+| `engine/` | n-grams, character model (int8, AVX2), speller, dictionary, settings, SQLite store |
+| `ghost/` | `typeahead.exe`: keyboard hook, strip, caret finding, tray |
+| `desktop/` | the editor and settings window ([GPUI](https://gpui.rs)), run by `typeahead.exe` |
+| `train/` | PyTorch training and int8 export of the character model, word-list builders |
+| `cli/` | `ac`, a command line tool for development |
+
+### Training the model
 
 Training the character model needs a CUDA GPU. `prep.py` downloads and mixes chat, instructions, public-domain books,
 a capped slice of WikiText-103 and everyday chat text (smol-smoltalk); the shipped model took about 90 minutes on an
@@ -115,4 +141,8 @@ DIM=256 LAYERS=5 HEADS=8 STEPS=50000 WARMUP=1000 uv run python train.py
 DIM=256 LAYERS=5 HEADS=8 uv run python export.py     # writes engine/assets/charlm.bin
 ```
 
-Held-out accuracy on your own markdown notes: `cargo run --release -p engine --example eval -- notes/*.md`.
+Held-out accuracy on your own markdown notes:
+
+```sh
+cargo run --release -p engine --example eval -- notes/*.md
+```
