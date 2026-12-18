@@ -11,8 +11,6 @@ use engine::{
     settings::{Behaviour, Settings},
 };
 
-/// A next-word guess (nothing typed yet) is only shown when the n-gram model is this sure of it.
-
 /// Starts a shortcut name: `;email` then a space inserts the email address from the settings.
 const SHORTCUT: char = ';';
 
