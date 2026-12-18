@@ -15,6 +15,8 @@ const WATCHED: usize = 6;
 
 const SHORTCUT: char = ';';
 const SEPARATORS: &str = " ,!?;:";
+const CLOSERS: &str = ".)";
+const OPENERS: &str = "(\"[{\u{201c}\u{2018}";
 
 pub struct Fix {
     pub erase: usize,
@@ -93,6 +95,7 @@ impl Typing {
     }
 
     pub fn push(&mut self, c: char) {
+        let c = if c == '\u{2019}' { '\'' } else { c };
         self.undo = None;
         let shown = self.shown.take();
         let word = typed_prefix(&self.line);
@@ -150,7 +153,7 @@ impl Typing {
         let after_space = before[..start]
             .chars()
             .last()
-            .is_none_or(|c| c.is_whitespace() || "(\"".contains(c));
+            .is_none_or(|c| c.is_whitespace() || OPENERS.contains(c));
         (!word.is_empty() && after_space).then(|| (word.to_string(), start))
     }
 
@@ -199,7 +202,7 @@ impl Typing {
             .line
             .chars()
             .last()
-            .filter(|c| SEPARATORS.contains(*c))?;
+            .filter(|c| SEPARATORS.contains(*c) || CLOSERS.contains(*c))?;
         let before = &self.line[..self.line.len() - sep.len_utf8()];
         let word = typed_prefix(before);
         let start = before.len() - word.len();
@@ -207,8 +210,17 @@ impl Typing {
         let after_space = before[..start]
             .chars()
             .last()
-            .is_none_or(|c| c.is_whitespace() || "(\"".contains(c));
+            .is_none_or(|c| c.is_whitespace() || OPENERS.contains(c));
         if word.is_empty() || !after_space {
+            return None;
+        }
+        // "i.e." and "(i)" are not the pronoun, so "i" never fires on a closer.
+        let slip_only = CLOSERS.contains(sep);
+        if slip_only
+            && (!settings.autocorrect
+                || word.eq_ignore_ascii_case("i")
+                || self.speller.slip(word).is_none())
+        {
             return None;
         }
         let learned = (settings.autocorrect && settings.learn_fixes)
@@ -218,7 +230,8 @@ impl Typing {
                     .map(|meant| match_case(word, meant))
             })
             .flatten();
-        if learned.is_none() && self.dictionary.contains(word) {
+        if learned.is_none() && self.dictionary.contains(word) && self.speller.slip(word).is_none()
+        {
             return None;
         }
 
@@ -244,7 +257,8 @@ impl Typing {
         }
 
         let erase = original.chars().count() + 1;
-        let taught = (spelled.is_some() && learned.is_none()).then(|| word.to_string());
+        let taught = (spelled.is_some() && learned.is_none() && self.speller.slip(word).is_none())
+            .then(|| word.to_string());
         let learned = learned.map(|_| word.to_string());
 
         self.line.truncate(cut);
@@ -288,7 +302,7 @@ impl Typing {
         } = undo?;
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
-        self.forgive(&original, taught, learned);
+        self.forgive(&original, taught, learned, false);
         Some(Fix {
             erase: fixed.chars().count(),
             text: original,
@@ -311,7 +325,7 @@ impl Typing {
         self.line.truncate(self.line.len() - fixed.len());
         self.line.push_str(&original);
         self.line.push(sep);
-        self.forgive(&original, taught, learned);
+        self.forgive(&original, taught, learned, true);
         Some(Fix {
             erase: fixed.chars().count() + 1,
             text: format!("{original}{sep}"),
@@ -326,23 +340,28 @@ impl Typing {
         }
     }
 
-    fn forgive(&mut self, original: &str, taught: Option<String>, learned: Option<String>) {
+    fn forgive(
+        &mut self,
+        original: &str,
+        taught: Option<String>,
+        learned: Option<String>,
+        explicit: bool,
+    ) {
         if let Some(typed) = learned
             && let Err(e) = self.corrections.forget(&typed)
         {
             eprintln!("could not save the corrections: {e}");
         }
+        let first_undo = self.declined.insert(original.to_lowercase());
         match taught {
-            Some(word) => {
+            Some(word) if explicit || !first_undo => {
                 if let Err(e) = self.dictionary.add(&word) {
                     eprintln!("could not save the dictionary: {e}");
                 }
                 self.model.learn(&word);
                 self.refresh_vocabulary();
             }
-            None => {
-                self.declined.insert(original.to_lowercase());
-            }
+            _ => {}
         }
     }
 
@@ -525,4 +544,84 @@ fn capitalise(word: &str) -> String {
         .next()
         .map(|c| c.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typing(dir: &str) -> Typing {
+        let dir = std::env::temp_dir().join(format!("typeahead-test-{dir}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("dictionary.txt"));
+        let _ = std::fs::remove_file(dir.join("corrections.txt"));
+        Typing::new(
+            Model::default(),
+            Dictionary::at(dir.join("dictionary.txt")),
+            Corrections::at(dir.join("corrections.txt")),
+        )
+    }
+
+    fn type_text(typing: &mut Typing, settings: &Settings, text: &str) -> Option<Fix> {
+        let mut fix = None;
+        for c in text.chars() {
+            typing.push(c);
+            fix = typing
+                .expand(settings)
+                .or_else(|| typing.autocorrect(settings));
+        }
+        fix
+    }
+
+    #[test]
+    fn capitalises_i_even_after_backspacing_the_fix() {
+        let (settings, mut typing) = (Settings::default(), typing("backspace"));
+        let fix = type_text(&mut typing, &settings, "i ").expect("i is fixed");
+        assert_eq!(fix.text, "I ");
+        for _ in 0..3 {
+            typing.backspace().expect("the fix is taken back");
+            assert_eq!(typing.line, "i");
+            let fix = type_text(&mut typing, &settings, " ").expect("i is fixed again");
+            assert_eq!(fix.text, "I ");
+        }
+    }
+
+    #[test]
+    fn heals_a_dictionary_that_already_holds_i() {
+        let (settings, mut typing) = (Settings::default(), typing("healed"));
+        typing.dictionary.add("i").unwrap();
+        assert_eq!(type_text(&mut typing, &settings, "i ").unwrap().text, "I ");
+    }
+
+    #[test]
+    fn fixes_slips_before_a_period_or_bracket_but_not_i() {
+        let (settings, mut typing) = (Settings::default(), typing("closers"));
+        assert_eq!(
+            type_text(&mut typing, &settings, "ok teh.").unwrap().text,
+            "the."
+        );
+        assert!(type_text(&mut typing, &settings, " (i.").is_none());
+        assert!(type_text(&mut typing, &settings, " github.").is_none());
+    }
+
+    #[test]
+    fn fixes_a_curly_apostrophe_contraction() {
+        let (settings, mut typing) = (Settings::default(), typing("curly"));
+        let fix = type_text(&mut typing, &settings, "i\u{2019}m ").unwrap();
+        assert_eq!(fix.text, "I'm ");
+    }
+
+    #[test]
+    fn keeps_a_word_only_after_it_is_undone_twice() {
+        let (settings, mut typing) = (Settings::default(), typing("twice"));
+        typing.model.learn("important important important");
+        typing.refresh_vocabulary();
+        type_text(&mut typing, &settings, "importnat ").unwrap();
+        typing.backspace().unwrap();
+        assert!(!typing.dictionary.contains("importnat"));
+        typing.push(' ');
+        typing.autocorrect(&settings).unwrap();
+        typing.backspace().unwrap();
+        assert!(typing.dictionary.contains("importnat"));
+    }
 }

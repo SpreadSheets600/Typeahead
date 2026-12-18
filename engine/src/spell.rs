@@ -6,6 +6,10 @@ const TYPOS: &[(&str, &str)] = &[
     ("i", "I"),
     ("im", "I'm"),
     ("ive", "I've"),
+    ("i'm", "I'm"),
+    ("i'll", "I'll"),
+    ("i'd", "I'd"),
+    ("i've", "I've"),
     ("cna", "can"),
     ("teh", "the"),
     ("hte", "the"),
@@ -236,4 +240,23 @@ pub fn match_case(original: &str, fixed: &str) -> String {
     f.next()
         .map(|c| c.to_uppercase().chain(f).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capitalises_the_pronoun_and_its_contractions() {
+        let speller = Speller::new(HashMap::new());
+        for (typed, fixed) in [
+            ("i", "I"),
+            ("i'm", "I'm"),
+            ("i'll", "I'll"),
+            ("i've", "I've"),
+        ] {
+            assert_eq!(speller.slip(typed).as_deref(), Some(fixed));
+        }
+        assert_eq!(speller.slip("I"), None);
+    }
 }
