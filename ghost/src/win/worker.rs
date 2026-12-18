@@ -32,10 +32,10 @@ use windows::{
 use super::{
     anchor,
     hooks::{Event, PAUSED, SHOWN},
-    overlay::{self, Ghost, Strip},
+    overlay::{self, Strip},
     uia::Uia,
 };
-use crate::typing::{Typing, ghost_text};
+use crate::typing::Typing;
 
 const SAVE_EVERY: u32 = 10;
 
@@ -221,22 +221,6 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         } else {
             None
         };
-        let ghost = settings
-            .ghost
-            .then(|| ghost_text(words.first()?, typing.typed_word()))
-            .flatten()
-            .map(|text| Ghost {
-                text,
-                typed: typing.typed_word().to_string(),
-
-                floating: !settings.show_strip,
-                place,
-                text_size: settings.ghost_size,
-                dark: settings.dark,
-                opacity: settings.ghost_opacity,
-            });
-        overlay::show_ghost(overlay, ghost);
-
         let undo = (!suppressed && !idle)
             .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
             .flatten();
@@ -245,6 +229,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| typing.typed_word().to_string()),
             place,
+            side: settings.strip_place,
             text_size: settings.text_size,
             dark: settings.dark,
         });

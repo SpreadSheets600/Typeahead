@@ -14,8 +14,8 @@ One small exe. Everything stays on your computer.
 
 <br>
 
-Typeahead sits in the tray and watches what you type in any program. A quiet strip above the caret offers the next
-word, or the rest of the one you are typing. Faint ghost text can do the same right after the caret. `Tab` takes it.
+Typeahead sits in the tray and watches what you type in any program. A quiet strip offers the next
+word, or the rest of the one you are typing. `Tab` takes it.
 
 <br>
 
@@ -29,7 +29,7 @@ word, or the rest of the one you are typing. Faint ghost text can do the same ri
 
 |                                              |                                                                                                                                                                 |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Suggestions**                              | A strip above the caret, ghost text after it, or both. Your choice, in Settings.                                                                                |
+| **Suggestions**                              | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings.                                                          |
 | **Autocorrect**                              | Fixes clear slips when you finish a word. `Backspace` right after takes it back, and the word is yours from then on.                                            |
 | **Capitals and grammar**                     | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the` and `could of` are fixed.                                                          |
 | **Learns you**                               | Every finished line teaches it your words and phrasing. Passwords are never read.                                                                               |
@@ -57,7 +57,7 @@ is not code-signed.
 
 Settings has a sidebar of pages:
 
-- **Suggestions**: strip, ghost or both; how many words; text size; ghost text size and strength; strip position.
+- **Suggestions**: the strip on or off; how many suggestions; text size; strip position (above, below or bottom).
 - **Prediction**: _Behaviour_ (Careful fixes only slips it knows, Balanced is the default, Eager also fixes any word
   one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions.
 - **Autocorrect**: typos, capitals, grammar.
@@ -99,7 +99,7 @@ cargo build --release -p typeahead      # Windows exe; CI builds it on every pus
 | Path       |                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------- |
 | `engine/`  | n-grams, character model (int8, AVX2), speller, dictionary, settings, SQLite store |
-| `ghost/`   | `typeahead.exe`: keyboard hook, strip, ghost text, caret finding, tray             |
+| `ghost/`   | `typeahead.exe`: keyboard hook, strip, caret finding, tray             |
 | `desktop/` | the editor and settings window ([GPUI](https://gpui.rs)), run by `typeahead.exe`   |
 | `train/`   | PyTorch training and int8 export of the character model, word-list builders        |
 | `cli/`     | `ac`, a command line tool for development                                          |

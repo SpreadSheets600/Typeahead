@@ -1,7 +1,7 @@
 use std::{
     mem::size_of,
     sync::Mutex,
-    sync::atomic::{AtomicIsize, Ordering},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -11,11 +11,10 @@ use windows::{
         Graphics::Gdi::{
             ANTIALIASED_QUALITY, AddFontMemResourceEx, BeginPaint, CLIP_DEFAULT_PRECIS,
             CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
-            DeleteObject, EndPaint, FF_DONTCARE, FW_MEDIUM, FW_NORMAL, FillRect, GetDC,
-            GetMonitorInfoW, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect,
-            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, OUT_DEFAULT_PRECIS,
-            PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor,
-            SetWindowRgn, TRANSPARENT, TextOutW,
+            DeleteObject, EndPaint, FF_DONTCARE, FW_MEDIUM, FW_NORMAL, GetDC, GetMonitorInfoW,
+            GetTextExtentPoint32W, HDC, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+            MONITORINFO, MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, ReleaseDC,
+            RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT, TextOutW,
         },
         Graphics::{
             Direct2D::{
@@ -51,14 +50,14 @@ use windows::{
                 SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
                 TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP,
                 WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
     core::{PCWSTR, w},
 };
 
-use engine::settings::Settings;
+use engine::settings::{Settings, StripPlace};
 
 use super::{
     anchor::Place,
@@ -67,7 +66,6 @@ use super::{
 
 const WM_STRIP: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
-const WM_GHOST: u32 = WM_APP + 3;
 
 const PAD_X: i32 = 12;
 const PAD_Y: i32 = 6;
@@ -78,11 +76,6 @@ const GAP_ABOVE_TEXT: i32 = 6;
 
 const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
-
-const GHOST_PAD: i32 = 2;
-
-const FLOAT_PAD_X: i32 = 10;
-const FLOAT_PAD_Y: i32 = 4;
 
 const CORNER: i32 = 16;
 
@@ -96,6 +89,8 @@ pub struct Strip {
     pub undo: bool,
 
     pub place: Option<Place>,
+
+    pub side: StripPlace,
 
     pub text_size: u32,
     pub dark: bool,
@@ -115,20 +110,6 @@ struct Palette {
     accent: COLORREF,
     text: COLORREF,
     muted: COLORREF,
-}
-
-pub struct Ghost {
-    pub text: String,
-
-    pub typed: String,
-
-    pub floating: bool,
-
-    pub place: Option<Place>,
-    pub text_size: u32,
-    pub dark: bool,
-
-    pub opacity: u32,
 }
 
 impl Strip {
@@ -167,10 +148,6 @@ struct Shown {
 }
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
-static GHOST: Mutex<Option<Ghost>> = Mutex::new(None);
-
-static GHOST_WINDOW: AtomicIsize = AtomicIsize::new(0);
-
 const FADE: Duration = Duration::from_millis(140);
 const RISE: i32 = 6;
 const ANIM_TIMER: usize = 1;
@@ -223,174 +200,6 @@ unsafe fn step(hwnd: HWND) {
     }
 }
 
-pub fn show_ghost(overlay: HWND, ghost: Option<Ghost>) {
-    *GHOST.lock().expect("ghost lock") = ghost;
-    unsafe {
-        let _ = PostMessageW(Some(overlay), WM_GHOST, WPARAM(0), LPARAM(0));
-    }
-}
-
-unsafe fn update_ghost() {
-    let window = HWND(GHOST_WINDOW.load(Ordering::Relaxed) as *mut _);
-    let guard = GHOST.lock().expect("ghost lock");
-    let Some(ghost) = guard.as_ref() else {
-        unsafe {
-            let _ = ShowWindow(window, SW_HIDE);
-        }
-        return;
-    };
-    let at_caret = match ghost.place {
-        Some(Place::Above { x, top }) => Some((x, top)),
-        _ => None,
-    };
-    if at_caret.is_none() && !ghost.floating {
-        unsafe {
-            let _ = ShowWindow(window, SW_HIDE);
-        }
-        return;
-    }
-    unsafe {
-        let hdc = GetDC(Some(window));
-        let shown = if at_caret.is_some() {
-            ghost.text.clone()
-        } else {
-            format!("{}{}", ghost.typed, ghost.text)
-        };
-        let text: Vec<u16> = shown.encode_utf16().collect();
-        let font = font(ghost.text_size, false);
-        let old = SelectObject(hdc, font.into());
-        let mut size = SIZE::default();
-        let _ = GetTextExtentPoint32W(hdc, &text, &mut size);
-        SelectObject(hdc, old);
-        let _ = DeleteObject(font.into());
-        ReleaseDC(Some(window), hdc);
-        let (x, y, width, height) = match at_caret {
-            Some((x, top)) => (x, top, size.cx + 2 * GHOST_PAD, size.cy),
-            None => {
-                let (width, height) = (size.cx + 2 * FLOAT_PAD_X, size.cy + 2 * FLOAT_PAD_Y);
-                let mut monitor = MONITORINFO {
-                    cbSize: size_of::<MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                let screen = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
-                let _ = GetMonitorInfoW(screen, &mut monitor);
-                let work = monitor.rcWork;
-                let fit_x = |x: i32| x.clamp(work.left, (work.right - width).max(work.left));
-                match ghost.place {
-                    Some(Place::Window {
-                        left,
-                        right,
-                        bottom,
-                    }) => (
-                        fit_x(left + (right - left - width) / 2),
-                        (bottom - height - GAP_ABOVE_WINDOW_BOTTOM)
-                            .min(work.bottom - height - GAP_ABOVE_TASKBAR),
-                        width,
-                        height,
-                    ),
-                    _ => (
-                        work.left + (work.right - work.left - width) / 2,
-                        work.bottom - height - GAP_ABOVE_TASKBAR,
-                        width,
-                        height,
-                    ),
-                }
-            }
-        };
-        let _ = SetWindowPos(
-            window,
-            Some(HWND_TOPMOST),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-
-        let round = if at_caret.is_none() {
-            CORNER.min(height)
-        } else {
-            0
-        };
-        SetWindowRgn(
-            window,
-            (round > 0).then(|| CreateRoundRectRgn(0, 0, width + 1, height + 1, round, round)),
-            true,
-        );
-        let _ = SetLayeredWindowAttributes(
-            window,
-            COLORREF(0),
-            (255 * ghost.opacity / 100) as u8,
-            LWA_ALPHA,
-        );
-        let _ = InvalidateRect(Some(window), None, true);
-    }
-}
-
-unsafe fn paint_ghost(hwnd: HWND) {
-    let mut ps = PAINTSTRUCT::default();
-    unsafe {
-        let hdc = BeginPaint(hwnd, &mut ps);
-        if let Some(ghost) = GHOST.lock().expect("ghost lock").as_ref() {
-            let colors = palette(ghost.dark);
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            let background = CreateSolidBrush(colors.background);
-            if matches!(ghost.place, Some(Place::Above { .. })) {
-                FillRect(hdc, &rect, background);
-            } else {
-                let outline = CreatePen(PS_SOLID, 1, colors.border);
-                let (old_brush, old_pen) = (
-                    SelectObject(hdc, background.into()),
-                    SelectObject(hdc, outline.into()),
-                );
-                let _ = RoundRect(hdc, 0, 0, rect.right, rect.bottom, CORNER, CORNER);
-                SelectObject(hdc, old_brush);
-                SelectObject(hdc, old_pen);
-                let _ = DeleteObject(outline.into());
-            }
-            let _ = DeleteObject(background.into());
-            let font = font(ghost.text_size, false);
-            let old = SelectObject(hdc, font.into());
-            SetBkMode(hdc, TRANSPARENT);
-            if matches!(ghost.place, Some(Place::Above { .. })) {
-                SetTextColor(hdc, colors.muted);
-                let text: Vec<u16> = ghost.text.encode_utf16().collect();
-                let _ = TextOutW(hdc, GHOST_PAD, 0, &text);
-            } else {
-                let typed: Vec<u16> = ghost.typed.encode_utf16().collect();
-                let mut size = SIZE::default();
-                let _ = GetTextExtentPoint32W(hdc, &typed, &mut size);
-                SetTextColor(hdc, colors.text);
-                let _ = TextOutW(hdc, FLOAT_PAD_X, FLOAT_PAD_Y, &typed);
-                SetTextColor(hdc, colors.muted);
-                let rest: Vec<u16> = ghost.text.encode_utf16().collect();
-                let _ = TextOutW(hdc, FLOAT_PAD_X + size.cx, FLOAT_PAD_Y, &rest);
-            }
-            SelectObject(hdc, old);
-            let _ = DeleteObject(font.into());
-        }
-        let _ = EndPaint(hwnd, &ps);
-    }
-}
-
-unsafe extern "system" fn ghost_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_PAINT => {
-                paint_ghost(hwnd);
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-        }
-    }
-}
-
 pub fn show(overlay: HWND, strip: Option<Strip>) {
     *STRIP.lock().expect("strip lock") = strip.map(|strip| Shown {
         strip,
@@ -434,31 +243,6 @@ pub fn create() -> HWND {
         )
         .expect("strip window");
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-
-        let ghost_class = w!("TypeaheadGhost");
-        RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(ghost_proc),
-            hInstance: instance.into(),
-            lpszClassName: ghost_class,
-            ..Default::default()
-        });
-        let ghost = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
-            ghost_class,
-            w!("Typeahead ghost"),
-            WS_POPUP,
-            0,
-            0,
-            1,
-            1,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-        .expect("ghost window");
-        let _ = SetLayeredWindowAttributes(ghost, COLORREF(0), 210, LWA_ALPHA);
-        GHOST_WINDOW.store(ghost.0 as isize, Ordering::Relaxed);
         add_tray(hwnd);
         hwnd
     }
@@ -541,23 +325,33 @@ unsafe fn update(hwnd: HWND) {
         let work = monitor.rcWork;
 
         let fit_x = |x: i32| x.clamp(work.left, (work.right - width).max(work.left));
-        let (x, y) = match shown.strip.place {
-            Some(Place::Above { x, top }) if top - height - GAP_ABOVE_TEXT >= work.top => {
+        let pinned = (
+            work.left + (work.right - work.left - width) / 2,
+            work.bottom - height - GAP_ABOVE_TASKBAR,
+        );
+        let (x, y) = match (shown.strip.side, shown.strip.place) {
+            (StripPlace::Bottom, _) => pinned,
+            (StripPlace::Below, Some(Place::Caret { x, bottom, .. }))
+                if bottom + GAP_ABOVE_TEXT + height <= work.bottom =>
+            {
+                (fit_x(x), bottom + GAP_ABOVE_TEXT)
+            }
+            (_, Some(Place::Caret { x, top, .. })) if top - height - GAP_ABOVE_TEXT >= work.top => {
                 (fit_x(x), top - height - GAP_ABOVE_TEXT)
             }
-            Some(Place::Window {
-                left,
-                right,
-                bottom,
-            }) => (
+            (
+                _,
+                Some(Place::Window {
+                    left,
+                    right,
+                    bottom,
+                }),
+            ) => (
                 fit_x(left + (right - left - width) / 2),
                 (bottom - height - GAP_ABOVE_WINDOW_BOTTOM)
                     .min(work.bottom - height - GAP_ABOVE_TASKBAR),
             ),
-            _ => (
-                work.left + (work.right - work.left - width) / 2,
-                work.bottom - height - GAP_ABOVE_TASKBAR,
-            ),
+            _ => pinned,
         };
         let appearing = !IsWindowVisible(hwnd).as_bool();
         let mut anim = ANIM.lock().expect("anim lock");
@@ -871,7 +665,6 @@ unsafe extern "system" fn window_proc(
     unsafe {
         match msg {
             WM_STRIP => update(hwnd),
-            WM_GHOST => update_ghost(),
             WM_TIMER => step(hwnd),
             WM_PAINT => paint(hwnd),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),

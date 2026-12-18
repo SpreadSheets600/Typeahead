@@ -5,18 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme::Mode;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StripPlace {
-    Line,
-
-    Pinned,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub mode: Mode,
-    pub strip: StripPlace,
     pub focus: bool,
     pub highlight_fixes: bool,
     pub serif: bool,
@@ -31,7 +23,6 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             mode: Mode::System,
-            strip: StripPlace::Line,
             focus: false,
             highlight_fixes: true,
             serif: true,

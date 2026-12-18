@@ -52,7 +52,7 @@ impl SuggestJob {
         if self.tuning.emoji
             && let Some((_, query)) = crate::emoji::trigger(&self.line)
         {
-            return crate::emoji::search(query, SHOWN)
+            return crate::emoji::search(query, self.tuning.suggestions)
                 .into_iter()
                 .map(|e| Suggestion {
                     text: e.to_string(),
@@ -81,10 +81,13 @@ impl SuggestJob {
         } else {
             &[]
         };
-        found.iter().take(2).map(|e| Suggestion {
-            text: e.to_string(),
-            score: 0.0,
-        })
+        found
+            .iter()
+            .take(self.tuning.suggestions)
+            .map(|e| Suggestion {
+                text: e.to_string(),
+                score: 0.0,
+            })
     }
 }
 
