@@ -571,7 +571,7 @@ impl Editor {
         let emoji = self.row(
             theme,
             "Suggest emoji",
-            "Type lol, love or thanks and the strip offers 😂, ❤️ or 🙏 after the word suggestions.",
+            "Type lol, love or thanks and the strip offers 😂, ❤️ or 🙏 after the word suggestions. Type ; and a name, like ;crying face, to search them all.",
             self.switch(theme, "emoji", self.core.emoji, |e| e.core.emoji = !e.core.emoji, cx),
         );
         div()

@@ -17,13 +17,6 @@ One small exe. Everything stays on your computer.
 Typeahead sits in the tray and watches what you type in any program. A quiet strip above the caret offers the next
 word, or the rest of the one you are typing. Faint ghost text can do the same right after the caret. `Tab` takes it.
 
-```
- we sat at the tabel and talked about the new pla|ce
-                                                    ┌───────────────────────────┐
-                                                    │  pla  │  place  │  plan  │
-                                                    └───────────────────────────┘
-```
-
 ## What you get
 
 |  |  |
@@ -34,6 +27,7 @@ word, or the rest of the one you are typing. Faint ghost text can do the same ri
 | **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
 | **English first, Hinglish and Banglish too** | English always ranks first. Hindi and Bengali written in English letters are known words, suggested after English, never "corrected". Each can be switched off. |
 | **Shortcuts** | Type `;email` and a space to insert your address. |
+| **Emoji** | Type `lol` and 😂 is offered. Type `;crying face` to search every emoji by name. |
 | **A writing app** | The same exe opens a calm editor with the settings in a sidebar. |
 
 ## Get it
