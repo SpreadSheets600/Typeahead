@@ -6,7 +6,7 @@ use engine::{
     Model, Speller,
     charlm::CharLm,
     dictionary::Dictionary,
-    grammar,
+    emoji, grammar,
     predict::{self, typed_prefix},
     settings::{Behaviour, Settings},
 };
@@ -295,8 +295,10 @@ impl Typing {
     /// Words to offer for the strip, best first. Empty when nothing is worth showing.
     pub fn suggestions(&mut self, settings: &Settings) -> Vec<String> {
         let offers = self.offers(settings);
-        let completing =
-            !typed_prefix(&self.line).is_empty() && offers.iter().all(|o| o.replaces == 0);
+        let completing = !typed_prefix(&self.line).is_empty()
+            && offers
+                .iter()
+                .all(|o| o.replaces == 0 || emoji::is_emoji(&o.text));
         self.shown = (completing && !offers.is_empty()).then(|| {
             (
                 self.line.clone(),
@@ -336,10 +338,20 @@ impl Typing {
             && prefix.chars().count() >= predict::MIN_OFFER_LEN
             && !self.dictionary.contains(prefix)
             && !self.speller.knows(prefix);
-        if misspelt {
-            return self.spelling_offers(prefix, settings.suggestions);
+        let mut offers = if misspelt {
+            self.spelling_offers(prefix, settings.suggestions)
+        } else {
+            completions
+        };
+        // An emoji for the word just typed comes last, so Tab still takes the first word.
+        if settings.emoji {
+            let replaces = prefix.chars().count();
+            offers.extend(emoji::for_word(prefix).iter().take(2).map(|e| Offer {
+                text: e.to_string(),
+                replaces,
+            }));
         }
-        completions
+        offers
     }
 
     fn spelling_offers(&self, word: &str, n: usize) -> Vec<Offer> {
@@ -359,7 +371,11 @@ impl Typing {
     pub fn accept(&mut self, index: usize, settings: &Settings) -> Option<Fix> {
         self.undo = None;
         let offers = self.offers(settings);
-        let offered: Vec<String> = offers.iter().map(|o| o.text.clone()).collect();
+        let offered: Vec<String> = offers
+            .iter()
+            .map(|o| o.text.clone())
+            .filter(|t| !emoji::is_emoji(t))
+            .collect();
         let offer = offers.into_iter().nth(index)?;
         let typed = typed_prefix(&self.line);
         let (erase, keep, mut text) = if offer.replaces > 0 {

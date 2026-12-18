@@ -2,6 +2,7 @@ pub mod base;
 pub mod charlm;
 pub mod dictionary;
 pub mod edit;
+pub mod emoji;
 pub mod grammar;
 pub mod lang;
 pub mod markdown;

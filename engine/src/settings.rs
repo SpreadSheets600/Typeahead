@@ -36,6 +36,8 @@ pub struct Settings {
     pub show_strip: bool,
     /// Show the best suggestion as faint text after the caret. Works alone or together with the strip; Tab takes it either way.
     pub ghost: bool,
+    /// Offer an emoji for words like lol and love.
+    pub emoji: bool,
     /// How much it fixes and offers on its own.
     pub behaviour: Behaviour,
     /// Suggest and fix to Hinglish and Banglish words (Hindi and Bengali in English letters). English always comes first.
@@ -75,6 +77,7 @@ impl Default for Settings {
             show_strip: true,
             ghost: false,
             ghost_opacity: 80,
+            emoji: true,
             ghost_size: 16,
             behaviour: Behaviour::Balanced,
             hinglish: true,
