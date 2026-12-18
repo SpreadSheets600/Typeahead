@@ -233,6 +233,9 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             .flatten()
             .map(|text| Ghost {
                 text,
+                typed: typing.typed_word().to_string(),
+                // With the strip on, it is already shown where the caret is unknown.
+                floating: !settings.show_strip,
                 place,
                 text_size: settings.ghost_size,
                 dark: settings.dark,

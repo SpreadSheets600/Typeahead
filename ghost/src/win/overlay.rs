@@ -59,6 +59,9 @@ const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
 /// Space on each side of the ghost text.
 const GHOST_PAD: i32 = 2;
+/// Space around the pill the ghost text floats on when the caret is unknown.
+const FLOAT_PAD_X: i32 = 10;
+const FLOAT_PAD_Y: i32 = 4;
 /// Corner diameter of the strip and of the chip behind the first suggestion.
 const CORNER: i32 = 14;
 
@@ -96,6 +99,10 @@ struct Palette {
 /// What follows the caret as faint text: the rest of the word Tab would complete.
 pub struct Ghost {
     pub text: String,
+    /// The letters already typed, shown in front of `text` when the ghost floats instead of following the caret.
+    pub typed: String,
+    /// Where the caret is unknown, show the whole word on a small pill near the text box instead of hiding.
+    pub floating: bool,
     /// Only a known caret position gets ghost text; a guess would put it over the wrong words.
     pub place: Option<Place>,
     pub text_size: u32,
@@ -220,15 +227,24 @@ unsafe fn update_ghost() {
         }
         return;
     };
-    let Some(Place::Above { x, top }) = ghost.place else {
+    let at_caret = match ghost.place {
+        Some(Place::Above { x, top }) => Some((x, top)),
+        _ => None,
+    };
+    if at_caret.is_none() && !ghost.floating {
         unsafe {
             let _ = ShowWindow(window, SW_HIDE);
         }
         return;
-    };
+    }
     unsafe {
         let hdc = GetDC(Some(window));
-        let text: Vec<u16> = ghost.text.encode_utf16().collect();
+        let shown = if at_caret.is_some() {
+            ghost.text.clone()
+        } else {
+            format!("{}{}", ghost.typed, ghost.text)
+        };
+        let text: Vec<u16> = shown.encode_utf16().collect();
         let font = font(ghost.text_size, false);
         let old = SelectObject(hdc, font.into());
         let mut size = SIZE::default();
@@ -236,13 +252,46 @@ unsafe fn update_ghost() {
         SelectObject(hdc, old);
         let _ = DeleteObject(font.into());
         ReleaseDC(Some(window), hdc);
+        let (x, y, width, height) = match at_caret {
+            Some((x, top)) => (x, top, size.cx + 2 * GHOST_PAD, size.cy),
+            None => {
+                let (width, height) = (size.cx + 2 * FLOAT_PAD_X, size.cy + 2 * FLOAT_PAD_Y);
+                let mut monitor = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let screen = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST);
+                let _ = GetMonitorInfoW(screen, &mut monitor);
+                let work = monitor.rcWork;
+                let fit_x = |x: i32| x.clamp(work.left, (work.right - width).max(work.left));
+                match ghost.place {
+                    Some(Place::Window {
+                        left,
+                        right,
+                        bottom,
+                    }) => (
+                        fit_x(left + (right - left - width) / 2),
+                        (bottom - height - GAP_ABOVE_WINDOW_BOTTOM)
+                            .min(work.bottom - height - GAP_ABOVE_TASKBAR),
+                        width,
+                        height,
+                    ),
+                    _ => (
+                        work.left + (work.right - work.left - width) / 2,
+                        work.bottom - height - GAP_ABOVE_TASKBAR,
+                        width,
+                        height,
+                    ),
+                }
+            }
+        };
         let _ = SetWindowPos(
             window,
             Some(HWND_TOPMOST),
             x,
-            top,
-            size.cx + 2 * GHOST_PAD,
-            size.cy,
+            y,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
         let _ = SetLayeredWindowAttributes(
@@ -269,9 +318,21 @@ unsafe fn paint_ghost(hwnd: HWND) {
             let font = font(ghost.text_size, false);
             let old = SelectObject(hdc, font.into());
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, colors.muted);
-            let text: Vec<u16> = ghost.text.encode_utf16().collect();
-            let _ = TextOutW(hdc, GHOST_PAD, 0, &text);
+            if matches!(ghost.place, Some(Place::Above { .. })) {
+                SetTextColor(hdc, colors.muted);
+                let text: Vec<u16> = ghost.text.encode_utf16().collect();
+                let _ = TextOutW(hdc, GHOST_PAD, 0, &text);
+            } else {
+                // Floating: what you typed in the normal colour, the rest faint.
+                let typed: Vec<u16> = ghost.typed.encode_utf16().collect();
+                let mut size = SIZE::default();
+                let _ = GetTextExtentPoint32W(hdc, &typed, &mut size);
+                SetTextColor(hdc, colors.text);
+                let _ = TextOutW(hdc, FLOAT_PAD_X, FLOAT_PAD_Y, &typed);
+                SetTextColor(hdc, colors.muted);
+                let rest: Vec<u16> = ghost.text.encode_utf16().collect();
+                let _ = TextOutW(hdc, FLOAT_PAD_X + size.cx, FLOAT_PAD_Y, &rest);
+            }
             SelectObject(hdc, old);
             let _ = DeleteObject(font.into());
         }
