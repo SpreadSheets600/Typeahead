@@ -1,141 +1,129 @@
 <div align="center">
 
-<img src="ghost/assets/icon.png" width="96" alt="Typeahead icon">
+<img src="ghost/assets/icon.png" width="88" alt="Typeahead icon">
 
 # Typeahead
 
-**Phone-style suggestions and autocorrect in every Windows app, learned from how you write.**<br>
-Local only. One small exe. No account, no cloud, no telemetry.
+**Suggestions and autocorrect in every Windows app, learned from how you write.**
+
+One small exe. Everything stays on your computer.
+
+[Download](https://github.com/SpreadSheets600/Typeahead/releases/latest) · [How it works](#how-it-works) · [Build it](#build-it)
 
 </div>
 
----
+<br>
 
-## What it does
+Typeahead sits in the tray and watches what you type in any program. A quiet strip above the caret offers the next
+word, or the rest of the one you are typing. Faint ghost text can do the same right after the caret. `Tab` takes it.
 
-- **Suggestions above your caret.** A small strip shows the likely next word or the rest of the word you are typing.
-  Press `Tab` for the first, `Ctrl+1` to `Ctrl+5` for the others, or click one. It never takes focus from your app.
-- **Autocorrect that stays out of your way.** It fixes clear slips (`cna`, `teh`, `dont`, `workds`) when you finish a
-  word, and leaves names, slang and other languages alone. `Backspace` right after a fix undoes it, and that word is
-  never corrected again.
-- **Capitals and grammar.** The first word of a sentence gets a capital, and a few clear slips are fixed (`a apple`,
-  `your welcome`, `its not`, `the the`, `could of`). Both can be switched off in Settings, and Backspace takes one back.
-- **Your words.** Anything you un-correct goes into a personal dictionary and is suggested from then on. Slang
-  (`lol`, `idk`, `tbh`) is built in.
-- **Shortcuts.** Type `;email` and a space to insert your email address. The Shortcuts page of the settings lists
-  every shortcut with its `;name`, lets you edit the text, and adds or removes your own.
-- **Learns as you go.** Every line you finish teaches it your phrasing, so suggestions follow your writing style as
-  it changes. Password fields are never read.
-- **Knows your habits.** If you write `projects` far more often than `project`, `prog` completes to `projects`.
-  Words and names from the document you are in complete first, and suggestions you take or skip move up or down
-  from then on.
+```
+ we sat at the tabel and talked about the new pla|ce
+                                                    ┌───────────────────────────┐
+                                                    │  pla  │  place  │  plan  │
+                                                    └───────────────────────────┘
+```
+
+## What you get
+
+|  |  |
+| --- | --- |
+| **Suggestions** | A strip above the caret, ghost text after it, or both. Your choice, in Settings. |
+| **Autocorrect** | Fixes clear slips when you finish a word. `Backspace` right after takes it back, and the word is yours from then on. |
+| **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the` and `could of` are fixed. |
+| **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
+| **English first, Hinglish and Banglish too** | English always ranks first. Hindi and Bengali written in English letters are known words, suggested after English, never "corrected". Each can be switched off. |
+| **Shortcuts** | Type `;email` and a space to insert your address. |
+| **A writing app** | The same exe opens a calm editor with the settings in a sidebar. |
 
 ## Get it
 
-Download `typeahead.exe` from the latest [release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and
-run it. (Every push is also built by the [Windows build](https://github.com/SpreadSheets600/Typeahead/actions/workflows/windows.yml)
-workflow, as the `typeahead-windows` artifact.) The exe is not code-signed, so Windows SmartScreen may ask you to
-confirm the first run. It starts in the tray. Right-click the tray icon for **Settings**, **Pause** and **Quit**.
+Download `typeahead.exe` from the [latest release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and
+run it. It starts in the tray: right-click the icon for **Settings**, **Open editor**, **Pause** and **Quit**.
+Nothing to set up; the language data is inside the exe. Windows may ask you to confirm the first run because the exe
+is not code-signed.
 
-Nothing to set up: the English base vocabulary and the language model are inside the exe. Your data (learned words,
-dictionary, settings) lives in `%LOCALAPPDATA%\ac\`.
-
-| Key | Does |
+| Key | |
 | --- | --- |
-| `Ctrl+Alt+Space` | show or hide the suggestion strip (Tab still completes) |
 | `Tab` | take the first suggestion |
-| `Ctrl+1` … `Ctrl+5` | take another one |
-| click | pick any suggestion on the strip |
-| `Backspace` right after a fix | undo it and keep your word |
+| `Ctrl+1` … `Ctrl+5` | take another |
+| `Ctrl+Alt+Space` | show or hide the strip (`Tab` still completes) |
+| `Backspace` after a fix | undo it and keep your word |
 | `;name` then space | insert a shortcut |
+
+## Make it yours
+
+Settings has a sidebar of pages:
+
+- **Suggestions**: strip, ghost or both; how many words; text size; ghost text size and strength; strip position.
+- **Prediction**: *Behaviour* (Careful fixes only slips it knows, Balanced is the default, Eager also fixes any word
+  one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions.
+- **Autocorrect**: typos, capitals, grammar.
+- **Learning**: learn on or off, programs to leave alone, import notes, your words, clear everything.
+- **Shortcuts**, **Appearance** (light, dark or system; writing font and size), **General** (start with Windows).
+
+Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    K([Your keystrokes]) --> H[Keyboard hook]
-    H --> W[Worker thread]
-    W -->|text typed so far| E
-
+    K([Keystrokes]) --> H[Keyboard hook] --> W[Worker]
+    W -->|text so far| E
     subgraph E [engine]
         direction TB
-        N[N-gram model<br/>English base + your text] -->|12 candidates| R[Character model<br/>re-ranks in context]
+        N[N-grams: English base + your text] -->|candidates| R[Character model re-ranks in context]
         S[Speller + dictionary]
     end
-
-    E -->|suggestions, fixes| W
-    W -->|types the choice| A([Your app])
-    W --> O[Suggestion strip<br/>above the caret]
-    O -->|click| W
-    W <-->|learned words| DB[(SQLite)]
-    UI[Settings window<br/>typeahead.exe --settings] <-->|settings.json| W
+    E -->|words, fixes| W
+    W --> O[Strip and ghost text]
+    W -->|types your choice| A([Your app])
+    W <--> DB[(SQLite)]
 ```
 
-**Two-stage prediction.** An n-gram model (up to three words of context) proposes candidates, and a small
-character-level transformer re-ranks them using the last 64 to 96 characters. The n-gram side is cheap and adapts
-instantly to your writing; the neural side knows English well and judges whether a word fits the sentence. Asking
-the transformer to score a dozen candidates, rather than generate text, keeps it fast enough to run on every key.
-
-**Personal signals on top.** While you type a word, each candidate also gets credit for its share of your own usage
-among words with that prefix (your habit), for having been typed in the last few dozen words (recent words, including
-the line you have not finished), and for how often its suggestions were taken rather than skipped. All three are kept
-on your machine, and the last one is only recorded when learning is on.
-
-**Your writing outweighs the base.** The generic English layer never decays, while each thing you write counts a
-little more than the last (half-life of about 100 lines), so recent habits win without forgetting the basics.
-
-**Conservative autocorrect.** It only acts on a finished word it has never seen, in this order: a known slip, a fix
-the character model clearly prefers in the sentence, then a word one edit away from exactly one much more common
-word. Anything ambiguous is offered on the strip instead of changed.
-
-**Finding the caret.** Windows has no single answer, so the strip asks, in order: the Win32 caret, the accessibility
-caret object (Chrome, Electron), UI Automation's caret, the focused text box, and finally the bottom of the window you
-are typing in.
-
-**One exe, two processes.** The tray app is plain Win32 and stays light. The settings window is the same exe started
-with `--settings`, built with [GPUI Kit](https://gpui-kit.com); running it as its own process means its GPU memory is
-released when you close it.
-
-### Numbers
-
-Measured on the author's machine:
+- **Two-stage prediction.** An n-gram model proposes candidates and learns from you instantly. A 4M-parameter
+  character model, trained on English only, re-ranks them by how well they fit the sentence. Scoring a dozen
+  candidates instead of generating text keeps it fast enough to run on every key.
+- **Hinglish and Banglish are word lists, not model weights.** About 8 thousand common and 54 thousand rarer spellings
+  are seeded far below English. They are ranked by use, not by the English model, and a rare spelling is never what an
+  autocorrect turns your own typo into.
+- **Conservative autocorrect.** It acts on a finished word it has never seen: a known slip, a fix the sentence clearly
+  prefers, or the one clear single-edit fix. Anything unclear is offered on the strip instead.
+- **Your writing outweighs the base.** The English layer never decays; what you write counts a little more each time.
+- **One exe, two processes.** The tray app is plain Win32 and stays light. The editor and settings are the same exe
+  started with `--editor` or `--settings`, so their memory is released when you close the window.
 
 | | |
 | --- | --- |
-| Engine memory with a real learned database | about 25 MB (was about 200 MB before word interning) |
 | Character model | 4.0M parameters, 5 layers, int8, 4.1 MB |
-| Keystrokes saved on held-out personal notes | 26.2% (n-gram alone: 25.6%) |
-| Time per next-word suggestion | about 25 ms with AVX2 |
+| Held-out English | 1.04 nats per character (the Hinglish-mixed model scored 1.09) |
+| One suggestion | about 24 ms, off the typing thread |
+| Editor window | about 95 MB while open |
 
-## Project layout
+## Build it
 
-| Path | What |
+```sh
+cargo test -p engine -p typeahead -p ac-desktop
+cargo build --release -p typeahead      # Windows exe; CI builds it on every push
+```
+
+| Path | |
 | --- | --- |
-| `engine/` | n-gram model, character model inference (int8, AVX2), speller, dictionary, settings, SQLite store |
-| `ghost/` | `typeahead.exe`: keyboard hook, strip, caret finding, tray, settings window |
-| `train/` | PyTorch training and int8 export of the character model |
-| `cli/`, `desktop/` | `ac` command line tool and a GPUI editor, for development |
+| `engine/` | n-grams, character model (int8, AVX2), speller, dictionary, settings, SQLite store |
+| `ghost/` | `typeahead.exe`: keyboard hook, strip, ghost text, caret finding, tray |
+| `desktop/` | the editor and settings window ([GPUI](https://gpui.rs)), run by `typeahead.exe` |
+| `train/` | PyTorch training and int8 export of the character model, word-list builders |
+| `cli/` | `ac`, a command line tool for development |
 
-## Development
-
-```sh
-cargo test -p engine -p typeahead      # unit tests
-cargo build --release -p typeahead     # Windows exe (CI does this on every push)
-```
-
-Held-out accuracy on your own markdown files, optionally against another model file:
-
-```sh
-EVAL_LM=model.bin cargo run --release -p engine --example eval -- notes/*.md
-```
-
-Training a character model (needs a CUDA GPU, sizes come from the environment). `prep.py` downloads and mixes chat
-(oasst2), instructions and business text (Dolly), public-domain books and a capped slice of WikiText-103; the shipped
-model took about 45 minutes on an RTX 2050:
+Training the character model needs a CUDA GPU. `prep.py` downloads and mixes chat, instructions, public-domain books,
+a capped slice of WikiText-103 and everyday chat text (smol-smoltalk); the shipped model took about 90 minutes on an
+RTX 2050:
 
 ```sh
 cd train
 uv run python prep.py
-COMPILE=1 LR=2e-3 DIM=256 LAYERS=5 HEADS=8 STEPS=30000 uv run python train.py
-DIM=256 LAYERS=5 HEADS=8 uv run python export.py   # writes engine/assets/charlm.bin
+DIM=256 LAYERS=5 HEADS=8 STEPS=50000 WARMUP=1000 uv run python train.py
+DIM=256 LAYERS=5 HEADS=8 uv run python export.py     # writes engine/assets/charlm.bin
 ```
+
+Held-out accuracy on your own markdown notes: `cargo run --release -p engine --example eval -- notes/*.md`.
