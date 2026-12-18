@@ -612,6 +612,18 @@ impl Editor {
                 cx,
             ),
         );
+        let fixes = self.row(
+            theme,
+            "Remember my corrections",
+            "When you fix a word by hand, the same slip is fixed for you next time. Backspace right after a fix takes it back and forgets it.",
+            self.switch(
+                theme,
+                "learn-fixes",
+                self.core.learn_fixes,
+                |e| e.core.learn_fixes = !e.core.learn_fixes,
+                cx,
+            ),
+        );
         let import = self.row(
             theme,
             "Import notes",
@@ -705,6 +717,7 @@ impl Editor {
             .flex()
             .flex_col()
             .child(learn)
+            .child(fixes)
             .child(import)
             .child(apps)
             .child(words_box)

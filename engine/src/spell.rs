@@ -85,7 +85,7 @@ pub struct Speller {
     vocab: HashMap<String, f64>,
 }
 
-fn distance(a: &str, b: &str) -> usize {
+pub fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
     for (i, row) in d.iter_mut().enumerate() {
@@ -226,7 +226,7 @@ impl Speller {
     }
 }
 
-fn match_case(original: &str, fixed: &str) -> String {
+pub fn match_case(original: &str, fixed: &str) -> String {
     let mut chars = original.chars();
     let first_upper = chars.next().is_some_and(char::is_uppercase);
     if !first_upper {
