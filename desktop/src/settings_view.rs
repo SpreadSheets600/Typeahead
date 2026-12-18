@@ -102,7 +102,7 @@ mod startup {
         reg(&["query", RUN_KEY, "/v", "Typeahead"])
     }
 
-    /// Starts the tray app (`typeahead.exe`, beside this program) when you sign in.
+    /// Starts this program (the tray app) when you sign in.
     pub fn set(on: bool) -> bool {
         if !on {
             return reg(&["delete", RUN_KEY, "/v", "Typeahead", "/f"]);
@@ -110,7 +110,7 @@ mod startup {
         let Ok(exe) = std::env::current_exe() else {
             return false;
         };
-        let value = format!("\"{}\"", exe.with_file_name("typeahead.exe").display());
+        let value = format!("\"{}\"", exe.display());
         reg(&[
             "add",
             RUN_KEY,

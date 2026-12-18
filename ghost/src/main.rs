@@ -7,9 +7,15 @@ mod typing;
 #[cfg(windows)]
 mod win;
 
+/// One program, two modes: the tray app, and the editor window (with the settings) the tray starts as a second process
+/// so the window's memory is released when it closes.
 #[cfg(windows)]
-fn main() {
+fn main() -> std::process::ExitCode {
+    if std::env::args().any(|a| a == "--editor" || a == "--settings") {
+        return ac_desktop::run();
+    }
     win::run();
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(not(windows))]
