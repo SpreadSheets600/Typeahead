@@ -9,12 +9,13 @@ use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
-            ANTIALIASED_QUALITY, BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen,
-            CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET, DeleteObject, EndPaint,
-            FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW,
-            GetTextExtentPoint32W, HFONT, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-            MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect,
-            SelectObject, SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT, TextOutW,
+            ANTIALIASED_QUALITY, AddFontMemResourceEx, BeginPaint, CLIP_DEFAULT_PRECIS,
+            CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
+            DeleteObject, EndPaint, FF_DONTCARE, FW_MEDIUM, FW_NORMAL, FillRect, GetDC,
+            GetMonitorInfoW, GetTextExtentPoint32W, HFONT, InvalidateRect,
+            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, OUT_DEFAULT_PRECIS,
+            PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor,
+            SetWindowRgn, TRANSPARENT, TextOutW,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -50,8 +51,10 @@ const WM_STRIP: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 const WM_GHOST: u32 = WM_APP + 3;
 /// Space around each word, and between the strip and the taskbar.
-const PAD_X: i32 = 16;
-const PAD_Y: i32 = 9;
+const PAD_X: i32 = 12;
+const PAD_Y: i32 = 6;
+/// The strip is a rounded tray with each word in a cell inside it, like the segmented controls in the app.
+const INSET: i32 = 4;
 const GAP_ABOVE_TASKBAR: i32 = 14;
 const GAP_ABOVE_TEXT: i32 = 6;
 /// With no caret known, the strip sits this far above the window's bottom edge: just above a chat app's input box.
@@ -63,7 +66,9 @@ const GHOST_PAD: i32 = 2;
 const FLOAT_PAD_X: i32 = 10;
 const FLOAT_PAD_Y: i32 = 4;
 /// Corner diameter of the strip and of the chip behind the first suggestion.
-const CORNER: i32 = 14;
+const CORNER: i32 = 16;
+/// Corner diameter of the cell behind the first suggestion.
+const CELL_CORNER: i32 = 12;
 
 pub struct Strip {
     pub words: Vec<String>,
@@ -93,7 +98,6 @@ struct Palette {
     accent: COLORREF,
     text: COLORREF,
     muted: COLORREF,
-    divider: COLORREF,
 }
 
 /// What follows the caret as faint text: the rest of the word Tab would complete.
@@ -123,21 +127,19 @@ fn palette(dark: bool) -> Palette {
         Palette {
             background: rgb(0x242426),
             border: rgb(0x38383B),
-            chip: rgb(0x38383B),
+            chip: rgb(0x3A3A3D),
             accent: rgb(0x8AB4F8),
-            text: rgb(0xE6E6E8),
+            text: rgb(0xF2F2F3),
             muted: rgb(0x9A9A9F),
-            divider: rgb(0x38383B),
         }
     } else {
         Palette {
-            background: rgb(0xFFFFFF),
+            background: rgb(0xF1F1EF),
             border: rgb(0xDCDCD8),
-            chip: rgb(0xEEEEEC),
+            chip: rgb(0xFFFFFF),
             accent: rgb(0x2F6FDD),
             text: rgb(0x242426),
             muted: rgb(0x6A6A6F),
-            divider: rgb(0xE4E4E0),
         }
     }
 }
@@ -369,8 +371,13 @@ pub fn show(overlay: HWND, strip: Option<Strip>) {
     }
 }
 
+/// The app's font, for the strip as well. GDI sees it only while this program runs.
+const INTER: &[u8] = include_bytes!("../../../desktop/assets/fonts/Inter.ttf");
+
 pub fn create() -> HWND {
     unsafe {
+        let mut loaded = 0u32;
+        AddFontMemResourceEx(INTER.as_ptr().cast(), INTER.len() as u32, None, &mut loaded);
         let instance = GetModuleHandleW(None).expect("own module handle");
         let class = w!("TypeaheadStrip");
         let wc = WNDCLASSW {
@@ -434,7 +441,7 @@ unsafe fn font(height: u32, bold: bool) -> HFONT {
             0,
             0,
             0,
-            if bold { FW_SEMIBOLD.0 } else { FW_NORMAL.0 } as i32,
+            if bold { FW_MEDIUM.0 } else { FW_NORMAL.0 } as i32,
             0,
             0,
             0,
@@ -443,7 +450,7 @@ unsafe fn font(height: u32, bold: bool) -> HFONT {
             CLIP_DEFAULT_PRECIS,
             ANTIALIASED_QUALITY,
             FF_DONTCARE.0 as u32,
-            w!("Segoe UI"),
+            w!("Inter"),
         )
     }
 }
@@ -476,13 +483,14 @@ unsafe fn update(hwnd: HWND) {
             size
         };
         let mut line = 0;
-        let mut width = 0;
+        let mut width = INSET;
+        shown.lead = 0;
         if !shown.strip.typed.is_empty() {
             let size = measure(&shown.strip.typed, false);
-            width = size.cx + 2 * PAD_X;
+            width += size.cx + 2 * PAD_X;
             line = size.cy;
+            shown.lead = width;
         }
-        shown.lead = width;
         let mut edges = Vec::new();
         for (i, word) in shown.strip.words.iter().enumerate() {
             let size = measure(word, is_primary(i));
@@ -492,7 +500,8 @@ unsafe fn update(hwnd: HWND) {
         }
         ReleaseDC(Some(hwnd), hdc);
         shown.edges = edges;
-        let height = line + 2 * PAD_Y;
+        width += INSET;
+        let height = line + 2 * (PAD_Y + INSET);
 
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -586,30 +595,34 @@ unsafe fn paint(hwnd: HWND) {
                 SelectObject(hdc, outline.into()),
             );
             let _ = RoundRect(hdc, 0, 0, rect.right, rect.bottom, CORNER, CORNER);
-            // The first suggestion sits on a chip, so it is clear what Tab takes.
+            // The first suggestion sits on a raised cell, so it is clear what Tab takes.
             if let Some(&first) = shown.edges.first() {
                 let chip = CreateSolidBrush(colors.chip);
+                let none = CreatePen(PS_SOLID, 1, colors.chip);
                 SelectObject(hdc, chip.into());
+                SelectObject(hdc, none.into());
+                let from = if shown.lead > 0 { shown.lead } else { INSET };
                 let _ = RoundRect(
                     hdc,
-                    shown.lead + 4,
-                    4,
-                    first - 4,
-                    rect.bottom - 4,
-                    CORNER - 4,
-                    CORNER - 4,
+                    from,
+                    INSET,
+                    first,
+                    rect.bottom - INSET,
+                    CELL_CORNER,
+                    CELL_CORNER,
                 );
                 SelectObject(hdc, old_brush);
+                SelectObject(hdc, old_pen);
                 let _ = DeleteObject(chip.into());
+                let _ = DeleteObject(none.into());
             }
             SelectObject(hdc, old_brush);
             SelectObject(hdc, old_pen);
             let _ = DeleteObject(background.into());
             let _ = DeleteObject(outline.into());
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, colors.text);
-            let divider = CreateSolidBrush(colors.divider);
-            let mut left = 0;
+            let top = INSET + PAD_Y;
+            let mut left = INSET;
             if shown.lead > 0 {
                 let font = font(shown.strip.text_size, false);
                 let old = SelectObject(hdc, font.into());
@@ -622,38 +635,28 @@ unsafe fn paint(hwnd: HWND) {
                     },
                 );
                 let typed: Vec<u16> = shown.strip.typed.encode_utf16().collect();
-                let _ = TextOutW(hdc, PAD_X, PAD_Y, &typed);
+                let _ = TextOutW(hdc, left + PAD_X, top, &typed);
                 SelectObject(hdc, old);
                 let _ = DeleteObject(font.into());
-                SetTextColor(hdc, colors.text);
-                let line = RECT {
-                    left: shown.lead,
-                    top: rect.bottom / 4,
-                    right: shown.lead + 1,
-                    bottom: rect.bottom - rect.bottom / 4,
-                };
-                FillRect(hdc, &line, divider);
                 left = shown.lead;
             }
             for (i, (word, &right)) in shown.strip.words.iter().zip(&shown.edges).enumerate() {
                 let font = font(shown.strip.text_size, is_primary(i));
                 let old = SelectObject(hdc, font.into());
+                SetTextColor(
+                    hdc,
+                    if is_primary(i) {
+                        colors.text
+                    } else {
+                        colors.muted
+                    },
+                );
                 let text: Vec<u16> = word.encode_utf16().collect();
-                let _ = TextOutW(hdc, left + PAD_X, PAD_Y, &text);
+                let _ = TextOutW(hdc, left + PAD_X, top, &text);
                 SelectObject(hdc, old);
                 let _ = DeleteObject(font.into());
-                if i + 1 < shown.edges.len() {
-                    let line = RECT {
-                        left: right,
-                        top: rect.bottom / 4,
-                        right: right + 1,
-                        bottom: rect.bottom - rect.bottom / 4,
-                    };
-                    FillRect(hdc, &line, divider);
-                }
                 left = right;
             }
-            let _ = DeleteObject(divider.into());
         }
         let _ = EndPaint(hwnd, &ps);
     }
