@@ -314,6 +314,17 @@ unsafe fn update_ghost() {
             height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+        // The floating pill has rounded corners like the strip; text at the caret stays a plain rectangle.
+        let round = if at_caret.is_none() {
+            CORNER.min(height)
+        } else {
+            0
+        };
+        SetWindowRgn(
+            window,
+            (round > 0).then(|| CreateRoundRectRgn(0, 0, width + 1, height + 1, round, round)),
+            true,
+        );
         let _ = SetLayeredWindowAttributes(
             window,
             COLORREF(0),
@@ -333,7 +344,19 @@ unsafe fn paint_ghost(hwnd: HWND) {
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
             let background = CreateSolidBrush(colors.background);
-            FillRect(hdc, &rect, background);
+            if matches!(ghost.place, Some(Place::Above { .. })) {
+                FillRect(hdc, &rect, background);
+            } else {
+                let outline = CreatePen(PS_SOLID, 1, colors.border);
+                let (old_brush, old_pen) = (
+                    SelectObject(hdc, background.into()),
+                    SelectObject(hdc, outline.into()),
+                );
+                let _ = RoundRect(hdc, 0, 0, rect.right, rect.bottom, CORNER, CORNER);
+                SelectObject(hdc, old_brush);
+                SelectObject(hdc, old_pen);
+                let _ = DeleteObject(outline.into());
+            }
             let _ = DeleteObject(background.into());
             let font = font(ghost.text_size, false);
             let old = SelectObject(hdc, font.into());
