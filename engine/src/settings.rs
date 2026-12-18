@@ -6,6 +6,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::Store;
 
+/// How much it changes and offers on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Behaviour {
+    /// Only fixes slips it knows by heart and offers a next word only when sure.
+    Careful,
+    #[default]
+    Balanced,
+    /// Also fixes any word one clear edit away and offers the next word readily.
+    Eager,
+}
+
+impl Behaviour {
+    /// How sure the best next word must be before it is offered after a space.
+    pub fn next_word_confidence(self) -> f64 {
+        match self {
+            Behaviour::Careful => 0.4,
+            Behaviour::Balanced => 0.25,
+            Behaviour::Eager => 0.12,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -14,6 +36,13 @@ pub struct Settings {
     pub show_strip: bool,
     /// Show the best suggestion as faint text after the caret. Works alone or together with the strip; Tab takes it either way.
     pub ghost: bool,
+    /// How much it fixes and offers on its own.
+    pub behaviour: Behaviour,
+    /// Suggest and fix to Hinglish and Banglish words (Hindi and Bengali in English letters). English always comes first.
+    pub hinglish: bool,
+    pub banglish: bool,
+    /// Font height of the ghost text in pixels.
+    pub ghost_size: u32,
     /// How solid the ghost text is, in percent.
     pub ghost_opacity: u32,
     /// How many suggestions the strip shows.
@@ -46,6 +75,10 @@ impl Default for Settings {
             show_strip: true,
             ghost: false,
             ghost_opacity: 80,
+            ghost_size: 16,
+            behaviour: Behaviour::Balanced,
+            hinglish: true,
+            banglish: true,
             suggestions: 3,
             min_letters: 2,
             next_word: true,
@@ -89,6 +122,7 @@ impl Settings {
         self.min_letters = self.min_letters.clamp(1, 4);
         self.text_size = self.text_size.clamp(12, 32);
         self.ghost_opacity = self.ghost_opacity.clamp(20, 100);
+        self.ghost_size = self.ghost_size.clamp(12, 32);
         for app in &mut self.excluded_apps {
             *app = app.trim().to_lowercase();
         }
@@ -104,6 +138,12 @@ impl Settings {
     /// The text for `;name`, if you set one.
     pub fn shortcut(&self, name: &str) -> Option<&str> {
         self.shortcuts.get(&name.to_lowercase()).map(String::as_str)
+    }
+
+    /// False for a Hinglish or Banglish word when that language is switched off.
+    pub fn allows(&self, word: &str) -> bool {
+        (self.hinglish || !crate::lang::is_hinglish(word))
+            && (self.banglish || !crate::lang::is_banglish(word))
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {

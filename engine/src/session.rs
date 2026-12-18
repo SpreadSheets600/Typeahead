@@ -11,6 +11,7 @@ use crate::{
     model::Model,
     model::Suggestion,
     predict,
+    settings::{Behaviour, Settings},
     spell::Speller,
     store::Store,
     tokenize::{is_word, tokenize},
@@ -44,16 +45,22 @@ pub struct SuggestJob {
     lm: Arc<CharLm>,
     line: String,
     k: usize,
+    tuning: Settings,
 }
 
 impl SuggestJob {
     pub fn run(&self) -> Vec<Suggestion> {
+        // A few extra, because switched-off languages are dropped.
         predict::suggest(
             &self.model.read().expect("model lock"),
             &self.lm,
             &self.line,
-            self.k,
+            self.k + 4,
         )
+        .into_iter()
+        .filter(|s| self.tuning.allows(&s.text))
+        .take(self.k)
+        .collect()
     }
 }
 
@@ -78,6 +85,7 @@ pub struct Session {
     /// Words you took back, kept in a file shared with the tray app.
     dictionary: Option<Dictionary>,
     autocorrect_on: bool,
+    tuning: Settings,
     learning_on: bool,
     held: Option<Held>,
     unsaved: u32,
@@ -107,6 +115,7 @@ impl Session {
             fixed_from: None,
             dictionary: None,
             autocorrect_on: true,
+            tuning: Settings::default(),
             learning_on: true,
             held: None,
             unsaved: 0,
@@ -132,6 +141,11 @@ impl Session {
             .extend(dictionary.words().into_iter().map(String::from));
         self.dictionary = Some(dictionary);
         self
+    }
+
+    /// How much it changes and offers on its own, and which languages it suggests in.
+    pub fn set_tuning(&mut self, settings: &Settings) {
+        self.tuning = settings.clone();
     }
 
     pub fn set_autocorrect(&mut self, on: bool) {
@@ -234,6 +248,7 @@ impl Session {
             lm: self.lm.clone(),
             line: self.text[line_start..].to_string(),
             k,
+            tuning: self.tuning.clone(),
         }
     }
 
@@ -246,13 +261,7 @@ impl Session {
     }
 
     pub fn suggestions(&self, k: usize) -> Vec<Suggestion> {
-        let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
-        predict::suggest(
-            &self.model.read().expect("model lock"),
-            &self.lm,
-            &self.text[line_start..],
-            k,
-        )
+        self.suggestion_job(k).run()
     }
 
     fn snapshot(&mut self) {
@@ -323,22 +332,34 @@ impl Session {
         }
         // The sentence decides first. Without it only the safest fixes apply (a repeated letter, one clear edit), the same
         // as the Windows app: guessing by frequency alone mangles words of your own ("korbo" is not "porno").
+        let careful = self.tuning.behaviour == Behaviour::Careful;
         let fixed = slip
             .or_else(|| {
-                predict::best_in_context(
-                    &self.speller,
-                    &self.lm,
-                    &self.model.read().expect("model lock"),
-                    word,
-                    before,
-                )
+                (!careful)
+                    .then(|| {
+                        predict::best_in_context(
+                            &self.speller,
+                            &self.lm,
+                            &self.model.read().expect("model lock"),
+                            word,
+                            before,
+                        )
+                    })
+                    .flatten()
             })
             .or_else(|| self.speller.squeeze(word))
             .or_else(|| {
-                (word.chars().count() >= MIN_AUTOCORRECT_LEN)
+                (!careful && word.chars().count() >= MIN_AUTOCORRECT_LEN)
                     .then(|| self.confident(word))
                     .flatten()
-            });
+            })
+            .or_else(|| {
+                (self.tuning.behaviour == Behaviour::Eager
+                    && word.chars().count() >= MIN_AUTOCORRECT_LEN)
+                    .then(|| self.speller.correct(&lower))
+                    .flatten()
+            })
+            .filter(|fixed| self.tuning.allows(fixed) && !crate::lang::is_rare(fixed));
         let Some(fixed) = fixed else {
             self.held = Some(Held {
                 start: word_start,
@@ -757,6 +778,74 @@ mod tests {
         let job = s.suggestion_job(3);
         let from_thread = std::thread::spawn(move || job.run()).join().unwrap();
         assert_eq!(from_thread, s.suggestions(3));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rare_hinglish_and_banglish_words_are_known_and_suggested() {
+        let path = db("rare");
+        let mut s = session(&path);
+        let (hi, bn) = ("kyaa", "abohattoya");
+        for word in [hi, bn] {
+            type_str(&mut s, &format!("{word} "));
+            assert!(
+                s.text().ends_with(&format!("{word} ")),
+                "{word} was changed to {:?}",
+                s.text()
+            );
+        }
+        type_str(&mut s, "abohatt");
+        assert!(
+            suggested(&s).contains(&bn.to_string()),
+            "{:?}",
+            suggested(&s)
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn english_stays_first_and_a_switched_off_language_is_dropped() {
+        let path = db("langs");
+        let mut s = session(&path);
+        type_str(&mut s, "tumh");
+        assert!(suggested(&s).iter().any(|w| crate::lang::is_romanized(w)));
+        let off = Settings {
+            hinglish: false,
+            banglish: false,
+            ..Settings::default()
+        };
+        s.set_tuning(&off);
+        assert!(suggested(&s).iter().all(|w| !crate::lang::is_romanized(w)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn careful_only_fixes_known_slips_and_eager_fixes_more() {
+        let path = db("behaviour");
+        let mut s = session(&path);
+        s.set_tuning(&Settings {
+            behaviour: Behaviour::Careful,
+            ..Settings::default()
+        });
+        type_str(&mut s, "we went to the markat ");
+        assert!(s.text().contains("markat"), "{:?}", s.text());
+        s.set_tuning(&Settings {
+            behaviour: Behaviour::Eager,
+            ..Settings::default()
+        });
+        type_str(&mut s, "and the markat ");
+        assert!(s.text().ends_with("market "), "{:?}", s.text());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn taking_a_fix_back_teaches_the_word() {
+        let path = db("undo-teaches");
+        let mut s = session(&path);
+        type_str(&mut s, "we said chaloo ");
+        s.backspace();
+        type_str(&mut s, " ");
+        assert!(s.text().ends_with("chaloo "), "{:?}", s.text());
         let _ = std::fs::remove_file(path);
     }
 }

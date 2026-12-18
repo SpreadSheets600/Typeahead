@@ -24,10 +24,13 @@ fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
 pub fn seed_bundled(model: &mut Model) {
     // These go first and sit on top of the English cut, so they never push English words out.
     let extra = format!(
-        "{}{}{}",
+        "{}{}{}{}{}",
         include_str!("../assets/slang.txt"),
         include_str!("../assets/banglish.txt"),
-        include_str!("../assets/romanized_1w.txt")
+        include_str!("../assets/romanized_1w.txt"),
+        // Every other spelling the datasets hold, at a weight far below English, so they are known and can be suggested.
+        include_str!("../assets/rare_hinglish.txt"),
+        include_str!("../assets/rare_banglish.txt")
     );
     let pairs = format!(
         "{}{}",

@@ -234,7 +234,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             .map(|text| Ghost {
                 text,
                 place,
-                text_size: settings.text_size,
+                text_size: settings.ghost_size,
                 dark: settings.dark,
                 opacity: settings.ghost_opacity,
             });

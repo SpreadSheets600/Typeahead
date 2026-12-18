@@ -6,11 +6,14 @@ use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent, Stateful, div, prelude::*, px,
 };
 
+use engine::settings::Behaviour;
+
 use crate::{Editor, MONO, Overlay, UI, icon, prefs::StripPlace, theme::Theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Suggestions,
+    Prediction,
     Autocorrect,
     Learning,
     Shortcuts,
@@ -19,8 +22,9 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 6] = [
+    const ALL: [Section; 7] = [
         Section::Suggestions,
+        Section::Prediction,
         Section::Autocorrect,
         Section::Learning,
         Section::Shortcuts,
@@ -31,6 +35,7 @@ impl Section {
     fn label(self) -> &'static str {
         match self {
             Section::Suggestions => "Suggestions",
+            Section::Prediction => "Prediction",
             Section::Autocorrect => "Autocorrect",
             Section::Learning => "Learning",
             Section::Shortcuts => "Shortcuts",
@@ -42,6 +47,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Section::Suggestions => "sparkles",
+            Section::Prediction => "command",
             Section::Autocorrect => "check",
             Section::Learning => "book-open",
             Section::Shortcuts => "keyboard",
@@ -329,6 +335,7 @@ impl Editor {
 
         let page = match section {
             Section::Suggestions => self.page_suggestions(theme, cx),
+            Section::Prediction => self.page_prediction(theme, cx),
             Section::Autocorrect => self.page_autocorrect(theme, cx),
             Section::Learning => self.page_learning(theme, cx),
             Section::Shortcuts => self.page_shortcuts(theme, cx),
@@ -423,6 +430,21 @@ impl Editor {
                 cx,
             ),
         );
+        let ghost_size = self.row(
+            theme,
+            "Ghost text size",
+            "Size of the faint text after the caret in other apps.",
+            self.number(
+                theme,
+                "ghost-size",
+                self.core.ghost_size.to_string(),
+                (
+                    |e| e.core.ghost_size = e.core.ghost_size.saturating_sub(1).max(12),
+                    |e| e.core.ghost_size = (e.core.ghost_size + 1).min(32),
+                ),
+                cx,
+            ),
+        );
         let opacity = self.row(
             theme,
             "Ghost text strength",
@@ -435,33 +457,6 @@ impl Editor {
                     |e| e.core.ghost_opacity = e.core.ghost_opacity.saturating_sub(10).max(20),
                     |e| e.core.ghost_opacity = (e.core.ghost_opacity + 10).min(100),
                 ),
-                cx,
-            ),
-        );
-        let letters = self.row(
-            theme,
-            "Letters before completing",
-            "How much of a word you type before it is completed.",
-            self.number(
-                theme,
-                "letters",
-                self.core.min_letters.to_string(),
-                (
-                    |e| e.core.min_letters = e.core.min_letters.saturating_sub(1).max(1),
-                    |e| e.core.min_letters = (e.core.min_letters + 1).min(4),
-                ),
-                cx,
-            ),
-        );
-        let next = self.row(
-            theme,
-            "Suggest the next word",
-            "After a space, offer the likely next word.",
-            self.switch(
-                theme,
-                "next",
-                self.core.next_word,
-                |e| e.core.next_word = !e.core.next_word,
                 cx,
             ),
         );
@@ -500,11 +495,87 @@ impl Editor {
             .child(completion)
             .child(count)
             .child(text_size)
+            .child(ghost_size)
             .child(opacity)
-            .child(letters)
-            .child(next)
             .child(place)
             .child(dark)
+    }
+
+    fn page_prediction(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let behaviour = self.core.behaviour;
+        let style = self.row(
+            theme,
+            "Behaviour",
+            "Careful: only slips it knows, a next word only when sure. Balanced: the default. Eager: fixes any word one clear edit away and offers the next word readily.",
+            self.choice(
+                theme,
+                vec![
+                    ("Careful", behaviour == Behaviour::Careful, |e| e.core.behaviour = Behaviour::Careful),
+                    ("Balanced", behaviour == Behaviour::Balanced, |e| e.core.behaviour = Behaviour::Balanced),
+                    ("Eager", behaviour == Behaviour::Eager, |e| e.core.behaviour = Behaviour::Eager),
+                ],
+                cx,
+            ),
+        );
+        let letters = self.row(
+            theme,
+            "Letters before completing",
+            "How much of a word you type before it is completed.",
+            self.number(
+                theme,
+                "letters",
+                self.core.min_letters.to_string(),
+                (
+                    |e| e.core.min_letters = e.core.min_letters.saturating_sub(1).max(1),
+                    |e| e.core.min_letters = (e.core.min_letters + 1).min(4),
+                ),
+                cx,
+            ),
+        );
+        let next = self.row(
+            theme,
+            "Suggest the next word",
+            "After a space, offer the likely next word.",
+            self.switch(
+                theme,
+                "next",
+                self.core.next_word,
+                |e| e.core.next_word = !e.core.next_word,
+                cx,
+            ),
+        );
+        let hinglish = self.row(
+            theme,
+            "Hinglish words",
+            "Suggest and keep Hindi written in English letters. English always comes first.",
+            self.switch(
+                theme,
+                "hinglish",
+                self.core.hinglish,
+                |e| e.core.hinglish = !e.core.hinglish,
+                cx,
+            ),
+        );
+        let banglish = self.row(
+            theme,
+            "Banglish words",
+            "Suggest and keep Bengali written in English letters. English always comes first.",
+            self.switch(
+                theme,
+                "banglish",
+                self.core.banglish,
+                |e| e.core.banglish = !e.core.banglish,
+                cx,
+            ),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(style)
+            .child(letters)
+            .child(next)
+            .child(hinglish)
+            .child(banglish)
     }
 
     fn page_autocorrect(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
