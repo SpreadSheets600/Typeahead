@@ -100,6 +100,8 @@ pub struct Ghost {
     pub place: Option<Place>,
     pub text_size: u32,
     pub dark: bool,
+    /// Percent.
+    pub opacity: u32,
 }
 
 impl Strip {
@@ -242,6 +244,12 @@ unsafe fn update_ghost() {
             size.cx + 2 * GHOST_PAD,
             size.cy,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+        let _ = SetLayeredWindowAttributes(
+            window,
+            COLORREF(0),
+            (255 * ghost.opacity / 100) as u8,
+            LWA_ALPHA,
         );
         let _ = InvalidateRect(Some(window), None, true);
     }
@@ -676,8 +684,8 @@ unsafe fn tray_menu(hwnd: HWND) {
                 PAUSED.store(!paused, Ordering::Relaxed);
                 show(hwnd, None);
             }
-            3 => open_settings(),
-            5 => crate::settings_ui::open_editor(),
+            3 => open_app(Some("--settings")),
+            5 => open_app(None),
             4 => send(Event::ToggleStrip),
             2 => {
                 let nid = NOTIFYICONDATAW {
@@ -694,12 +702,17 @@ unsafe fn tray_menu(hwnd: HWND) {
     }
 }
 
-/// The settings window is this same program started with `--settings`, so its GPU resources live in a separate process.
-fn open_settings() {
+/// Settings are part of the editor app, shipped beside this program; `--settings` opens it on the settings view.
+fn open_app(arg: Option<&str>) {
     let started = std::env::current_exe()
-        .and_then(|exe| std::process::Command::new(exe).arg("--settings").spawn());
+        .map(|exe| exe.with_file_name("typeahead-editor.exe"))
+        .and_then(|app| {
+            let mut command = std::process::Command::new(app);
+            command.args(arg);
+            command.spawn()
+        });
     if let Err(e) = started {
-        super::message(&format!("Could not open settings: {e}"));
+        super::message(&format!("Could not open the editor: {e}"));
     }
 }
 

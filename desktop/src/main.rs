@@ -2,6 +2,7 @@
 
 mod assets;
 mod prefs;
+mod settings_view;
 mod theme;
 
 use std::{
@@ -9,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use engine::settings::Settings as Core;
 use engine::{Session, Store, Suggestion, base, dictionary::Dictionary};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context,
@@ -18,7 +20,8 @@ use gpui::{
     svg,
 };
 use gpui_platform::application;
-use prefs::{Completion, Prefs, StripPlace};
+use prefs::{Prefs, StripPlace};
+use settings_view::{Field, Inputs, Section};
 use theme::Theme;
 
 const CARET: &str = "|";
@@ -34,8 +37,13 @@ enum Overlay {
     None,
     Welcome,
     Palette { query: String, selected: usize },
-    Settings { words: String },
     ConfirmClear,
+}
+
+/// What fills the window: the page being written, or the settings with their sidebar.
+enum View {
+    Write,
+    Settings(Section),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +74,11 @@ struct Editor {
     focus: FocusHandle,
     scroll: ScrollHandle,
     prefs: Prefs,
+    /// The settings the tray app shares (`settings.json`).
+    core: Core,
+    view: View,
+    field: Option<Field>,
+    inputs: Inputs,
     overlay: Overlay,
     /// Bumped whenever the text may have changed, so suggestions are computed once per change and not on every frame.
     rev: u64,
@@ -164,23 +177,23 @@ impl Editor {
                 }
             }
             Command::Completion => {
-                self.prefs.completion = match self.prefs.completion {
-                    Completion::Both => Completion::Strip,
-                    Completion::Strip => Completion::Ghost,
-                    Completion::Ghost => Completion::Both,
-                }
+                (self.core.show_strip, self.core.ghost) =
+                    match (self.core.show_strip, self.core.ghost) {
+                        (true, true) => (true, false),
+                        (true, false) => (false, true),
+                        _ => (true, true),
+                    }
             }
             Command::Focus => self.prefs.focus = !self.prefs.focus,
-            Command::MyWords | Command::Settings => {
-                self.overlay = Overlay::Settings {
-                    words: String::new(),
-                }
-            }
+            Command::MyWords => self.view = View::Settings(Section::Learning),
+            Command::Settings => match self.view {
+                View::Write => self.open_settings(),
+                View::Settings(_) => self.leave_settings(),
+            },
             Command::Import => self.import(cx),
             Command::Clear => self.overlay = Overlay::ConfirmClear,
         }
-        self.save_prefs();
-        cx.notify();
+        self.persist(cx);
     }
 
     fn import(&mut self, cx: &mut Context<Self>) {
@@ -231,14 +244,15 @@ impl Editor {
             return;
         }
         if ctrl && k.key == "," {
-            self.overlay = Overlay::Settings {
-                words: String::new(),
-            };
-            cx.notify();
+            self.run(Command::Settings, cx);
             return;
         }
         if !matches!(self.overlay, Overlay::None) {
             self.on_overlay_key(ev, cx);
+            return;
+        }
+        if matches!(self.view, View::Settings(_)) {
+            self.on_settings_key(ev, cx);
             return;
         }
         let digit = k.key.parse::<usize>().ok().filter(|n| (1..=5).contains(n));
@@ -252,7 +266,7 @@ impl Editor {
                 }
             }
             ("tab", _) | ("right", false) => {
-                if self.prefs.completion == Completion::Strip && k.key == "right" {
+                if !self.core.ghost && k.key == "right" {
                     return;
                 }
                 self.accept(0, cx);
@@ -326,16 +340,6 @@ impl Editor {
                     }
                 }
             },
-            Overlay::Settings { words } => match k.key.as_str() {
-                "backspace" => {
-                    words.pop();
-                }
-                _ => {
-                    if let Some(ch) = typed {
-                        words.push_str(&ch);
-                    }
-                }
-            },
             Overlay::ConfirmClear => {
                 if k.key == "enter" {
                     self.session.clear_personal();
@@ -361,13 +365,13 @@ impl Editor {
     }
 
     fn apply_switches(&mut self) {
-        self.session.set_autocorrect(self.prefs.autocorrect);
-        self.session.set_learning(self.prefs.learn);
+        self.session.set_autocorrect(self.core.autocorrect);
+        self.session.set_learning(self.core.learn);
     }
 
     /// The last line with the caret, a flash on a word just corrected, and the top suggestion's rest as faint ghost text.
     fn current_line(&mut self, theme: &Theme, caret_on: bool) -> StyledText {
-        let ghost_wanted = self.prefs.completion != Completion::Strip && self.fresh();
+        let ghost_wanted = self.core.ghost && self.fresh();
         let top = self.suggestions().first().map(|s| s.text.clone());
         let flashing =
             self.prefs.highlight_fixes && self.fixed_at.is_some_and(|at| at.elapsed() < FIX_FLASH);
@@ -465,14 +469,19 @@ impl Editor {
                     .text_color(theme.text_faint)
                     .child(hint),
             )
-            .child(div().font_family(UI).text_size(px(13.0)).child(label))
+            .child(
+                div()
+                    .font_family(UI)
+                    .text_size(px(self.core.text_size as f32 * 0.85))
+                    .child(label),
+            )
     }
 
     fn strip(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.prefs.completion == Completion::Ghost {
+        if !self.core.show_strip {
             return None;
         }
-        let count = self.prefs.suggestions;
+        let count = self.core.suggestions;
         let found: Vec<String> = self
             .suggestions()
             .iter()
@@ -657,7 +666,7 @@ impl Render for Editor {
         let idle = self.last_key.elapsed();
         let caret_on = idle < BLINK
             || self.prefs.reduce_motion
-            || (idle.as_millis() / BLINK.as_millis()) % 2 == 0;
+            || (idle.as_millis() / BLINK.as_millis()).is_multiple_of(2);
         let typing = idle < STATUS_HIDE && matches!(self.overlay, Overlay::None);
         let font = if self.prefs.serif { SERIF } else { UI };
         let measure = px(self.prefs.line_chars * self.prefs.font_size * 0.52);
@@ -703,7 +712,12 @@ impl Render for Editor {
                     .child("Start writing. Tab takes the best suggestion."),
             );
         }
-        let strip = self.strip(&theme, cx);
+        let writing = matches!(self.view, View::Write);
+        let strip = if writing {
+            self.strip(&theme, cx)
+        } else {
+            None
+        };
         let mut pinned = None;
         match (self.prefs.strip, strip) {
             (StripPlace::Line, Some(strip)) => page = page.child(strip),
@@ -740,7 +754,10 @@ impl Render for Editor {
             .text_color(theme.text)
             .font_family(UI)
             .child(self.title_bar(&theme, cx))
-            .child(body)
+            .child(match self.view {
+                View::Write => body.into_any_element(),
+                View::Settings(section) => self.settings_view(&theme, section, cx),
+            })
             .child(self.status_bar(&theme, typing));
         let root = match pinned {
             Some(strip) => root.child(
@@ -831,10 +848,6 @@ impl Editor {
                         .into_any_element(),
                     110.0,
                 ))
-            }
-            Overlay::Settings { words } => {
-                let words = words.clone();
-                Some(scrim(self.settings_panel(theme, words, cx), 50.0))
             }
             Overlay::ConfirmClear => Some(scrim(
                 panel(420.0)
@@ -1035,391 +1048,6 @@ impl Editor {
             )
             .child(control)
     }
-
-    fn stepper(
-        &self,
-        theme: &Theme,
-        ids: (&'static str, &'static str),
-        value: String,
-        cx: &mut Context<Self>,
-        change: fn(&mut Prefs, bool),
-    ) -> impl IntoElement + use<> {
-        let small = |name: &'static str, label: &'static str, up: bool, cx: &mut Context<Self>| {
-            div()
-                .id(name)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(24.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .bg(theme.surface)
-                .hover(|d| d.bg(theme.border_subtle))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    change(&mut this.prefs, up);
-                    this.save_prefs();
-                    cx.notify();
-                }))
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(small(ids.0, "−", false, cx))
-            .child(
-                div()
-                    .w(px(36.0))
-                    .flex()
-                    .justify_center()
-                    .font_family(MONO)
-                    .text_size(px(12.0))
-                    .child(value),
-            )
-            .child(small(ids.1, "+", true, cx))
-    }
-
-    fn settings_panel(
-        &mut self,
-        theme: &Theme,
-        words_query: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = self.prefs.clone();
-        let section = |title: &'static str| {
-            div()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
-                .pt_4()
-                .pb_1()
-                .child(title)
-        };
-        let set = |id: &'static str,
-                   label: &'static str,
-                   on: bool,
-                   cx: &mut Context<Self>,
-                   f: fn(&mut Prefs)| {
-            self.segment(theme, id, label, on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    f(&mut this.prefs);
-                    this.save_prefs();
-                    this.apply_switches();
-                    cx.notify();
-                }))
-        };
-        let on_off = |id: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Prefs)| {
-            self.toggle(theme, id, on)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    f(&mut this.prefs);
-                    this.save_prefs();
-                    this.apply_switches();
-                    cx.notify();
-                }))
-        };
-
-        let query = words_query.to_lowercase();
-        let adopted: Vec<String> = self
-            .session
-            .adopted_words()
-            .into_iter()
-            .filter(|w| w.contains(&query))
-            .map(String::from)
-            .collect();
-        let word_rows = adopted
-            .into_iter()
-            .take(40)
-            .enumerate()
-            .map(|(i, word)| {
-                let target = word.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(28.0))
-                    .px_2()
-                    .rounded(px(6.0))
-                    .hover(|d| d.bg(theme.surface))
-                    .child(div().font_family(MONO).text_size(px(12.0)).child(word))
-                    .child(
-                        div()
-                            .id(("forget", i))
-                            .cursor_pointer()
-                            .child(icon("x", 14.0, theme.text_faint))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.forget(&target);
-                                cx.notify();
-                            })),
-                    )
-            })
-            .collect::<Vec<_>>();
-        let search = if words_query.is_empty() {
-            div()
-                .text_color(theme.text_faint)
-                .child("Search my words (type here)")
-        } else {
-            div().child(words_query)
-        };
-        let data_path = Store::default_path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "an unknown place".into());
-
-        let strip_row = self.row(
-            theme,
-            "Strip position",
-            "Under the line you type, or fixed at the bottom.",
-            div()
-                .flex()
-                .gap_1()
-                .child(set(
-                    "pos-line",
-                    "Under line",
-                    p.strip == StripPlace::Line,
-                    cx,
-                    |p| p.strip = StripPlace::Line,
-                ))
-                .child(set(
-                    "pos-pin",
-                    "Pinned",
-                    p.strip == StripPlace::Pinned,
-                    cx,
-                    |p| p.strip = StripPlace::Pinned,
-                )),
-        );
-        let completion_row = self.row(
-            theme,
-            "Completion",
-            "Strip, faint ghost text after the caret, or both.",
-            div()
-                .flex()
-                .gap_1()
-                .child(set(
-                    "c-strip",
-                    "Strip",
-                    p.completion == Completion::Strip,
-                    cx,
-                    |p| p.completion = Completion::Strip,
-                ))
-                .child(set(
-                    "c-ghost",
-                    "Ghost",
-                    p.completion == Completion::Ghost,
-                    cx,
-                    |p| p.completion = Completion::Ghost,
-                ))
-                .child(set(
-                    "c-both",
-                    "Both",
-                    p.completion == Completion::Both,
-                    cx,
-                    |p| p.completion = Completion::Both,
-                )),
-        );
-        let count_row = self.row(
-            theme,
-            "Suggestions shown",
-            "How many words the strip offers.",
-            self.stepper(
-                theme,
-                ("count-", "count+"),
-                p.suggestions.to_string(),
-                cx,
-                |p, up| {
-                    p.suggestions = if up {
-                        (p.suggestions + 1).min(5)
-                    } else {
-                        p.suggestions.saturating_sub(1).max(1)
-                    }
-                },
-            ),
-        );
-        let autocorrect_row = self.row(
-            theme,
-            "Fix clear typos",
-            "When you finish a word. Backspace right after undoes it.",
-            on_off("autocorrect", p.autocorrect, cx, |p| {
-                p.autocorrect = !p.autocorrect
-            }),
-        );
-        let highlight_row = self.row(
-            theme,
-            "Highlight fixes",
-            "A brief underline on the word that changed.",
-            on_off("highlight", p.highlight_fixes, cx, |p| {
-                p.highlight_fixes = !p.highlight_fixes
-            }),
-        );
-        let learn_row = self.row(
-            theme,
-            "Learn from what I type",
-            "Finished lines teach it your words and phrases.",
-            on_off("learn", p.learn, cx, |p| p.learn = !p.learn),
-        );
-        let import_row = self.row(
-            theme,
-            "Import notes",
-            "Learn from text or Markdown files.",
-            self.button(theme, "import", "Choose files", false)
-                .on_click(cx.listener(|this, _, _, cx| this.import(cx))),
-        );
-        let clear_row = self.row(
-            theme,
-            "Clear personal data",
-            "Forget everything learned about you.",
-            self.button(theme, "clear", "Clear…", false)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.overlay = Overlay::ConfirmClear;
-                    cx.notify();
-                })),
-        );
-        let theme_row = self.row(
-            theme,
-            "Theme",
-            "Light, dark or follow the system.",
-            self.button(theme, "mode", self.prefs.mode.label(), false)
-                .on_click(cx.listener(|this, _, _, cx| this.run(Command::Theme, cx))),
-        );
-        let font_row = self.row(
-            theme,
-            "Writing font",
-            "Literata (serif) or Inter.",
-            div()
-                .flex()
-                .gap_1()
-                .child(set("f-serif", "Literata", p.serif, cx, |p| p.serif = true))
-                .child(set("f-sans", "Inter", !p.serif, cx, |p| p.serif = false)),
-        );
-        let size_row = self.row(
-            theme,
-            "Font size",
-            "Writing text size in pixels.",
-            self.stepper(
-                theme,
-                ("size-", "size+"),
-                format!("{:.0}", p.font_size),
-                cx,
-                |p, up| p.font_size = (p.font_size + if up { 1.0 } else { -1.0 }).clamp(14.0, 26.0),
-            ),
-        );
-        let width_row = self.row(
-            theme,
-            "Line width",
-            "Characters per line.",
-            self.stepper(
-                theme,
-                ("width-", "width+"),
-                format!("{:.0}", p.line_chars),
-                cx,
-                |p, up| {
-                    p.line_chars = (p.line_chars + if up { 5.0 } else { -5.0 }).clamp(45.0, 95.0)
-                },
-            ),
-        );
-        let focus_row = self.row(
-            theme,
-            "Focus mode",
-            "Dim every paragraph but the one you are in.",
-            on_off("focus", p.focus, cx, |p| p.focus = !p.focus),
-        );
-        let motion_row = self.row(
-            theme,
-            "Reduce motion",
-            "No fades, slides or blinking caret.",
-            on_off("motion", p.reduce_motion, cx, |p| {
-                p.reduce_motion = !p.reduce_motion
-            }),
-        );
-
-        div()
-            .w(px(560.0))
-            .max_h(px(560.0))
-            .flex()
-            .flex_col()
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(theme.border_subtle)
-            .bg(theme.surface_raised)
-            .shadow_lg()
-            .font_family(UI)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_5()
-                    .h(px(48.0))
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(theme.border_subtle)
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .id("close-settings")
-                            .cursor_pointer()
-                            .child(icon("x", 16.0, theme.text_muted))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.overlay = Overlay::None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .id("settings-body")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_5()
-                    .pb_5()
-                    .child(section("Suggestions"))
-                    .child(strip_row)
-                    .child(completion_row)
-                    .child(count_row)
-                    .child(section("Autocorrect"))
-                    .child(autocorrect_row)
-                    .child(highlight_row)
-                    .child(section("Learning"))
-                    .child(learn_row)
-                    .child(import_row)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .py_2()
-                            .child(div().text_size(px(13.0)).child("My words"))
-                            .child(
-                                div()
-                                    .px_3()
-                                    .h(px(30.0))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(8.0))
-                                    .bg(theme.surface)
-                                    .text_size(px(12.5))
-                                    .child(search),
-                            )
-                            .child(div().flex().flex_col().children(word_rows)),
-                    )
-                    .child(clear_row)
-                    .child(section("Appearance"))
-                    .child(theme_row)
-                    .child(font_row)
-                    .child(size_row)
-                    .child(width_row)
-                    .child(focus_row)
-                    .child(motion_row)
-                    .child(section("Privacy"))
-                    .child(div().text_size(px(12.5)).text_color(theme.text_muted).child(format!(
-                        "Everything stays on this computer. Nothing is sent anywhere. Your data lives at {data_path}."
-                    ))),
-            )
-            .into_any_element()
-    }
 }
 
 fn open_session() -> Result<Session, String> {
@@ -1444,6 +1072,8 @@ fn main() -> ExitCode {
         }
     };
     let prefs = Prefs::load();
+    let core = Core::load();
+    let settings_first = std::env::args().any(|a| a == "--settings");
 
     application()
         .with_assets(assets::Assets)
@@ -1467,7 +1097,7 @@ fn main() -> ExitCode {
                     window_min_size: Some(size(px(520.), px(380.))),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     let editor = cx.new(|cx| {
                         let focus = cx.focus_handle();
                         focus.focus(window, cx);
@@ -1477,7 +1107,15 @@ fn main() -> ExitCode {
                             focus,
                             scroll: ScrollHandle::new(),
                             prefs,
-                            overlay: if welcome {
+                            core,
+                            view: if settings_first {
+                                View::Settings(Section::Suggestions)
+                            } else {
+                                View::Write
+                            },
+                            field: None,
+                            inputs: Inputs::default(),
+                            overlay: if welcome && !settings_first {
                                 Overlay::Welcome
                             } else {
                                 Overlay::None

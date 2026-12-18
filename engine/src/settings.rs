@@ -14,6 +14,8 @@ pub struct Settings {
     pub show_strip: bool,
     /// Show the best suggestion as faint text after the caret. Works alone or together with the strip; Tab takes it either way.
     pub ghost: bool,
+    /// How solid the ghost text is, in percent.
+    pub ghost_opacity: u32,
     /// How many suggestions the strip shows.
     pub suggestions: usize,
     /// Typed letters before a word is completed.
@@ -43,6 +45,7 @@ impl Default for Settings {
             enabled: true,
             show_strip: true,
             ghost: false,
+            ghost_opacity: 80,
             suggestions: 3,
             min_letters: 2,
             next_word: true,
@@ -85,6 +88,7 @@ impl Settings {
         self.suggestions = self.suggestions.clamp(1, 5);
         self.min_letters = self.min_letters.clamp(1, 4);
         self.text_size = self.text_size.clamp(12, 32);
+        self.ghost_opacity = self.ghost_opacity.clamp(20, 100);
         for app in &mut self.excluded_apps {
             *app = app.trim().to_lowercase();
         }

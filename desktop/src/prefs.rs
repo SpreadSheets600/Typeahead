@@ -15,24 +15,13 @@ pub enum StripPlace {
     Pinned,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Completion {
-    Strip,
-    Ghost,
-    Both,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub mode: Mode,
     pub strip: StripPlace,
-    pub completion: Completion,
-    pub suggestions: usize,
     pub focus: bool,
-    pub autocorrect: bool,
     pub highlight_fixes: bool,
-    pub learn: bool,
     pub serif: bool,
     pub font_size: f32,
     pub line_chars: f32,
@@ -46,12 +35,8 @@ impl Default for Prefs {
         Self {
             mode: Mode::System,
             strip: StripPlace::Line,
-            completion: Completion::Both,
-            suggestions: 3,
             focus: false,
-            autocorrect: true,
             highlight_fixes: true,
-            learn: true,
             serif: true,
             font_size: 17.5,
             line_chars: 70.0,
@@ -88,7 +73,6 @@ impl Prefs {
     }
 
     fn clamped(mut self) -> Self {
-        self.suggestions = self.suggestions.clamp(1, 5);
         self.font_size = self.font_size.clamp(14.0, 26.0);
         self.line_chars = self.line_chars.clamp(45.0, 95.0);
         self
@@ -101,9 +85,9 @@ mod tests {
 
     #[test]
     fn missing_fields_use_defaults_and_values_are_clamped() {
-        let p: Prefs = serde_json::from_str(r#"{"suggestions": 40, "font_size": 3.0}"#).unwrap();
+        let p: Prefs = serde_json::from_str(r#"{"line_chars": 400.0, "font_size": 3.0}"#).unwrap();
         let p = p.clamped();
-        assert_eq!((p.suggestions, p.font_size), (5, 14.0));
-        assert!(p.autocorrect && p.serif && !p.welcomed);
+        assert_eq!((p.line_chars, p.font_size), (95.0, 14.0));
+        assert!(p.serif && !p.welcomed);
     }
 }

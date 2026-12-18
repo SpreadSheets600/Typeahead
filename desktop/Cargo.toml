@@ -3,6 +3,10 @@ name = "ac-desktop"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "typeahead-editor"
+path = "src/main.rs"
+
 [dependencies]
 engine = { path = "../engine" }
 gpui = "0.3.0"

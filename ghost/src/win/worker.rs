@@ -236,6 +236,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 place,
                 text_size: settings.text_size,
                 dark: settings.dark,
+                opacity: settings.ghost_opacity,
             });
         overlay::show_ghost(overlay, ghost);
         // Right after a correction the strip offers to take it back, even when there is nothing to suggest.

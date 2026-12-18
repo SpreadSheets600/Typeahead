@@ -5,19 +5,11 @@
 mod typing;
 
 #[cfg(windows)]
-mod settings_ui;
-#[cfg(windows)]
 mod win;
 
-/// One program, two modes: the tray app, and `--settings`, the settings window the tray opens as a second process
-/// so the window's GPU memory is released when it closes.
 #[cfg(windows)]
 fn main() {
-    if std::env::args().any(|a| a == "--settings") {
-        settings_ui::run();
-    } else {
-        win::run();
-    }
+    win::run();
 }
 
 #[cfg(not(windows))]
