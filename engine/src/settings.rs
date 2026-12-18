@@ -38,6 +38,8 @@ pub struct Settings {
     pub ghost: bool,
     /// Offer an emoji for words like lol and love.
     pub emoji: bool,
+    /// Keep suggesting while a game, video or presentation owns the screen. Off, the app stays quiet there.
+    pub in_fullscreen: bool,
     /// How much it fixes and offers on its own.
     pub behaviour: Behaviour,
     /// Suggest and fix to Hinglish and Banglish words (Hindi and Bengali in English letters). English always comes first.
@@ -78,6 +80,7 @@ impl Default for Settings {
             ghost: false,
             ghost_opacity: 80,
             emoji: true,
+            in_fullscreen: false,
             ghost_size: 16,
             behaviour: Behaviour::Balanced,
             hinglish: true,

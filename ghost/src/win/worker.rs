@@ -159,7 +159,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             excluded = process_name(now).is_some_and(|name| settings.is_excluded(&name));
             fullscreen = fullscreen_app();
         }
-        let idle = excluded || fullscreen || !settings.enabled;
+        let idle = excluded || (fullscreen && !settings.in_fullscreen) || !settings.enabled;
         match event {
             Event::Char(c) => {
                 if typing.is_empty() {
