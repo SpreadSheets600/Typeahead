@@ -5,7 +5,9 @@ use gpui::{
 
 use engine::settings::Behaviour;
 
-use crate::{Editor, MONO, Overlay, UI, icon, prefs::StripPlace, theme::Theme};
+use engine::settings::StripPlace;
+
+use crate::{Editor, MONO, Overlay, UI, icon, theme::Theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -370,24 +372,15 @@ impl Editor {
 
     fn page_suggestions(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let c = &self.core;
-        let (strip, ghost) = (c.show_strip, c.ghost);
         let completion = self.row(
             theme,
-            "Completion",
-            "The strip of words, faint ghost text after the caret, or both.",
-            self.choice(
+            "Show the strip",
+            "The words offered while you type. Off, Tab and Alt+digit still take them.",
+            self.switch(
                 theme,
-                vec![
-                    ("Strip", strip && !ghost, |e| {
-                        (e.core.show_strip, e.core.ghost) = (true, false)
-                    }),
-                    ("Ghost", !strip && ghost, |e| {
-                        (e.core.show_strip, e.core.ghost) = (false, true)
-                    }),
-                    ("Both", strip && ghost, |e| {
-                        (e.core.show_strip, e.core.ghost) = (true, true)
-                    }),
-                ],
+                "show-strip",
+                c.show_strip,
+                |e| e.core.show_strip = !e.core.show_strip,
                 cx,
             ),
         );
@@ -421,48 +414,22 @@ impl Editor {
                 cx,
             ),
         );
-        let ghost_size = self.row(
-            theme,
-            "Ghost text size",
-            "Size of the faint text after the caret in other apps.",
-            self.number(
-                theme,
-                "ghost-size",
-                self.core.ghost_size.to_string(),
-                (
-                    |e| e.core.ghost_size = e.core.ghost_size.saturating_sub(1).max(12),
-                    |e| e.core.ghost_size = (e.core.ghost_size + 1).min(32),
-                ),
-                cx,
-            ),
-        );
-        let opacity = self.row(
-            theme,
-            "Ghost text strength",
-            "How solid the faint text after the caret is, in percent.",
-            self.number(
-                theme,
-                "ghost-opacity",
-                self.core.ghost_opacity.to_string(),
-                (
-                    |e| e.core.ghost_opacity = e.core.ghost_opacity.saturating_sub(10).max(20),
-                    |e| e.core.ghost_opacity = (e.core.ghost_opacity + 10).min(100),
-                ),
-                cx,
-            ),
-        );
+        let side = self.core.strip_place;
         let place = self.row(
             theme,
             "Strip position",
-            "In this editor: under the line you type, or fixed at the bottom.",
+            "Above or below where you type, or pinned to the bottom of the screen.",
             self.choice(
                 theme,
                 vec![
-                    ("Under line", self.prefs.strip == StripPlace::Line, |e| {
-                        e.prefs.strip = StripPlace::Line
+                    ("Above", side == StripPlace::Above, |e| {
+                        e.core.strip_place = StripPlace::Above
                     }),
-                    ("Pinned", self.prefs.strip == StripPlace::Pinned, |e| {
-                        e.prefs.strip = StripPlace::Pinned
+                    ("Below", side == StripPlace::Below, |e| {
+                        e.core.strip_place = StripPlace::Below
+                    }),
+                    ("Bottom", side == StripPlace::Bottom, |e| {
+                        e.core.strip_place = StripPlace::Bottom
                     }),
                 ],
                 cx,
@@ -486,8 +453,6 @@ impl Editor {
             .child(completion)
             .child(count)
             .child(text_size)
-            .child(ghost_size)
-            .child(opacity)
             .child(place)
             .child(dark)
     }

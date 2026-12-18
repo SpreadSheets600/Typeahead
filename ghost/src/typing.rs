@@ -296,7 +296,7 @@ impl Typing {
                 .is_none_or(|name| settings.shortcut(name).is_none())
         {
             let replaces = self.line[at..].chars().count();
-            return emoji::search(query, 5)
+            return emoji::search(query, settings.suggestions)
                 .into_iter()
                 .map(|e| Offer {
                     text: e.to_string(),
@@ -340,10 +340,15 @@ impl Typing {
 
         if settings.emoji {
             let replaces = prefix.chars().count();
-            offers.extend(emoji::for_word(prefix).iter().take(2).map(|e| Offer {
-                text: e.to_string(),
-                replaces,
-            }));
+            offers.extend(
+                emoji::for_word(prefix)
+                    .iter()
+                    .take(settings.suggestions)
+                    .map(|e| Offer {
+                        text: e.to_string(),
+                        replaces,
+                    }),
+            );
         }
         offers
     }
@@ -408,17 +413,4 @@ fn capitalise(word: &str) -> String {
         .next()
         .map(|c| c.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
-}
-
-pub fn ghost_text(top: &str, typed: &str) -> Option<String> {
-    let rest = if typed.is_empty() {
-        top
-    } else {
-        let head = top.get(..typed.len())?;
-        if !head.eq_ignore_ascii_case(typed) {
-            return None;
-        }
-        &top[typed.len()..]
-    };
-    (!rest.is_empty()).then(|| rest.to_string())
 }

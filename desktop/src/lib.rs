@@ -9,6 +9,7 @@ use std::{
 };
 
 use engine::settings::Settings as Core;
+use engine::settings::StripPlace;
 use engine::{Session, Store, Suggestion, base, dictionary::Dictionary};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context,
@@ -18,7 +19,7 @@ use gpui::{
     svg,
 };
 use gpui_platform::application;
-use prefs::{Prefs, StripPlace};
+use prefs::Prefs;
 use settings_view::{Field, Inputs, Section};
 use theme::Theme;
 
@@ -47,7 +48,6 @@ enum View {
 enum Command {
     Theme,
     Strip,
-    Completion,
     Focus,
     MyWords,
     Import,
@@ -55,10 +55,9 @@ enum Command {
     Clear,
 }
 
-const COMMANDS: [(Command, &str, &str); 8] = [
+const COMMANDS: [(Command, &str, &str); 7] = [
     (Command::Theme, "Switch theme", "sun-moon"),
     (Command::Strip, "Move the suggestion strip", "keyboard"),
-    (Command::Completion, "Strip, ghost text or both", "sparkles"),
     (Command::Focus, "Toggle focus mode", "sparkles"),
     (Command::MyWords, "Open my words", "book-open"),
     (Command::Import, "Import notes to learn from", "book-open"),
@@ -114,10 +113,6 @@ impl Editor {
             .map_or(&[], |(_, found)| found.as_slice())
     }
 
-    fn fresh(&self) -> bool {
-        self.cache.as_ref().is_some_and(|(rev, _)| *rev == self.rev)
-    }
-
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.touch();
         let (job, rev, trace) = (self.session.suggestion_job(5), self.rev, self.trace);
@@ -165,18 +160,11 @@ impl Editor {
         match command {
             Command::Theme => self.prefs.mode = self.prefs.mode.next(),
             Command::Strip => {
-                self.prefs.strip = match self.prefs.strip {
-                    StripPlace::Line => StripPlace::Pinned,
-                    StripPlace::Pinned => StripPlace::Line,
-                }
-            }
-            Command::Completion => {
-                (self.core.show_strip, self.core.ghost) =
-                    match (self.core.show_strip, self.core.ghost) {
-                        (true, true) => (true, false),
-                        (true, false) => (false, true),
-                        _ => (true, true),
-                    }
+                self.core.strip_place = match self.core.strip_place {
+                    StripPlace::Above => StripPlace::Below,
+                    StripPlace::Below => StripPlace::Bottom,
+                    StripPlace::Bottom => StripPlace::Above,
+                };
             }
             Command::Focus => self.prefs.focus = !self.prefs.focus,
             Command::MyWords => self.view = View::Settings(Section::Learning),
@@ -259,10 +247,7 @@ impl Editor {
                     self.fixed_at = None;
                 }
             }
-            ("tab", _) | ("right", false) => {
-                if !self.core.ghost && k.key == "right" {
-                    return;
-                }
+            ("tab", _) => {
                 self.accept(0, cx);
             }
             ("z", true) => self.session.undo(),
@@ -365,8 +350,6 @@ impl Editor {
     }
 
     fn current_line(&mut self, theme: &Theme, caret_on: bool) -> StyledText {
-        let ghost_wanted = self.core.ghost && self.fresh();
-        let top = self.suggestions().first().map(|s| s.text.clone());
         let flashing =
             self.prefs.highlight_fixes && self.fixed_at.is_some_and(|at| at.elapsed() < FIX_FLASH);
         let fixed = self
@@ -376,15 +359,6 @@ impl Editor {
             .map(|(_, fixed)| fixed.to_string());
         let text = self.session.text();
         let line = &text[text.rfind('\n').map_or(0, |i| i + 1)..];
-        let typed = line
-            .chars()
-            .rev()
-            .take_while(|c| c.is_alphanumeric() || *c == '\'')
-            .count();
-        let ghost: String = match (&top, ghost_wanted) {
-            (Some(s), true) => s.chars().skip(typed).collect(),
-            _ => String::new(),
-        };
         let caret_end = line.len() + CARET.len();
         let mut highlights = Vec::new();
         if let Some(start) = fixed
@@ -418,16 +392,7 @@ impl Editor {
                 ..Default::default()
             },
         ));
-        if !ghost.is_empty() {
-            highlights.push((
-                caret_end..caret_end + ghost.len(),
-                HighlightStyle {
-                    color: Some(theme.text_faint.into()),
-                    ..Default::default()
-                },
-            ));
-        }
-        StyledText::new(format!("{line}{CARET}{ghost}")).with_highlights(highlights)
+        StyledText::new(format!("{line}{CARET}")).with_highlights(highlights)
     }
 
     fn chip(
@@ -731,9 +696,9 @@ impl Render for Editor {
             None
         };
         let mut pinned = None;
-        match (self.prefs.strip, strip) {
-            (StripPlace::Line, Some(strip)) => page = page.child(strip),
-            (StripPlace::Pinned, strip) => pinned = strip,
+        match (self.core.strip_place, strip) {
+            (StripPlace::Bottom, strip) => pinned = strip,
+            (_, Some(strip)) => page = page.child(strip),
             _ => {}
         }
 

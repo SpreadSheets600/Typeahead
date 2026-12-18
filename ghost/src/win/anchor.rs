@@ -19,7 +19,7 @@ use super::uia::Uia;
 
 #[derive(Clone, Copy)]
 pub enum Place {
-    Above { x: i32, top: i32 },
+    Caret { x: i32, top: i32, bottom: i32 },
 
     Window { left: i32, right: i32, bottom: i32 },
 }
@@ -48,7 +48,11 @@ fn win32_caret() -> Option<Place> {
             .as_bool()
             .then_some(())?
     };
-    Some(Place::Above { x: at.x, top: at.y })
+    Some(Place::Caret {
+        x: at.x,
+        top: at.y,
+        bottom: at.y + rect.bottom - rect.top,
+    })
 }
 
 fn msaa_caret() -> Option<Place> {
@@ -70,7 +74,11 @@ fn msaa_caret() -> Option<Place> {
         caret
             .accLocation(&mut x, &mut y, &mut w, &mut h, &child)
             .ok()?;
-        (h > 0 && (x, y) != (0, 0)).then_some(Place::Above { x, top: y })
+        (h > 0 && (x, y) != (0, 0)).then_some(Place::Caret {
+            x,
+            top: y,
+            bottom: y + h,
+        })
     }
 }
 
@@ -92,13 +100,21 @@ pub fn locate(uia: Option<&Uia>) -> Option<Place> {
     }
     if let Some(uia) = uia {
         if let Some(r) = uia.caret() {
-            return Some(Place::Above { x: r.x, top: r.y });
+            return Some(Place::Caret {
+                x: r.x,
+                top: r.y,
+                bottom: r.y + r.h,
+            });
         }
         if let Some(r) = uia
             .focus_rect()
             .filter(|r| r.h > 0 && r.h <= MAX_BOX_HEIGHT)
         {
-            return Some(Place::Above { x: r.x, top: r.y });
+            return Some(Place::Caret {
+                x: r.x,
+                top: r.y,
+                bottom: r.y + r.h,
+            });
         }
     }
     foreground_window()

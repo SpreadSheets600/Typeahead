@@ -13,6 +13,14 @@ pub enum Behaviour {
     Eager,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StripPlace {
+    #[default]
+    Above,
+    Below,
+    Bottom,
+}
+
 impl Behaviour {
     pub fn next_word_confidence(self) -> f64 {
         match self {
@@ -30,8 +38,6 @@ pub struct Settings {
 
     pub show_strip: bool,
 
-    pub ghost: bool,
-
     pub emoji: bool,
 
     pub in_fullscreen: bool,
@@ -41,9 +47,7 @@ pub struct Settings {
     pub hinglish: bool,
     pub banglish: bool,
 
-    pub ghost_size: u32,
-
-    pub ghost_opacity: u32,
+    pub strip_place: StripPlace,
 
     pub suggestions: usize,
 
@@ -72,11 +76,9 @@ impl Default for Settings {
         Self {
             enabled: true,
             show_strip: true,
-            ghost: false,
-            ghost_opacity: 80,
             emoji: true,
             in_fullscreen: false,
-            ghost_size: 16,
+            strip_place: StripPlace::Above,
             behaviour: Behaviour::Balanced,
             hinglish: true,
             banglish: true,
@@ -120,8 +122,6 @@ impl Settings {
         self.suggestions = self.suggestions.clamp(1, 5);
         self.min_letters = self.min_letters.clamp(1, 4);
         self.text_size = self.text_size.clamp(12, 32);
-        self.ghost_opacity = self.ghost_opacity.clamp(20, 100);
-        self.ghost_size = self.ghost_size.clamp(12, 32);
         for app in &mut self.excluded_apps {
             *app = app.trim().to_lowercase();
         }
