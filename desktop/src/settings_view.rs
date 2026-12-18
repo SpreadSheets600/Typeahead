@@ -940,6 +940,18 @@ impl Editor {
                 cx,
             ),
         );
+        let fullscreen = self.row(
+            theme,
+            "Suggest in full-screen apps",
+            "Off by default: games, videos and presentations are left alone.",
+            self.switch(
+                theme,
+                "in-fullscreen",
+                self.core.in_fullscreen,
+                |e| e.core.in_fullscreen = !e.core.in_fullscreen,
+                cx,
+            ),
+        );
         #[cfg(windows)]
         let startup = {
             let on = startup::enabled();
@@ -964,6 +976,7 @@ impl Editor {
             .flex()
             .flex_col()
             .child(on)
+            .child(fullscreen)
             .children(startup)
             .child(
                 div()
