@@ -2,10 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::Model;
 
-/// Words kept from the frequency list. The list's typos start around rank 19k ("teh"), so stay below that.
 const VOCAB: usize = 18_000;
 const NEXT_PER_WORD: usize = 3;
-/// Each context starts with this much evidence: roughly 30 recent sightings of your own overrule it (tuned on held-out notes).
+
 const EVIDENCE: f64 = 30.0;
 
 fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
@@ -19,16 +18,12 @@ fn parse(text: &str, cols: usize) -> impl Iterator<Item = (Vec<&str>, f64)> {
     })
 }
 
-/// Seeds a model with the generic English bundled into the binary (the 18k most common words and their likeliest followers),
-/// plus chat slang and the Hinglish and Banglish people type in English letters.
 pub fn seed_bundled(model: &mut Model) {
-    // These go first and sit on top of the English cut, so they never push English words out.
     let extra = format!(
         "{}{}{}{}{}",
         include_str!("../assets/slang.txt"),
         include_str!("../assets/banglish.txt"),
         include_str!("../assets/romanized_1w.txt"),
-        // Every other spelling the datasets hold, at a weight far below English, so they are known and can be suggested.
         include_str!("../assets/rare_hinglish.txt"),
         include_str!("../assets/rare_banglish.txt")
     );
@@ -40,13 +35,10 @@ pub fn seed_bundled(model: &mut Model) {
     seed_with(model, &extra, include_str!("../assets/base_1w.txt"), &pairs);
 }
 
-/// Seeds a model with generic English from word-count lists ("word\tcount" and "w1 w2\tcount", most frequent first).
-/// Your own typing outweighs it quickly, but it fills in everything you haven't typed yet. Re-seeding replaces it.
 pub fn seed(model: &mut Model, unigrams: &str, bigrams: &str) {
     seed_with(model, "", unigrams, bigrams);
 }
 
-/// `extra` words are all kept; `unigrams` is cut to the VOCAB most frequent. A word in both counts once, the first time.
 fn seed_with(model: &mut Model, extra: &str, unigrams: &str, bigrams: &str) {
     model.clear_base();
     let mut listed = HashSet::new();

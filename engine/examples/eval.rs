@@ -1,7 +1,3 @@
-//! Held-out accuracy and keystrokes saved, n-gram alone vs n-gram + character model.
-//! Trains on 90% of the given markdown files and tests on the rest (or on all of them with EVAL_TEST_ALL).
-//! env: EVAL_LM=<charlm.bin to use instead of the bundled one>  EVAL_BASE=<1w>,<2w>  EVAL_STRIDE=<test every Nth position>  EVAL_WEIGHT=<ngram weight>
-//! usage: cargo run --release -p engine --example eval -- <files...>
 use std::time::Instant;
 
 use engine::{
@@ -85,7 +81,6 @@ fn main() {
                 score.top3 += usize::from(got.contains(&want));
             }
 
-            // Typing the word letter by letter: the first time the top suggestion is right, Tab saves the rest.
             let len = want.chars().count();
             for (score, use_lm) in [(&mut ngram, false), (&mut both, true)] {
                 score.typed += len;

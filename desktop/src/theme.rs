@@ -1,5 +1,3 @@
-//! Every colour the app uses, as tokens. Neutral greys with one accent; never pure white or black.
-
 use gpui::{Hsla, Rgba, WindowAppearance, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

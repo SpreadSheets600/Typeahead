@@ -7,14 +7,11 @@ use rusqlite::{Connection, params};
 
 use crate::model::Model;
 
-/// Persists the whole model in SQLite.
-// shortcut: save() rewrites every row, fine for a personal model; switch to incremental upserts once saves feel slow.
 pub struct Store {
     conn: Connection,
 }
 
 impl Store {
-    /// `$AC_DB`, else `ac/ac.db` under the platform's per-user data folder.
     pub fn default_path() -> Result<PathBuf, String> {
         if let Some(p) = env::var_os("AC_DB") {
             return Ok(p.into());
@@ -46,7 +43,7 @@ impl Store {
             .query_row("SELECT inc FROM meta", [], |r| r.get(0))
             .unwrap_or(1.0);
         let mut model = Model::with_inc(inc);
-        // Rows go straight into the model: collecting them first doubles peak memory.
+
         self.for_each_row("ngrams", |ctx, next, n| model.add(ctx, next, n))?;
         self.for_each_row("base_ngrams", |ctx, next, n| model.add_base(ctx, next, n))?;
         let mut stmt = self
@@ -59,7 +56,6 @@ impl Store {
         Ok(model)
     }
 
-    /// How many different words (and punctuation marks) you have taught it.
     pub fn personal_word_count(&self) -> rusqlite::Result<usize> {
         self.conn
             .query_row("SELECT COUNT(*) FROM ngrams WHERE ctx = ''", [], |r| {
@@ -82,7 +78,6 @@ impl Store {
         Ok(())
     }
 
-    /// Replaces the stored generic base; kept apart from save() because it is big and rarely changes.
     pub fn save_base(&mut self, model: &Model) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM base_ngrams", [])?;

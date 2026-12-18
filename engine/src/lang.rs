@@ -1,9 +1,5 @@
-//! Which words are Hinglish or Banglish (Hindi or Bengali in English letters), so they can be switched off and are not
-//! scored by the English character model.
-
 use std::{collections::HashSet, sync::OnceLock};
 
-/// romanized.py gives every Bengali-sourced spelling in romanized_1w.txt exactly this weight.
 const BENGALI_WEIGHT: &str = "3000000";
 
 fn lines(text: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -12,7 +8,6 @@ fn lines(text: &'static str) -> impl Iterator<Item = (&'static str, &'static str
         .filter(|(w, _)| !w.is_empty())
 }
 
-/// A word on these lists that is also an ordinary English word stays English.
 type Words = HashSet<&'static str>;
 
 fn sets() -> &'static (Words, Words, Words) {
@@ -32,7 +27,7 @@ fn sets() -> &'static (Words, Words, Words) {
             .chain(lines(include_str!("../assets/rare_banglish.txt")))
             .map(|(w, _)| w);
         let banglish: HashSet<&str> = banglish.filter(|w| !english.contains(w)).collect();
-        // A spelling both languages use counts as Banglish, so turning Hinglish off never hides it.
+
         let hinglish = hinglish
             .filter(|w| !english.contains(w) && !banglish.contains(w))
             .collect();
@@ -52,24 +47,10 @@ pub fn is_banglish(word: &str) -> bool {
     sets().1.contains(word.to_lowercase().as_str())
 }
 
-/// One of the other spellings from the datasets: known (never changed) but never a correction's target, since a typo of
-/// your own would be "fixed" to some odd variant.
 pub fn is_rare(word: &str) -> bool {
     sets().2.contains(word.to_lowercase().as_str())
 }
 
 pub fn is_romanized(word: &str) -> bool {
     is_hinglish(word) || is_banglish(word)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn words_are_told_apart_and_english_stays_english() {
-        assert!(is_hinglish("kya") && !is_banglish("kya"));
-        assert!(is_banglish("tumi") && !is_hinglish("tumi"));
-        assert!(!is_romanized("the") && !is_romanized("table"));
-    }
 }

@@ -68,20 +68,7 @@ Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    K([Keystrokes]) --> H[Keyboard hook] --> W[Worker]
-    W -->|text so far| E
-    subgraph E [engine]
-        direction TB
-        N[N-grams: English base + your text] -->|candidates| R[Character model re-ranks in context]
-        S[Speller + dictionary]
-    end
-    E -->|words, fixes| W
-    W --> O[Strip and ghost text]
-    W -->|types your choice| A([Your app])
-    W <--> DB[(SQLite)]
-```
+![working](.github/assests/working.png)
 
 - **Two-stage prediction.** An n-gram model proposes candidates and learns from you instantly. A 4M-parameter
   character model, trained on English only, re-ranks them by how well they fit the sentence. Scoring a dozen

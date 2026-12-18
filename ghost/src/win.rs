@@ -1,5 +1,3 @@
-//! Windows front end: global keyboard hook, a clickable suggestion strip, a tray icon.
-
 mod anchor;
 mod hooks;
 mod overlay;
@@ -62,7 +60,7 @@ pub fn run() {
     let overlay = overlay::create();
     let (tx, rx) = mpsc::channel();
     hooks::install(tx.clone(), overlay);
-    // HWND is a raw pointer and not Send; the worker only needs it to post messages back.
+
     let overlay_ptr = overlay.0 as usize;
     let worker =
         thread::spawn(move || worker::run(rx, HWND(overlay_ptr as *mut c_void), model, store));

@@ -2,7 +2,6 @@ use std::ops::Range;
 
 use crate::{spell::Speller, tokenize::is_word};
 
-/// Byte ranges of words, excluding surrounding apostrophes used as quotes.
 fn word_spans(text: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut start = None;
@@ -29,7 +28,6 @@ fn word_spans(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// Applies an accepted suggestion: replaces the word being typed, or appends after finished text.
 pub fn accept(before: &str, suggestion: &str) -> String {
     let keep = if before.ends_with(char::is_alphanumeric) {
         word_spans(before).last().map_or(before.len(), |r| r.start)
@@ -53,7 +51,6 @@ pub fn correct_text(speller: &Speller, text: &str) -> String {
     out
 }
 
-/// Corrects only the last word of `before`; None if nothing changes.
 pub fn fix_last_word(speller: &Speller, before: &str) -> Option<String> {
     let span = word_spans(before).pop()?;
     let fixed = speller.correct(&before[span.clone()])?;

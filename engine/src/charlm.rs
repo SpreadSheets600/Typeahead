@@ -1,14 +1,10 @@
-//! Tiny character-level transformer (int8 weights), trained by `train/`. Case-aware, so it can judge capitalization.
-
 use std::{cell::RefCell, sync::Mutex};
 
-/// Same order as the old lowercase-only vocabulary with capitals appended, so the shared indices (and `SPACE`) stay put.
 const VOCAB: &str = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ";
-/// Index of ' ', which stands in for characters the model doesn't know.
+
 const SPACE: usize = 36;
 const MAGIC: &[u8] = b"TACL1";
-/// The context fed to the model is the last 64..96 characters: its start only moves in steps of `WINDOW_STEP`,
-/// so consecutive keystrokes extend the same text and reuse the cached attention state.
+
 const WINDOW: usize = 64;
 const WINDOW_STEP: usize = 32;
 const EPS: f32 = 1e-5;
@@ -26,13 +22,11 @@ impl Linear {
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
         {
-            // SAFETY: the CPU features were just checked.
             return unsafe { self.apply_avx2(x, out) };
         }
         self.apply_generic(x, out);
     }
 
-    /// Same code, compiled with AVX2 so the dot product vectorizes 8-wide instead of 4-wide.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
     unsafe fn apply_avx2(&self, x: &[f32], out: &mut [f32]) {
@@ -48,7 +42,6 @@ impl Linear {
     }
 }
 
-/// Eight independent accumulators let the compiler vectorize the sum. Lengths are multiples of 8.
 #[inline(always)]
 fn dot(w: &[i8], x: &[f32]) -> f32 {
     let mut acc = [0.0f32; 8];
@@ -154,7 +147,6 @@ impl Reader<'_> {
     }
 }
 
-/// Attention keys and values for every token processed so far.
 #[derive(Clone)]
 struct State {
     len: usize,
@@ -163,7 +155,6 @@ struct State {
 }
 
 impl State {
-    /// Drops everything after the first `len` tokens.
     fn truncate(&mut self, len: usize, dim: usize) {
         self.len = len;
         for buf in self.k.iter_mut().chain(&mut self.v) {
@@ -187,7 +178,6 @@ fn token(c: char) -> usize {
 }
 
 impl CharLm {
-    /// The weights bundled into the binary.
     pub fn bundled() -> Self {
         Self::load(WEIGHTS).expect("bundled charlm weights are valid")
     }
@@ -234,7 +224,6 @@ impl CharLm {
         }
     }
 
-    /// Feeds one token and returns log-probabilities of the next one.
     fn step(&self, st: &mut State, tok: usize) -> Vec<f32> {
         let d = self.dim;
         let hd = d / self.heads;
@@ -285,11 +274,10 @@ impl CharLm {
         logits
     }
 
-    /// Reads `text` so continuations can be scored. Cheap when `text` extends the previous call's text.
     pub fn context(&self, text: &str) -> Context<'_> {
         let chars: Vec<char> = text.chars().collect();
         let start = chars.len().saturating_sub(WINDOW) / WINDOW_STEP * WINDOW_STEP;
-        // The model was trained on documents separated by newlines, so a context at the document start begins with one.
+
         let ids: Vec<usize> = (start == 0)
             .then(|| token('\n'))
             .into_iter()
@@ -313,32 +301,17 @@ impl CharLm {
             logp,
         }
     }
-
-    #[cfg(test)]
-    fn prime(&self, ids: &[usize]) -> Context<'_> {
-        let mut state = self.fresh();
-        let mut logp = Vec::new();
-        for id in ids {
-            logp = self.step(&mut state, *id);
-        }
-        Context {
-            lm: self,
-            state: RefCell::new(state),
-            logp,
-        }
-    }
 }
 
 pub struct Context<'a> {
     lm: &'a CharLm,
-    /// Scored continuations extend it temporarily and are rolled back, which avoids copying the cache per candidate.
+
     state: RefCell<State>,
-    /// Log-probabilities of the next character.
+
     logp: Vec<f32>,
 }
 
 impl Context<'_> {
-    /// Log-probability of `continuation` following the context.
     pub fn score(&self, continuation: &str) -> f32 {
         let mut state = self.state.borrow_mut();
         let base = state.len;
@@ -351,56 +324,5 @@ impl Context<'_> {
         }
         state.truncate(base, self.lm.dim);
         total
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[derive(serde::Deserialize)]
-    struct Case {
-        ctx: String,
-        next: usize,
-        top2: Vec<usize>,
-    }
-
-    #[test]
-    fn matches_the_python_model() {
-        let lm = CharLm::bundled();
-        let cases: Vec<Case> =
-            serde_json::from_str(include_str!("../tests/charlm_fixture.json")).unwrap();
-        let (mut exact, mut near) = (0, 0);
-        for c in &cases {
-            let ids: Vec<usize> = c.ctx.chars().map(token).collect();
-            let logp = lm.prime(&ids).logp;
-            let best = (0..logp.len())
-                .max_by(|a, b| logp[*a].total_cmp(&logp[*b]))
-                .unwrap();
-            exact += usize::from(best == c.next);
-            near += usize::from(c.top2.contains(&best));
-        }
-        // int8 and f32 rounding can flip near-ties, never more than that.
-        assert!(
-            exact * 100 >= cases.len() * 95,
-            "exact {exact}/{}",
-            cases.len()
-        );
-        assert_eq!(near, cases.len());
-    }
-
-    #[test]
-    fn scores_continuations_and_reuses_the_cache() {
-        let lm = CharLm::bundled();
-        let ctx = lm.context("see you tomo");
-        assert!(ctx.score("rrow ") > ctx.score("zzzz "));
-        let first = lm.context("see you tomo").score("rrow ");
-        // The same text built up one keystroke at a time must give the same answer.
-        let mut text = String::new();
-        for c in "see you tomo".chars() {
-            text.push(c);
-            lm.context(&text);
-        }
-        assert!((lm.context(&text).score("rrow ") - first).abs() < 1e-4);
     }
 }

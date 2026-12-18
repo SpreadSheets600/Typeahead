@@ -1,11 +1,3 @@
-"""Builds engine/assets/romanized_1w.txt and romanized_2w.txt (Hinglish and Banglish words and word pairs).
-
-Inputs (untrusted downloads, each in its own folder):
-  hinglish_conversations.csv  Abhishekcr448/Hinglish-Everyday-Conversations-1M (MIT)
-  Bengali-to-Banglish-Dataset.csv  ShayonSarker/Bengali-to-Banglish-Dataset (MIT)
-Usage: python -I train/romanized.py HINGLISH.csv BENGALI.csv
-"""
-
 import csv
 import re
 import sys
@@ -14,19 +6,17 @@ from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent.parent / "engine" / "assets"
 TOKEN = re.compile(r"[a-z]+(?:'[a-z]+)?")
-# Hinglish words must appear this often; its top word ("toh") is scaled to HINGLISH_TOP.
+
 MIN_HINGLISH = 200
 HINGLISH_TOP = 50_000_000
-# The Bengali list has no frequencies and its spellings are bookish, so only forms listed under 3+ words, at a low rank.
+
 MIN_BENGALI_ROWS = 3
 BENGALI_WEIGHT = 3_000_000
 MIN_PAIR = 2_000
 
-
 def english() -> set[str]:
     lines = (ASSETS / "base_1w.txt").read_text(encoding="utf-8").splitlines()
     return {line.split("\t")[0] for line in lines}
-
 
 def main(hinglish_csv: str, bengali_csv: str) -> None:
     known = english()
@@ -65,7 +55,6 @@ def main(hinglish_csv: str, bengali_csv: str) -> None:
     ]
     (ASSETS / "romanized_2w.txt").write_text("".join(f"{a} {b}\t{n}\n" for a, b, n in pair_lines), encoding="utf-8")
     print(len(ranked), "words,", len(pair_lines), "pairs")
-
 
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])

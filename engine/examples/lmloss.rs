@@ -1,5 +1,3 @@
-//! Average negative log-probability per character of the character model on a text file, for comparing model files.
-//! usage: cargo run --release -p engine --example lmloss -- <charlm.bin> <text file>
 use engine::charlm::CharLm;
 
 const CONTEXT: usize = 100;

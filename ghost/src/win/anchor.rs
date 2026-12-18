@@ -17,12 +17,10 @@ use windows::{
 
 use super::uia::Uia;
 
-/// Where the suggestion strip should sit.
 #[derive(Clone, Copy)]
 pub enum Place {
-    /// Its bottom-left just above this point: the caret, or the top of a small text box.
     Above { x: i32, top: i32 },
-    /// Nothing better known: centered near the bottom of the window being typed in, where chat apps put their input box.
+
     Window { left: i32, right: i32, bottom: i32 },
 }
 
@@ -35,7 +33,6 @@ fn thread_info() -> Option<GUITHREADINFO> {
     Some(info)
 }
 
-/// Classic Win32 controls report their caret here.
 fn win32_caret() -> Option<Place> {
     let info = thread_info()?;
     let rect = info.rcCaret;
@@ -54,7 +51,6 @@ fn win32_caret() -> Option<Place> {
     Some(Place::Above { x: at.x, top: at.y })
 }
 
-/// The accessibility caret object, which Chrome, Edge and Electron apps (Discord, VS Code, WhatsApp) keep up to date.
 fn msaa_caret() -> Option<Place> {
     let info = thread_info()?;
     let window = if info.hwndFocus.0.is_null() {
@@ -67,7 +63,7 @@ fn msaa_caret() -> Option<Place> {
         AccessibleObjectFromWindow(window, OBJID_CARET.0 as u32, &IAccessible::IID, &mut object)
             .ok()?;
         let caret = IAccessible::from_raw(object);
-        // CHILDID_SELF: the caret object itself.
+
         let mut child = VARIANT::default();
         (*child.Anonymous.Anonymous).vt = VT_I4;
         let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
@@ -88,11 +84,8 @@ fn foreground_window() -> Option<Place> {
     })
 }
 
-/// Controls taller than this are big editors: the box top is far from where you type, so it says nothing about the caret.
 const MAX_BOX_HEIGHT: i32 = 160;
 
-/// The caret from whichever source knows it, else the top of a small focused text box (a chat input),
-/// else the bottom of the foreground window.
 pub fn locate(uia: Option<&Uia>) -> Option<Place> {
     if let Some(place) = win32_caret().or_else(msaa_caret) {
         return Some(place);

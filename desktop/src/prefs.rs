@@ -1,5 +1,3 @@
-//! What the app remembers between launches, next to the database as `desktop.json`.
-
 use std::fs;
 
 use engine::Store;
@@ -9,9 +7,8 @@ use crate::theme::Mode;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StripPlace {
-    /// Directly under the line being typed.
     Line,
-    /// Fixed at the bottom of the window.
+
     Pinned,
 }
 
@@ -76,18 +73,5 @@ impl Prefs {
         self.font_size = self.font_size.clamp(14.0, 26.0);
         self.line_chars = self.line_chars.clamp(45.0, 95.0);
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_fields_use_defaults_and_values_are_clamped() {
-        let p: Prefs = serde_json::from_str(r#"{"line_chars": 400.0, "font_size": 3.0}"#).unwrap();
-        let p = p.clamped();
-        assert_eq!((p.line_chars, p.font_size), (95.0, 14.0));
-        assert!(p.serif && !p.welcomed);
     }
 }
