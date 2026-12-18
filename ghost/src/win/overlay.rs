@@ -684,8 +684,8 @@ unsafe fn tray_menu(hwnd: HWND) {
                 PAUSED.store(!paused, Ordering::Relaxed);
                 show(hwnd, None);
             }
-            3 => open_app(Some("--settings")),
-            5 => open_app(None),
+            3 => open_app("--settings"),
+            5 => open_app("--editor"),
             4 => send(Event::ToggleStrip),
             2 => {
                 let nid = NOTIFYICONDATAW {
@@ -702,15 +702,11 @@ unsafe fn tray_menu(hwnd: HWND) {
     }
 }
 
-/// Settings are part of the editor app, shipped beside this program; `--settings` opens it on the settings view.
-fn open_app(arg: Option<&str>) {
-    let started = std::env::current_exe()
-        .map(|exe| exe.with_file_name("typeahead-editor.exe"))
-        .and_then(|app| {
-            let mut command = std::process::Command::new(app);
-            command.args(arg);
-            command.spawn()
-        });
+/// The editor (with the settings) is this same program started with `--editor` or `--settings`, so its GPU memory is
+/// released when the window closes.
+fn open_app(arg: &str) {
+    let started =
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(arg).spawn());
     if let Err(e) = started {
         super::message(&format!("Could not open the editor: {e}"));
     }
