@@ -27,6 +27,8 @@ struct Held {
 
 /// How many following words a held word waits for before it is left as typed.
 const HOLD_WORDS: u8 = 2;
+/// The most words the strip can show; `accept` counts from the same list.
+const SHOWN: usize = 5;
 /// Save to disk after this many learned lines.
 const SAVE_EVERY: u32 = 10;
 /// Shorter words are too ambiguous to autocorrect without the sentence; it has to decide.
@@ -60,7 +62,22 @@ impl SuggestJob {
         .into_iter()
         .filter(|s| self.tuning.allows(&s.text))
         .take(self.k)
+        .chain(self.emoji())
         .collect()
+    }
+
+    /// The emoji for the word being typed, after the word suggestions.
+    fn emoji(&self) -> impl Iterator<Item = Suggestion> {
+        let word = predict::typed_prefix(&self.line);
+        let found: &[&str] = if self.tuning.emoji {
+            crate::emoji::for_word(word)
+        } else {
+            &[]
+        };
+        found.iter().take(2).map(|e| Suggestion {
+            text: e.to_string(),
+            score: 0.0,
+        })
     }
 }
 
@@ -449,7 +466,8 @@ impl Session {
 
     /// Accepts the nth (0-based) suggestion.
     pub fn accept(&mut self, n: usize) -> bool {
-        let Some(s) = self.suggestions(n + 1).into_iter().nth(n) else {
+        // The same list the strip shows, so an emoji's place does not depend on how many words are asked for.
+        let Some(s) = self.suggestions(SHOWN).into_iter().nth(n) else {
             return false;
         };
         self.snapshot();
@@ -846,6 +864,29 @@ mod tests {
         s.backspace();
         type_str(&mut s, " ");
         assert!(s.text().ends_with("chaloo "), "{:?}", s.text());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_emoji_is_offered_after_the_words_and_replaces_the_word() {
+        let path = db("emoji");
+        let mut s = session(&path);
+        type_str(&mut s, "that was so lol");
+        let offered = suggested(&s);
+        assert_eq!(
+            offered.last().map(String::as_str),
+            Some("🤣"),
+            "{offered:?}"
+        );
+        let at = offered.iter().position(|w| w == "😂").unwrap();
+        assert!(s.accept(at));
+        assert_eq!(s.text(), "that was so 😂");
+        s.set_tuning(&Settings {
+            emoji: false,
+            ..Settings::default()
+        });
+        type_str(&mut s, " lol");
+        assert!(suggested(&s).iter().all(|w| w.is_ascii()));
         let _ = std::fs::remove_file(path);
     }
 }

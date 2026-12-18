@@ -484,15 +484,24 @@ impl Editor {
         let found: Vec<String> = self
             .suggestions()
             .iter()
+            .filter(|s| !engine::emoji::is_emoji(&s.text))
             .take(count)
             .map(|s| s.text.clone())
+            .collect();
+        // Emoji come after the words; their rank is their place in the full list, which is what `accept` counts.
+        let emoji: Vec<(usize, String)> = self
+            .suggestions()
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| engine::emoji::is_emoji(&s.text))
+            .map(|(rank, s)| (rank, s.text.clone()))
             .collect();
         let correction = self
             .session
             .last_correction()
             .map(|(original, _)| original.to_string());
         let unknown = self.session.unknown_word();
-        if found.is_empty() && correction.is_none() && unknown.is_none() {
+        if found.is_empty() && emoji.is_empty() && correction.is_none() && unknown.is_none() {
             return None;
         }
         // The best one sits in the middle, the alternatives alternate to its left and right.
@@ -545,6 +554,15 @@ impl Editor {
                     this.accept(rank, cx);
                     cx.notify();
                 })),
+            );
+        }
+        for (rank, glyph) in emoji {
+            row = row.child(
+                self.chip(theme, ("emoji", rank), String::new(), glyph, false)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.accept(rank, cx);
+                        cx.notify();
+                    })),
             );
         }
         let strip = div().flex().justify_center().py_3().child(row);

@@ -568,6 +568,12 @@ impl Editor {
                 cx,
             ),
         );
+        let emoji = self.row(
+            theme,
+            "Suggest emoji",
+            "Type lol, love or thanks and the strip offers 😂, ❤️ or 🙏 after the word suggestions.",
+            self.switch(theme, "emoji", self.core.emoji, |e| e.core.emoji = !e.core.emoji, cx),
+        );
         div()
             .flex()
             .flex_col()
@@ -576,6 +582,7 @@ impl Editor {
             .child(next)
             .child(hinglish)
             .child(banglish)
+            .child(emoji)
     }
 
     fn page_autocorrect(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
