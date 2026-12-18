@@ -1,4 +1,4 @@
-import gzip, json, random, re, urllib.request
+import gzip, json, os, random, re, urllib.request, zlib
 from pathlib import Path
 
 VOCAB = "abcdefghijklmnopqrstuvwxyz0123456789 .,!?'-:;()\"\nABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -13,9 +13,14 @@ WIKI = "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/wikitex
 DOLLY = "https://huggingface.co/datasets/databricks/databricks-dolly-15k/resolve/main/databricks-dolly-15k.jsonl"
 HINGLISH = "https://huggingface.co/datasets/Abhishekcr448/Hinglish-Everyday-Conversations-1M/resolve/main/hinglish_conversations.csv"
 # Romanised Hindi is a small slice so English stays the model's main language; it only has to stop finding Hinglish alien.
-HINGLISH_CHARS = 6_000_000
+# English is the model's language; the default mixes none in. HINGLISH_CHARS=6000000 brings the small slice back.
+HINGLISH_CHARS = int(os.environ.get("HINGLISH_CHARS", 0))
 # Encyclopedic text is plentiful and formal; capped so the chatty, everyday writing people actually type still dominates.
-WIKI_CHARS = 40_000_000
+WIKI_CHARS = 28_000_000
+# Everyday chat and rewriting tasks: closer to what people type than encyclopedia text.
+SMOLTALK = "https://huggingface.co/api/datasets/HuggingFaceTB/smol-smoltalk/parquet/default/train/0.parquet"
+SMOLTALK_SOURCES = {"everyday-conversations", "smollm-rewrite-30k", "smol-summarize-20k", "smol-summarize-5k", "explore-instruct-rewrite", "smol-magpie-ultra-short", "smol-contraints"}
+SMOLTALK_CHARS = 40_000_000
 MAX_UNKNOWN = 0.03
 
 data = Path("data")
@@ -127,12 +132,30 @@ for para in paras:
 
 print("with wikitext:", len(docs))
 
+smol = pq.read_table(fetch(SMOLTALK, data / "smoltalk0.parquet")).to_pylist()
+random.shuffle(smol)
+used = 0
+
+for row in smol:
+    if used >= SMOLTALK_CHARS:
+        break
+
+    if row["source"] not in SMOLTALK_SOURCES:
+        continue
+
+    for message in row["messages"]:
+        if t := normalize(message["content"]):
+            docs.append(t)
+            used += len(t)
+
+print("with smoltalk:", len(docs))
+
 import csv
 
-hinglish = fetch(HINGLISH, data / "hinglish_conversations.csv")
+hinglish = fetch(HINGLISH, data / "hinglish_conversations.csv") if HINGLISH_CHARS else None
 pairs: set[tuple[str, str]] = set()
 
-with open(hinglish, encoding="utf-8", newline="") as f:
+with open(hinglish or os.devnull, encoding="utf-8", newline="") as f:
     for row in csv.DictReader(f):
         pairs.add((row["input"], row["output"]))
 
@@ -153,9 +176,11 @@ print("hinglish docs:", len(hi_docs))
 
 
 def split(items: list[str]):
-    random.shuffle(items)
-    cut = len(items) // 50
-    return items[:cut], items[cut:]
+    # By content, so a document stays on the same side whatever else is added to the data.
+    held = [t for t in items if zlib.crc32(t.encode()) % 50 == 0]
+    rest = [t for t in items if zlib.crc32(t.encode()) % 50 != 0]
+    random.shuffle(rest)
+    return held, rest
 
 
 # Validation is kept per language so a change can be checked for harming English.
