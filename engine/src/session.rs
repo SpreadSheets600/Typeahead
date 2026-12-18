@@ -52,6 +52,17 @@ pub struct SuggestJob {
 
 impl SuggestJob {
     pub fn run(&self) -> Vec<Suggestion> {
+        if self.tuning.emoji
+            && let Some((_, query)) = crate::emoji::trigger(&self.line)
+        {
+            return crate::emoji::search(query, SHOWN)
+                .into_iter()
+                .map(|e| Suggestion {
+                    text: e.to_string(),
+                    score: 0.0,
+                })
+                .collect();
+        }
         // A few extra, because switched-off languages are dropped.
         predict::suggest(
             &self.model.read().expect("model lock"),
@@ -471,7 +482,14 @@ impl Session {
             return false;
         };
         self.snapshot();
-        self.text = edit::accept(&self.text, &s.text);
+        let line_start = self.text.rfind('\n').map_or(0, |i| i + 1);
+        self.text = match crate::emoji::trigger(&self.text[line_start..]) {
+            // The whole `;name` goes, not just its last word.
+            Some((at, _)) if crate::emoji::is_emoji(&s.text) => {
+                format!("{}{}", &self.text[..line_start + at], s.text)
+            }
+            _ => edit::accept(&self.text, &s.text),
+        };
         self.fixed_from = None;
         self.last = Some(Last::Applied);
         true
@@ -887,6 +905,17 @@ mod tests {
         });
         type_str(&mut s, " lol");
         assert!(suggested(&s).iter().all(|w| w.is_ascii()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn semicolon_and_a_name_searches_emoji_and_replaces_all_of_it() {
+        let path = db("emoji-search");
+        let mut s = session(&path);
+        type_str(&mut s, "so sad ;crying face");
+        assert_eq!(suggested(&s)[0], "😢");
+        assert!(s.accept(0));
+        assert_eq!(s.text(), "so sad 😢");
         let _ = std::fs::remove_file(path);
     }
 }

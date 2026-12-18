@@ -309,6 +309,23 @@ impl Typing {
     }
 
     fn offers(&self, settings: &Settings) -> Vec<Offer> {
+        // `;crying face` is an emoji search, unless it starts one of your own shortcuts.
+        if settings.emoji
+            && let Some((at, query)) = emoji::trigger(&self.line)
+            && query
+                .split_whitespace()
+                .next()
+                .is_none_or(|name| settings.shortcut(name).is_none())
+        {
+            let replaces = self.line[at..].chars().count();
+            return emoji::search(query, 5)
+                .into_iter()
+                .map(|e| Offer {
+                    text: e.to_string(),
+                    replaces,
+                })
+                .collect();
+        }
         let prefix = typed_prefix(&self.line);
         let typing_word = prefix.chars().count() >= settings.min_letters;
         let next_word = settings.next_word
@@ -379,7 +396,14 @@ impl Typing {
         let offer = offers.into_iter().nth(index)?;
         let typed = typed_prefix(&self.line);
         let (erase, keep, mut text) = if offer.replaces > 0 {
-            (offer.replaces, self.line.len() - typed.len(), offer.text)
+            // `replaces` characters go from the end of the line (a typed word, or a whole `;name`).
+            let cut = self
+                .line
+                .char_indices()
+                .rev()
+                .nth(offer.replaces - 1)
+                .map_or(0, |(i, _)| i);
+            (offer.replaces, cut, offer.text)
         } else {
             let rest = offer.text.chars().skip(typed.chars().count()).collect();
             (0, self.line.len(), rest)
@@ -728,5 +752,15 @@ mod tests {
         assert_eq!(ghost_text("table", "tabel"), None);
         assert_eq!(ghost_text("table", "table"), None);
         assert_eq!(ghost_text("you", "").as_deref(), Some("you"));
+    }
+
+    #[test]
+    fn semicolon_and_a_name_offers_emoji_and_replaces_all_of_it() {
+        let (mut t, s) = (typing(), Settings::default());
+        type_str(&mut t, "so sad ;crying face");
+        assert_eq!(t.suggestions(&s)[0], "😢");
+        let fix = t.accept(0, &s).expect("an emoji to type");
+        assert_eq!((fix.erase, fix.text.as_str()), (12, "😢"));
+        assert_eq!(t.line, "so sad 😢");
     }
 }

@@ -12,10 +12,28 @@ use windows::{
             ANTIALIASED_QUALITY, AddFontMemResourceEx, BeginPaint, CLIP_DEFAULT_PRECIS,
             CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
             DeleteObject, EndPaint, FF_DONTCARE, FW_MEDIUM, FW_NORMAL, FillRect, GetDC,
-            GetMonitorInfoW, GetTextExtentPoint32W, HFONT, InvalidateRect,
+            GetMonitorInfoW, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect,
             MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, OUT_DEFAULT_PRECIS,
             PAINTSTRUCT, PS_SOLID, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor,
             SetWindowRgn, TRANSPARENT, TextOutW,
+        },
+        Graphics::{
+            Direct2D::{
+                Common::{
+                    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+                },
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+                D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1CreateFactory,
+                ID2D1Factory,
+            },
+            DirectWrite::{
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWriteCreateFactory, IDWriteFactory,
+            },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -652,13 +670,76 @@ unsafe fn paint(hwnd: HWND) {
                     },
                 );
                 let text: Vec<u16> = word.encode_utf16().collect();
-                let _ = TextOutW(hdc, left + PAD_X, top, &text);
+                if engine::emoji::is_emoji(word) {
+                    let cell = RECT {
+                        left,
+                        top: INSET,
+                        right,
+                        bottom: rect.bottom - INSET,
+                    };
+                    // GDI draws emoji in one colour; DirectWrite draws the system's colour emoji.
+                    if draw_emoji(hdc, &text, cell, shown.strip.text_size).is_err() {
+                        let _ = TextOutW(hdc, left + PAD_X, top, &text);
+                    }
+                } else {
+                    let _ = TextOutW(hdc, left + PAD_X, top, &text);
+                }
                 SelectObject(hdc, old);
                 let _ = DeleteObject(font.into());
                 left = right;
             }
         }
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+/// Draws an emoji centred in `cell` in colour, like the rest of Windows shows it.
+unsafe fn draw_emoji(hdc: HDC, text: &[u16], cell: RECT, size: u32) -> windows::core::Result<()> {
+    unsafe {
+        let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            // 96 dpi: one unit is one pixel, like the GDI text around it.
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let target = factory.CreateDCRenderTarget(&props)?;
+        target.BindDC(hdc, &cell)?;
+        let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let format = write.CreateTextFormat(
+            w!("Segoe UI Emoji"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size as f32,
+            w!(""),
+        )?;
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        let brush = target.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
+        let area = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: (cell.right - cell.left) as f32,
+            bottom: (cell.bottom - cell.top) as f32,
+        };
+        target.BeginDraw();
+        target.DrawText(
+            text,
+            &format,
+            &area,
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+        target.EndDraw(None, None)
     }
 }
 
