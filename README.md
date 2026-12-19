@@ -33,7 +33,7 @@ word, or the rest of the one you are typing. <kbd>Tab</kbd> takes it.
 | :-- | :-- |
 | **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings. |
 | **Autocorrect** | Fixes clear slips when you finish a word. <kbd>Backspace</kbd> right after takes it back, and the word is yours from then on. |
-| **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the` and `could of` are fixed. |
+| **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the`, `could of`, `their going`, `to much` and `they was` are fixed. |
 | **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
 | **English first, Hinglish and Banglish too** | English always ranks first. Hindi and Bengali written in English letters are known words, suggested after English, never "corrected". Each can be switched off. |
 | **Shortcuts** | Type `;email` and a space to insert your address. |

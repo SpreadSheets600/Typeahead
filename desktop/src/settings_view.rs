@@ -569,7 +569,7 @@ impl Editor {
         let grammar = self.row(
             theme,
             "Fix common grammar slips",
-            "a apple, your welcome, its not, the the, could of. In other apps.",
+            "a apple, your welcome, its not, the the, could of, their going, to much, they was. In other apps.",
             self.switch(
                 theme,
                 "grammar",

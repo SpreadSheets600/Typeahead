@@ -2,17 +2,22 @@ use crate::predict::typed_prefix;
 
 const YOURE: &[&str] = &[
     "welcome", "going", "doing", "being", "not", "so", "very", "right", "wrong", "gonna",
-    "getting", "coming", "always",
+    "getting", "coming", "always", "a", "an", "the",
 ];
 
 const ITS: &[&str] = &[
-    "a", "the", "not", "been", "going", "very", "so", "just", "also", "okay", "ok", "fine", "true",
-    "been",
+    "a", "an", "the", "not", "been", "going", "very", "so", "just", "also", "okay", "ok", "fine",
+    "true", "about", "all", "my", "our", "what", "because", "never", "really", "too", "now",
 ];
+
+const THEYRE: &[&str] = &["going", "gonna", "coming", "getting", "doing"];
+const THERE_BE: &[&str] = &["is", "are", "was", "were"];
+const PLURAL_SUBJECTS: &[&str] = &["we", "they", "you"];
+const SINGULAR_SUBJECTS: &[&str] = &["he", "she", "it"];
 
 const NOT_DOUBLED: &[&str] = &[
     "the", "a", "an", "to", "of", "and", "in", "is", "it", "for", "on", "at", "my", "with", "but",
-    "or", "so", "be",
+    "or", "so", "be", "was", "are", "as", "by", "from", "you", "we", "they", "this", "if",
 ];
 const COMPARATIVES: &[&str] = &[
     "more", "less", "better", "worse", "rather", "bigger", "smaller", "faster", "larger",
@@ -78,6 +83,22 @@ fn pair_fix(prev: &str, word: &str) -> Option<String> {
         _ if p == w && NOT_DOUBLED.contains(&w.as_str()) => Some(prev.to_string()),
         _ if w == "of" && MODALS.contains(&p.as_str()) => Some(text(&p, "have")),
         _ if w == "then" && COMPARATIVES.contains(&p.as_str()) => Some(text(&p, "than")),
+        "there" | "their" if THEYRE.contains(&w.as_str()) => Some(text("they're", word)),
+        "their" if THERE_BE.contains(&w.as_str()) => Some(text("there", word)),
+        "to" if w == "much" || w == "many" => Some(text("too", word)),
+        "suppose" if w == "to" => Some(text("supposed", word)),
+        _ if PLURAL_SUBJECTS.contains(&p.as_str()) => {
+            let verb = match w.as_str() {
+                "was" => "were",
+                "is" => "are",
+                "has" => "have",
+                _ => return None,
+            };
+            Some(text(&p, verb))
+        }
+        _ if SINGULAR_SUBJECTS.contains(&p.as_str()) && w == "don't" => {
+            Some(text(&p, "doesn't"))
+        }
         _ => None,
     }
 }
@@ -136,4 +157,39 @@ pub fn fix(before: &str, grammar: bool, capitalise_starts: bool, fresh: bool) ->
         start,
         text: capitalise(word),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixed(before: &str) -> Option<String> {
+        fix(before, true, false, false).map(|f| format!("{}{}", &before[..f.start], f.text))
+    }
+
+    #[test]
+    fn fixes_confusables_and_agreement() {
+        let cases = [
+            ("their going", "they're going"),
+            ("their are", "there are"),
+            ("to much", "too much"),
+            ("suppose to", "supposed to"),
+            ("they was", "they were"),
+            ("You is", "You are"),
+            ("she don't", "she doesn't"),
+            ("your the", "you're the"),
+            ("its about", "it's about"),
+            ("was was", "was"),
+        ];
+        for (typed, want) in cases {
+            assert_eq!(fixed(typed).as_deref(), Some(want), "{typed}");
+        }
+    }
+
+    #[test]
+    fn leaves_valid_text_alone() {
+        for typed in ["they were", "he don", "we are", "to be", "their car", "should he have"] {
+            assert_eq!(fixed(typed), None, "{typed}");
+        }
+    }
 }
