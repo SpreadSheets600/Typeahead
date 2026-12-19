@@ -53,6 +53,7 @@ pub struct Typing {
     dictionary: Dictionary,
     corrections: Corrections,
     watches: Vec<Watch>,
+    previous: Option<(usize, String)>,
     undo: Option<Undo>,
     declined: HashSet<String>,
     fresh: bool,
@@ -81,6 +82,7 @@ impl Typing {
             dictionary,
             corrections,
             watches: Vec::new(),
+            previous: None,
             undo: None,
             declined: HashSet::new(),
             fresh: false,
@@ -135,6 +137,7 @@ impl Typing {
     pub fn autocorrect(&mut self, settings: &Settings) -> Option<Fix> {
         let finished = self.finished_word();
         let fix = self.fix_word(settings);
+        self.previous = finished.clone();
         if let Some((word, start)) = finished {
             self.track(word, start, fix.is_none(), settings);
         }
@@ -223,6 +226,12 @@ impl Typing {
         {
             return None;
         }
+        if settings.autocorrect
+            && !slip_only
+            && let Some(fix) = self.shift_fix(before, start, word, sep)
+        {
+            return Some(fix);
+        }
         let learned = (settings.autocorrect && settings.learn_fixes)
             .then(|| {
                 self.corrections
@@ -275,12 +284,41 @@ impl Typing {
         Some(Fix { erase, text })
     }
 
+    /// "focusm ore" -> "focus more": the previous word, as typed, lent its last letter to this one.
+    fn shift_fix(&mut self, before: &str, start: usize, word: &str, sep: char) -> Option<Fix> {
+        let (prev_start, raw) = self.previous.clone()?;
+        let between = before.get(prev_start..start)?;
+        let gap = between.trim_end();
+        let adjacent = between.ends_with(' ')
+            && !gap.contains(char::is_whitespace)
+            && distance(&gap.to_lowercase(), &raw.to_lowercase()) <= 2;
+        if !adjacent {
+            return None;
+        }
+        let fixed = self.speller.shift(&raw, word)?;
+        let original = before[prev_start..].to_string();
+        let erase = original.chars().count() + 1;
+        self.line.truncate(prev_start);
+        self.line.push_str(&fixed);
+        self.line.push(sep);
+        let text = format!("{fixed}{sep}");
+        self.undo = Some(Undo {
+            original,
+            fixed,
+            taught: None,
+            learned: None,
+        });
+        Some(Fix { erase, text })
+    }
+
     fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
         let slip = self.speller.slip(word);
         if settings.behaviour == Behaviour::Careful {
             return slip;
         }
-        slip.or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
+        slip.or_else(|| self.speller.swap(word))
+            .or_else(|| self.speller.split(word))
+            .or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
             .or_else(|| self.speller.correct_confident(word))
             .or_else(|| {
                 (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
@@ -375,6 +413,7 @@ impl Typing {
         self.choices.clear();
         self.line.clear();
         self.watches.clear();
+        self.previous = None;
         self.fresh = false;
     }
 
@@ -386,13 +425,32 @@ impl Typing {
                 self.model.record_choice(&offered, &chosen);
             }
             if !self.line.trim().is_empty() {
-                self.model.learn(&self.line);
+                self.model.learn(&self.without_typos());
                 self.refresh_vocabulary();
             }
         }
         self.shown = None;
         self.line.clear();
+        self.previous = None;
         self.fresh = true;
+    }
+
+    /// A typo that was not fixed must not become a known word, or it is never fixed again.
+    fn without_typos(&self) -> String {
+        self.line
+            .split(' ')
+            .map(|token| {
+                let word = token.trim_end_matches(|c: char| !c.is_alphanumeric());
+                let fixed = (!self.dictionary.contains(word))
+                    .then(|| self.speller.swap(word).or_else(|| self.speller.split(word)))
+                    .flatten();
+                match fixed {
+                    Some(fixed) => format!("{fixed}{}", &token[word.len()..]),
+                    None => token.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -623,5 +681,40 @@ mod tests {
         typing.autocorrect(&settings).unwrap();
         typing.backspace().unwrap();
         assert!(typing.dictionary.contains("importnat"));
+    }
+
+    #[test]
+    fn fixes_swapped_letters_and_short_slips() {
+        let (settings, mut typing) = (Settings::default(), typing("swap"));
+        assert_eq!(
+            type_text(&mut typing, &settings, "laern ").unwrap().text,
+            "learn "
+        );
+        assert_eq!(
+            type_text(&mut typing, &settings, "ot ").unwrap().text,
+            "to "
+        );
+    }
+
+    #[test]
+    fn splits_glued_words_and_moves_a_stray_letter() {
+        let (settings, mut typing) = (Settings::default(), typing("glue"));
+        assert_eq!(
+            type_text(&mut typing, &settings, "thanksfor ")
+                .unwrap()
+                .text,
+            "thanks for "
+        );
+        let mut typing = self::typing("shift");
+        let fix = type_text(&mut typing, &settings, "focusm ore ").unwrap();
+        assert_eq!(fix.text, "focus more ");
+        assert_eq!(fix.erase, "focus ore ".len());
+    }
+
+    #[test]
+    fn does_not_learn_a_typo_it_could_fix() {
+        let mut typing = typing("nolearn");
+        typing.line = "i like to laern".into();
+        assert_eq!(typing.without_typos(), "i like to learn");
     }
 }
