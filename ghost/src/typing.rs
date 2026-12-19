@@ -53,7 +53,7 @@ pub struct Typing {
     dictionary: Dictionary,
     corrections: Corrections,
     watches: Vec<Watch>,
-    previous: Option<(usize, String)>,
+    previous: Option<(String, usize)>,
     undo: Option<Undo>,
     declined: HashSet<String>,
     fresh: bool,
@@ -228,7 +228,7 @@ impl Typing {
         }
         if settings.autocorrect
             && !slip_only
-            && let Some(fix) = self.shift_fix(before, start, word, sep)
+            && let Some(fix) = self.shift_fix(&before.to_string(), start, &word.to_string(), sep)
         {
             return Some(fix);
         }
@@ -286,7 +286,7 @@ impl Typing {
 
     /// "focusm ore" -> "focus more": the previous word, as typed, lent its last letter to this one.
     fn shift_fix(&mut self, before: &str, start: usize, word: &str, sep: char) -> Option<Fix> {
-        let (prev_start, raw) = self.previous.clone()?;
+        let (raw, prev_start) = self.previous.clone()?;
         let between = before.get(prev_start..start)?;
         let gap = between.trim_end();
         let adjacent = between.ends_with(' ')
