@@ -295,11 +295,14 @@ impl Typing {
         sep: char,
         settings: &Settings,
     ) -> Option<String> {
-        let romanized = engine::lang::is_romanized(word) && !self.corrector.knows(word);
-        if romanized && settings.allows(word) {
-            return None;
-        }
-        let margin = settings.behaviour.fix_margin();
+        // Hindi or Bengali in English letters needs the same extra evidence as a real English word.
+        let romanized = engine::lang::is_romanized(word) && settings.allows(word);
+        let margin = settings.behaviour.fix_margin()
+            + if romanized {
+                self.corrector.channel.real_word
+            } else {
+                0.0
+            };
         self.corrector
             .correct(&self.lm, left, word, &sep.to_string(), margin)
     }
@@ -662,8 +665,10 @@ mod tests {
     fn fixes_slips_before_a_period_or_bracket_but_not_i() {
         let (settings, mut typing) = (Settings::default(), typing("closers"));
         assert_eq!(
-            type_text(&mut typing, &settings, "ok teh.").unwrap().text,
-            "the."
+            type_text(&mut typing, &settings, "see you tomorow.")
+                .unwrap()
+                .text,
+            "tomorrow."
         );
         assert!(type_text(&mut typing, &settings, " (i.").is_none());
         assert!(type_text(&mut typing, &settings, " github.").is_none());

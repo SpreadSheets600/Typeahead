@@ -269,9 +269,27 @@ impl Corrector {
             self.candidates(&lower, limit)
                 .into_iter()
                 .take(pool)
-                .map(|(w, cost)| (w, cost + extra)),
+                .map(|(w, cost)| {
+                    let cost = cost + extra + self.name_cost(typed, &w);
+                    (w, cost)
+                }),
         );
         out
+    }
+
+    /// Turning a lowercase word into a name ("laern" -> "Karen") needs the same extra evidence as
+    /// changing a real word: a name is rarely what a slip was meant to be.
+    fn name_cost(&self, typed: &str, lower: &str) -> f32 {
+        let name = lower.split(' ').any(|w| {
+            self.words
+                .get(w)
+                .is_some_and(|e| e.written.starts_with(char::is_uppercase))
+        });
+        if name && !typed.starts_with(char::is_uppercase) {
+            self.channel.real_word
+        } else {
+            0.0
+        }
     }
 
     fn score(&self, context: &crate::charlm::Context, text: &str, cost: f32) -> f32 {
@@ -369,7 +387,10 @@ impl Corrector {
                     .into_iter()
                     .take(PAIR_POOL)
                     .filter(|(w, _)| w.chars().count() + 1 >= length)
-                    .map(|(w, cost)| (w, cost + self.channel.space)),
+                    .map(|(w, cost)| {
+                        let cost = cost + self.channel.space + self.name_cost(first, &w);
+                        (w, cost)
+                    }),
             );
         }
 
