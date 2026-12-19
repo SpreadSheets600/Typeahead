@@ -473,6 +473,18 @@ impl Editor {
                 cx,
             ),
         );
+        let complete = self.row(
+            theme,
+            "Complete words",
+            "Offer the rest of the word you are typing, and the next word. Spelling fixes are offered either way.",
+            self.switch(
+                theme,
+                "complete",
+                self.core.complete,
+                |e| e.core.complete = !e.core.complete,
+                cx,
+            ),
+        );
         let letters = self.row(
             theme,
             "Letters before completing",
@@ -534,6 +546,7 @@ impl Editor {
             .flex()
             .flex_col()
             .child(style)
+            .child(complete)
             .child(letters)
             .child(next)
             .child(hinglish)

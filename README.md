@@ -31,7 +31,7 @@ word, or the rest of the one you are typing. <kbd>Tab</kbd> takes it.
 
 | Feature | What it does |
 | :-- | :-- |
-| **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings. |
+| **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen, offering spelling fixes. Word completion is off by default; turn it on in Settings. |
 | **Autocorrect** | Fixes clear slips when you finish a word. <kbd>Backspace</kbd> right after takes it back, and the word is yours from then on. |
 | **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the`, `could of`, `their going`, `to much` and `they was` are fixed. |
 | **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
@@ -70,7 +70,7 @@ Settings has a sidebar of pages:
 | Page | What you can change |
 | :-- | :-- |
 | **Suggestions** | The strip on or off; how many suggestions; text size; strip position (above, below or bottom). |
-| **Prediction** | _Behaviour_ (**Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions. |
+| **Prediction** | _Behaviour_ (**Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), Hinglish and Banglish on or off, word completion (off by default), letters before completing, next-word suggestions. |
 | **Autocorrect** | Typos, capitals, grammar. |
 | **Learning** | Learn on or off, programs to leave alone, import notes, your words, clear everything. |
 | **Shortcuts** | Your text shortcuts. |
