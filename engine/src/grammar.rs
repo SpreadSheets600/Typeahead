@@ -177,7 +177,7 @@ mod tests {
             ("they was", "they were"),
             ("You is", "You are"),
             ("she don't", "she doesn't"),
-            ("your a", "you're a"),
+            ("your the", "you're the"),
             ("its about", "it's about"),
             ("was was", "was"),
         ];
