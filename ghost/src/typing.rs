@@ -419,6 +419,9 @@ impl Typing {
     }
 
     fn offers(&self, settings: &Settings) -> Vec<Offer> {
+        if !settings.suggest {
+            return Vec::new();
+        }
         if settings.emoji
             && let Some((at, query)) = emoji::trigger(&self.line)
             && query
