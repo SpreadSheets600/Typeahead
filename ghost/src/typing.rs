@@ -137,8 +137,8 @@ impl Typing {
     pub fn autocorrect(&mut self, settings: &Settings) -> Option<Fix> {
         let finished = self.finished_word();
         let fix = self.fix_word(settings);
-        self.previous = finished.clone();
         if let Some((word, start)) = finished {
+            self.previous = Some((word.clone(), start));
             self.track(word, start, fix.is_none(), settings);
         }
         fix
