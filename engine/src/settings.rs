@@ -22,6 +22,15 @@ pub enum StripPlace {
 }
 
 impl Behaviour {
+    /// How much better, in nats, a spelling fix must explain the text than what was typed.
+    pub fn fix_margin(self) -> f32 {
+        match self {
+            Behaviour::Careful => 5.0,
+            Behaviour::Balanced => 2.5,
+            Behaviour::Eager => 1.0,
+        }
+    }
+
     pub fn next_word_confidence(self) -> f64 {
         match self {
             Behaviour::Careful => 0.4,

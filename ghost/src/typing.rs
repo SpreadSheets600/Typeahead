@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 
 use engine::{
-    Model, Speller,
+    Model,
     charlm::CharLm,
+    correct::Corrector,
     corrections::Corrections,
     dictionary::Dictionary,
     emoji, grammar,
     predict::{self, typed_prefix},
-    settings::{Behaviour, Settings},
+    settings::Settings,
     spell::{distance, match_case},
 };
 
@@ -49,10 +50,11 @@ struct Choice {
 pub struct Typing {
     model: Model,
     lm: CharLm,
-    speller: Speller,
+    corrector: Corrector,
     dictionary: Dictionary,
     corrections: Corrections,
     watches: Vec<Watch>,
+    previous: Option<(String, usize)>,
     undo: Option<Undo>,
     declined: HashSet<String>,
     fresh: bool,
@@ -75,12 +77,13 @@ impl Typing {
         }
 
         Self {
-            speller: Speller::new(model.vocab()),
+            corrector: Corrector::bundled(),
             model,
             lm: CharLm::bundled(),
             dictionary,
             corrections,
             watches: Vec::new(),
+            previous: None,
             undo: None,
             declined: HashSet::new(),
             fresh: false,
@@ -134,11 +137,19 @@ impl Typing {
 
     pub fn autocorrect(&mut self, settings: &Settings) -> Option<Fix> {
         let finished = self.finished_word();
-        let fix = self.fix_word(settings);
+        let previous = finished.as_ref().and_then(|_| self.previous.take());
+        let paired = previous.and_then(|p| self.fix_pair(settings, p));
+        let fix = match paired {
+            Some(_) => None,
+            None => self.fix_word(settings),
+        };
         if let Some((word, start)) = finished {
-            self.track(word, start, fix.is_none(), settings);
+            if paired.is_none() {
+                self.previous = Some((word.clone(), start));
+            }
+            self.track(word, start, fix.is_none() && paired.is_none(), settings);
         }
-        fix
+        paired.or(fix)
     }
 
     fn finished_word(&self) -> Option<(String, usize)> {
@@ -168,7 +179,7 @@ impl Typing {
             && settings.learn_fixes
             && self.is_manual_fix(&old, &word)
         {
-            let real_word = self.speller.knows(&old);
+            let real_word = self.corrector.knows(&old);
             if let Err(e) = self.corrections.learn(&old, &word, real_word) {
                 eprintln!("could not save the corrections: {e}");
             }
@@ -194,7 +205,7 @@ impl Typing {
             && plain(&old)
             && plain(&new)
             && (1..=near).contains(&apart)
-            && self.speller.knows(&new)
+            && self.corrector.knows(&new)
     }
 
     fn fix_word(&mut self, settings: &Settings) -> Option<Fix> {
@@ -219,7 +230,9 @@ impl Typing {
         if slip_only
             && (!settings.autocorrect
                 || word.eq_ignore_ascii_case("i")
-                || self.speller.slip(word).is_none())
+                || self
+                    .spelling_fix(word, &before[..start], sep, settings)
+                    .is_none())
         {
             return None;
         }
@@ -230,8 +243,8 @@ impl Typing {
                     .map(|meant| match_case(word, meant))
             })
             .flatten();
-        if learned.is_none() && self.dictionary.contains(word) && self.speller.slip(word).is_none()
-        {
+        let case_fix = self.corrector.case_fix(word);
+        if learned.is_none() && self.dictionary.contains(word) && case_fix.is_none() {
             return None;
         }
 
@@ -239,7 +252,7 @@ impl Typing {
         let spelled = learned.clone().or_else(|| {
             settings
                 .autocorrect
-                .then(|| self.spelling_fix(word, left, settings))
+                .then(|| self.spelling_fix(word, left, sep, settings))
                 .flatten()
         });
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
@@ -257,7 +270,7 @@ impl Typing {
         }
 
         let erase = original.chars().count() + 1;
-        let taught = (spelled.is_some() && learned.is_none() && self.speller.slip(word).is_none())
+        let taught = (spelled.is_some() && learned.is_none() && case_fix.is_none())
             .then(|| word.to_string());
         let learned = learned.map(|_| word.to_string());
 
@@ -275,19 +288,70 @@ impl Typing {
         Some(Fix { erase, text })
     }
 
-    fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
-        let slip = self.speller.slip(word);
-        if settings.behaviour == Behaviour::Careful {
-            return slip;
+    fn spelling_fix(
+        &self,
+        word: &str,
+        left: &str,
+        sep: char,
+        settings: &Settings,
+    ) -> Option<String> {
+        if engine::lang::is_romanized(word) && settings.allows(word) {
+            return None;
         }
-        slip.or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
-            .or_else(|| self.speller.correct_confident(word))
-            .or_else(|| {
-                (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
-                    .then(|| self.speller.correct(word))
-                    .flatten()
-            })
-            .filter(|fixed| settings.allows(fixed) && !engine::lang::is_rare(fixed))
+        let margin = settings.behaviour.fix_margin();
+        self.corrector
+            .correct(&self.lm, left, word, &sep.to_string(), margin)
+    }
+
+    /// Once a word is finished, looks at it together with the one before: "focusm ore", "den cet".
+    fn fix_pair(
+        &mut self,
+        settings: &Settings,
+        (first, first_start): (String, usize),
+    ) -> Option<Fix> {
+        let sep = self
+            .line
+            .chars()
+            .last()
+            .filter(|c| SEPARATORS.contains(*c))?;
+        let before = &self.line[..self.line.len() - sep.len_utf8()];
+        let word = typed_prefix(before);
+        let start = before.len() - word.len();
+        let between = before.get(first_start..start)?;
+        let shown = between.strip_suffix(' ')?;
+        let adjacent = !shown.is_empty()
+            && !shown.contains(char::is_whitespace)
+            && distance(&shown.to_lowercase(), &first.to_lowercase()) <= 2;
+        if !settings.autocorrect || word.is_empty() || !adjacent || self.dictionary.contains(word) {
+            return None;
+        }
+        let left = &before[..first_start];
+        let margin = settings.behaviour.fix_margin();
+        let fixed = self.corrector.correct_pair(
+            &self.lm,
+            left,
+            (&first, shown),
+            word,
+            &sep.to_string(),
+            margin,
+        )?;
+        let original = before[first_start..].to_string();
+        Some(self.replace_from(first_start, fixed, original, sep))
+    }
+
+    fn replace_from(&mut self, cut: usize, fixed: String, original: String, sep: char) -> Fix {
+        let erase = original.chars().count() + 1;
+        self.line.truncate(cut);
+        self.line.push_str(&fixed);
+        self.line.push(sep);
+        let text = format!("{fixed}{sep}");
+        self.undo = Some(Undo {
+            original,
+            fixed,
+            taught: None,
+            learned: None,
+        });
+        Fix { erase, text }
     }
 
     pub fn backspace(&mut self) -> Option<Fix> {
@@ -359,14 +423,9 @@ impl Typing {
                     eprintln!("could not save the dictionary: {e}");
                 }
                 self.model.learn(&word);
-                self.refresh_vocabulary();
             }
             _ => {}
         }
-    }
-
-    pub fn refresh_vocabulary(&mut self) {
-        self.speller = Speller::new(self.model.vocab());
     }
 
     pub fn reset(&mut self) {
@@ -375,6 +434,7 @@ impl Typing {
         self.choices.clear();
         self.line.clear();
         self.watches.clear();
+        self.previous = None;
         self.fresh = false;
     }
 
@@ -387,11 +447,11 @@ impl Typing {
             }
             if !self.line.trim().is_empty() {
                 self.model.learn(&self.line);
-                self.refresh_vocabulary();
             }
         }
         self.shown = None;
         self.line.clear();
+        self.previous = None;
         self.fresh = true;
     }
 
@@ -466,7 +526,7 @@ impl Typing {
         let misspelt = completions.is_empty()
             && prefix.chars().count() >= predict::MIN_OFFER_LEN
             && !self.dictionary.contains(prefix)
-            && !self.speller.knows(prefix);
+            && !self.corrector.knows(prefix);
         let mut offers = if misspelt {
             self.spelling_offers(prefix, settings.suggestions)
         } else {
@@ -491,10 +551,10 @@ impl Typing {
     fn spelling_offers(&self, word: &str, n: usize) -> Vec<Offer> {
         let left = &self.line[..self.line.len() - word.len()];
         let capital = word.chars().next().is_some_and(char::is_uppercase);
-        predict::ranked_spellings(&self.speller, &self.lm, word, left, 2, 8)
+        self.corrector
+            .suggest(&self.lm, left, word, n)
             .into_iter()
-            .take(n)
-            .map(|(text, _)| Offer {
+            .map(|text| Offer {
                 text: if capital { capitalise(&text) } else { text },
                 replaces: word.chars().count(),
             })
@@ -618,8 +678,6 @@ mod tests {
     #[test]
     fn keeps_a_word_only_after_it_is_undone_twice() {
         let (settings, mut typing) = (Settings::default(), typing("twice"));
-        typing.model.learn("important important important");
-        typing.refresh_vocabulary();
         type_text(&mut typing, &settings, "importnat ").unwrap();
         typing.backspace().unwrap();
         assert!(!typing.dictionary.contains("importnat"));
@@ -627,5 +685,55 @@ mod tests {
         typing.autocorrect(&settings).unwrap();
         typing.backspace().unwrap();
         assert!(typing.dictionary.contains("importnat"));
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_lowercase).collect()
+    }
+
+    fn common(a: &[String], b: &[String]) -> usize {
+        let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
+        for i in 1..=a.len() {
+            for j in 1..=b.len() {
+                d[i][j] = if a[i - 1] == b[j - 1] {
+                    d[i - 1][j - 1] + 1
+                } else {
+                    d[i - 1][j].max(d[i][j - 1])
+                };
+            }
+        }
+        d[a.len()][b.len()]
+    }
+
+    /// Types real sentences with real slips and counts, word by word, what comes out right.
+    #[test]
+    fn spelling_eval() {
+        let settings = Settings::default();
+        let (mut before, mut after, mut total, mut broken) = (0, 0, 0, 0);
+        let mut report = String::new();
+        for line in include_str!("../tests/typos.tsv").lines() {
+            let (typed, meant) = line.split_once('\t').unwrap();
+            let mut typing = typing("eval");
+            type_text(&mut typing, &settings, &format!("{typed} "));
+            let (got, want, raw) = (words(&typing.line), words(meant), words(typed));
+            let right = common(&got, &want);
+            before += common(&raw, &want);
+            after += right;
+            total += want.len();
+            if typed == meant {
+                broken += want.len() - right;
+            }
+            if right < want.len() {
+                report.push_str(&format!("  {}\n", typing.line.trim_end()));
+            }
+        }
+        let summary = format!(
+            "words right: {before}/{total} as typed, {after}/{total} after fixes; clean words broken: {broken}\n{report}"
+        );
+        eprintln!("{summary}");
+        assert!(
+            after > before && broken == 0 && std::env::var("SHOW_EVAL").is_ok(),
+            "{summary}"
+        );
     }
 }
