@@ -16,6 +16,8 @@ const MAX_COST: f32 = 7.0;
 const MAX_COST_KNOWN: f32 = 2.5;
 /// How many candidates, best first by frequency and cost, the character model scores.
 const POOL: usize = 10;
+/// How many readings of each word go into the two-word check, which scores every combination.
+const PAIR_POOL: usize = 4;
 
 /// Costs, in nats, of each way a finger goes wrong. Lower means more common.
 pub struct Channel {
@@ -28,8 +30,11 @@ pub struct Channel {
     pub missed_mark: f32,
     pub swapped: f32,
     pub space: f32,
-    /// Extra evidence needed to replace a typed word that is itself a word.
+    /// Extra evidence needed to replace a typed word that is itself a word, or a capitalised one.
     pub real_word: f32,
+    /// How much the character model's view counts against the cost of the slips. The model favours
+    /// short, common words, so at full weight it would rather drop letters than keep the right word.
+    pub lm_weight: f32,
 }
 
 impl Default for Channel {
@@ -45,6 +50,7 @@ impl Default for Channel {
             swapped: 1.5,
             space: 1.5,
             real_word: 3.0,
+            lm_weight: 0.6,
         }
     }
 }
@@ -243,6 +249,35 @@ impl Corrector {
         out
     }
 
+    fn plain(word: &str) -> bool {
+        word.chars().all(|c| c.is_alphabetic() || c == '\'')
+            && word.chars().skip(1).all(|c| !c.is_uppercase())
+    }
+
+    /// What `typed` may have been meant as, each with its cost; the typed word itself comes first at
+    /// no cost. Changing a known or capitalised word costs extra, and only cheap slips are tried.
+    fn readings(&self, typed: &str, pool: usize) -> Vec<(String, f32)> {
+        let lower = typed.to_lowercase();
+        let guarded = self.words.contains_key(&lower) || typed.starts_with(char::is_uppercase);
+        let (limit, extra) = if guarded {
+            (MAX_COST_KNOWN, self.channel.real_word)
+        } else {
+            (MAX_COST, 0.0)
+        };
+        let mut out = vec![(lower.clone(), 0.0)];
+        out.extend(
+            self.candidates(&lower, limit)
+                .into_iter()
+                .take(pool)
+                .map(|(w, cost)| (w, cost + extra)),
+        );
+        out
+    }
+
+    fn score(&self, context: &crate::charlm::Context, text: &str, cost: f32) -> f32 {
+        self.channel.lm_weight * context.score(text) - cost
+    }
+
     /// The fix for the word just finished, if one reading clearly beats what was typed.
     /// `left` is the text before the word and `after` what follows it (at least the separator).
     pub fn correct(
@@ -253,32 +288,28 @@ impl Corrector {
         after: &str,
         margin: f32,
     ) -> Option<String> {
-        let lower = typed.to_lowercase();
-        let plain = typed.chars().all(|c| c.is_alphabetic() || c == '\'')
-            && typed.chars().skip(1).all(|c| !c.is_uppercase());
-        if !plain {
+        if !Self::plain(typed) {
             return None;
         }
+        let lower = typed.to_lowercase();
         if !typed.starts_with(char::is_uppercase)
             && let Some(fixed) = self.case_fix(&lower)
         {
             return Some(fixed);
         }
-        let known = self.words.contains_key(&lower);
-        let limit = if known { MAX_COST_KNOWN } else { MAX_COST };
         let context = lm.context(left);
-        let as_typed = context.score(&format!("{typed}{after}"));
-        let extra = if known { self.channel.real_word } else { 0.0 };
+        let as_typed = self.score(&context, &format!("{typed}{after}"), 0.0);
         let (best, score) = self
-            .candidates(&lower, limit)
+            .readings(typed, POOL)
             .into_iter()
+            .skip(1)
             .map(|(w, cost)| {
                 let text = self.written(typed, &w);
-                let score = context.score(&format!("{text}{after}")) - cost;
+                let score = self.score(&context, &format!("{text}{after}"), cost);
                 (text, score)
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (score - as_typed >= margin + extra).then_some(best)
+        (score - as_typed >= margin).then_some(best)
     }
 
     /// The likeliest spellings of a word that is not known, best first, for the strip.
@@ -289,7 +320,7 @@ impl Corrector {
             .into_iter()
             .map(|(w, cost)| {
                 let text = self.written(typed, &w);
-                let score = context.score(&format!("{text} ")) - cost;
+                let score = self.score(&context, &format!("{text} "), cost);
                 (text, score)
             })
             .collect();
@@ -298,7 +329,7 @@ impl Corrector {
     }
 
     /// Fixes across two words once the second is finished: a space in the wrong place ("focusm ore"),
-    /// a word split in two ("den cet"), or a first word that only the next one shows is wrong.
+    /// a word split in two ("den cet"), or a word that only its neighbour shows is wrong.
     /// `first` is the first word as typed and `shown` as it stands now; returns the new text for both.
     pub fn correct_pair(
         &self,
@@ -309,59 +340,60 @@ impl Corrector {
         after: &str,
         margin: f32,
     ) -> Option<String> {
-        let plain = |w: &str| {
-            w.chars().all(|c| c.is_alphabetic() || c == '\'')
-                && w.chars().skip(1).all(|c| !c.is_uppercase())
-        };
-        if !plain(first) || !plain(second) {
+        if !Self::plain(first) || !Self::plain(second) {
             return None;
         }
-        let (first_lower, second_lower) = (first.to_lowercase(), second.to_lowercase());
-        let raw: Vec<char> = format!("{first_lower} {second_lower}").chars().collect();
-        let cost_of = |text: &str| {
-            let chars: Vec<char> = text.to_lowercase().chars().collect();
-            self.cost(&raw, &chars, MAX_COST + self.channel.space)
-        };
-
-        let joined = format!("{first_lower}{second_lower}");
-        let mut readings: Vec<(String, f32)> = self
-            .candidates(&joined, MAX_COST)
-            .into_iter()
-            .map(|(w, cost)| (w, cost + self.channel.space))
+        let firsts = self.readings(first, PAIR_POOL);
+        let seconds = self.readings(second, PAIR_POOL);
+        let mut readings: Vec<(String, f32)> = firsts
+            .iter()
+            .flat_map(|(a, ca)| {
+                seconds
+                    .iter()
+                    .map(move |(b, cb)| (format!("{a} {b}"), ca + cb))
+            })
             .collect();
-        if self.words.contains_key(&joined) {
-            readings.push((joined, self.channel.space));
-        }
-        let first_known = self.words.contains_key(&first_lower);
-        let first_limit = if first_known {
-            MAX_COST_KNOWN
-        } else {
-            MAX_COST
-        };
-        let extra = if first_known {
-            self.channel.real_word
-        } else {
-            0.0
-        };
-        readings.extend(
-            self.candidates(&first_lower, first_limit)
-                .into_iter()
-                .filter(|(w, _)| !w.contains(' '))
-                .map(|(w, cost)| (format!("{w} {second_lower}"), cost + extra)),
-        );
 
+        // Moving or dropping the space is only worth trying when it leaves no word unknown.
+        let (first_lower, second_lower) = (&firsts[0].0, &seconds[0].0);
+        let unknown =
+            !self.words.contains_key(first_lower) || !self.words.contains_key(second_lower);
+        if unknown {
+            let joined = format!("{first_lower}{second_lower}");
+            let length = joined.chars().count();
+            if self.words.contains_key(&joined) {
+                readings.push((joined.clone(), self.channel.space));
+            }
+            readings.extend(
+                self.candidates(&joined, MAX_COST)
+                    .into_iter()
+                    .take(PAIR_POOL)
+                    .filter(|(w, _)| w.chars().count() + 1 >= length)
+                    .map(|(w, cost)| (w, cost + self.channel.space)),
+            );
+        }
+
+        let raw: Vec<char> = format!("{first_lower} {second_lower}").chars().collect();
+        let shown_cost = self.cost(
+            &raw,
+            &format!("{} {second_lower}", shown.to_lowercase())
+                .chars()
+                .collect::<Vec<_>>(),
+            f32::MAX,
+        );
         let current = format!("{shown} {second}");
         let context = lm.context(left);
-        let current_score = context.score(&format!("{current}{after}")) - cost_of(&current);
+        let current_score = self.score(&context, &format!("{current}{after}"), shown_cost);
         let (best, score) = readings
             .into_iter()
             .map(|(w, cost)| {
                 let text = self.written(first, &w);
-                let score = context.score(&format!("{text}{after}")) - cost;
+                let score = self.score(&context, &format!("{text}{after}"), cost);
                 (text, score)
             })
+            .filter(|(text, _)| *text != current && *text != format!("{first} {second}"))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (best != current && score - current_score >= margin).then_some(best)
+        (score - current_score >= margin).then_some(best)
     }
 }
 

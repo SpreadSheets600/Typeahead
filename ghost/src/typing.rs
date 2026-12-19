@@ -295,7 +295,8 @@ impl Typing {
         sep: char,
         settings: &Settings,
     ) -> Option<String> {
-        if engine::lang::is_romanized(word) && settings.allows(word) {
+        let romanized = engine::lang::is_romanized(word) && !self.corrector.knows(word);
+        if romanized && settings.allows(word) {
             return None;
         }
         let margin = settings.behaviour.fix_margin();
