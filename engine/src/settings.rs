@@ -36,6 +36,8 @@ impl Behaviour {
 pub struct Settings {
     pub enabled: bool,
 
+    pub suggest: bool,
+
     pub show_strip: bool,
 
     pub emoji: bool,
@@ -79,6 +81,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
+            suggest: true,
             show_strip: true,
             emoji: true,
             in_fullscreen: false,

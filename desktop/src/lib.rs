@@ -144,7 +144,7 @@ impl Editor {
     }
 
     fn accept(&mut self, n: usize, cx: &mut Context<Self>) {
-        if self.session.accept(n) {
+        if self.core.suggest && self.session.accept(n) {
             self.changed(cx);
         }
     }
@@ -437,7 +437,7 @@ impl Editor {
     }
 
     fn strip(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.core.show_strip {
+        if !self.core.suggest || !self.core.show_strip {
             return None;
         }
         let count = self.core.suggestions;

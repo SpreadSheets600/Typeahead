@@ -69,7 +69,7 @@ Settings has a sidebar of pages:
 
 | Page | What you can change |
 | :-- | :-- |
-| **Suggestions** | The strip on or off; how many suggestions; text size; strip position (above, below or bottom). |
+| **Suggestions** | Suggestions on or off (off: nothing is offered and Tab is left alone); the strip shown or hidden; how many suggestions; text size; strip position (above, below or bottom). |
 | **Prediction** | _Behaviour_ (**Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), Hinglish and Banglish on or off, word completion (off by default), letters before completing, next-word suggestions. |
 | **Autocorrect** | Typos, capitals, grammar. |
 | **Learning** | Learn on or off, programs to leave alone, import notes, your words, clear everything. |

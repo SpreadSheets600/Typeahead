@@ -372,6 +372,18 @@ impl Editor {
 
     fn page_suggestions(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let c = &self.core;
+        let suggest = self.row(
+            theme,
+            "Suggestions",
+            "Offer spelling fixes, words and emoji while you type. Off, nothing is offered and Tab is left alone. Autocorrect is separate.",
+            self.switch(
+                theme,
+                "suggest",
+                c.suggest,
+                |e| e.core.suggest = !e.core.suggest,
+                cx,
+            ),
+        );
         let completion = self.row(
             theme,
             "Show the strip",
@@ -450,6 +462,7 @@ impl Editor {
         div()
             .flex()
             .flex_col()
+            .child(suggest)
             .child(completion)
             .child(count)
             .child(text_size)
