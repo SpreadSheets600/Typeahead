@@ -144,9 +144,12 @@ impl Typing {
             None => self.fix_word(settings),
         };
         if let Some((word, start)) = finished {
-            if paired.is_none() {
-                self.previous = Some((word.clone(), start));
-            }
+            // A two-word fix moves the last word, so it is found again in the new line.
+            let start = match paired {
+                Some(_) => self.line.trim_end().rfind(' ').map_or(0, |i| i + 1),
+                None => start,
+            };
+            self.previous = Some((word.clone(), start));
             self.track(word, start, fix.is_none() && paired.is_none(), settings);
         }
         paired.or(fix)

@@ -51,7 +51,7 @@ impl Default for Channel {
             missed_mark: 0.5,
             swapped: 1.5,
             space: 1.5,
-            unknown_word: 2.0,
+            unknown_word: 1.0,
             real_word: 3.0,
             lm_weight: 0.6,
         }
