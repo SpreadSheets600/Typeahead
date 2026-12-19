@@ -723,7 +723,13 @@ mod tests {
         for line in include_str!("../tests/typos.tsv").lines() {
             let (typed, meant) = line.split_once('\t').unwrap();
             let mut typing = typing("eval");
-            type_text(&mut typing, &settings, &format!("{typed} "));
+            let mut fixes = Vec::new();
+            for c in format!("{typed} ").chars() {
+                typing.push(c);
+                if let Some(fix) = typing.autocorrect(&settings) {
+                    fixes.push(format!("-{} {:?}", fix.erase, fix.text));
+                }
+            }
             let (got, want, raw) = (words(&typing.line), words(meant), words(typed));
             let right = common(&got, &want);
             before += common(&raw, &want);
@@ -733,7 +739,11 @@ mod tests {
                 broken += want.len() - right;
             }
             if right < want.len() {
-                report.push_str(&format!("  {}\n", typing.line.trim_end()));
+                report.push_str(&format!(
+                    "  {}\n    {}\n",
+                    typing.line.trim_end(),
+                    fixes.join(" ")
+                ));
             }
         }
         let summary = format!(
