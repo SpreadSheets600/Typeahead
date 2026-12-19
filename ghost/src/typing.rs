@@ -228,9 +228,9 @@ impl Typing {
         }
         if settings.autocorrect
             && !slip_only
-            && let Some(fix) = self.shift_fix(&before.to_string(), start, &word.to_string(), sep)
+            && let Some((cut, fixed, original)) = self.shifted(before, start, word)
         {
-            return Some(fix);
+            return Some(self.replace_from(cut, fixed, original, sep));
         }
         let learned = (settings.autocorrect && settings.learn_fixes)
             .then(|| {
@@ -285,20 +285,20 @@ impl Typing {
     }
 
     /// "focusm ore" -> "focus more": the previous word, as typed, lent its last letter to this one.
-    fn shift_fix(&mut self, before: &str, start: usize, word: &str, sep: char) -> Option<Fix> {
-        let (raw, prev_start) = self.previous.clone()?;
-        let between = before.get(prev_start..start)?;
+    fn shifted(&self, before: &str, start: usize, word: &str) -> Option<(usize, String, String)> {
+        let (raw, prev_start) = self.previous.as_ref()?;
+        let between = before.get(*prev_start..start)?;
         let gap = between.trim_end();
         let adjacent = between.ends_with(' ')
             && !gap.contains(char::is_whitespace)
             && distance(&gap.to_lowercase(), &raw.to_lowercase()) <= 2;
-        if !adjacent {
-            return None;
-        }
-        let fixed = self.speller.shift(&raw, word)?;
-        let original = before[prev_start..].to_string();
+        let fixed = adjacent.then(|| self.speller.shift(raw, word)).flatten()?;
+        Some((*prev_start, fixed, before[*prev_start..].to_string()))
+    }
+
+    fn replace_from(&mut self, cut: usize, fixed: String, original: String, sep: char) -> Fix {
         let erase = original.chars().count() + 1;
-        self.line.truncate(prev_start);
+        self.line.truncate(cut);
         self.line.push_str(&fixed);
         self.line.push(sep);
         let text = format!("{fixed}{sep}");
@@ -308,7 +308,7 @@ impl Typing {
             taught: None,
             learned: None,
         });
-        Some(Fix { erase, text })
+        Fix { erase, text }
     }
 
     fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
