@@ -683,9 +683,15 @@ mod tests {
         assert!(typing.dictionary.contains("importnat"));
     }
 
+    fn teach(typing: &mut Typing) {
+        typing.model.learn("learn to focus more thanks for like");
+        typing.refresh_vocabulary();
+    }
+
     #[test]
     fn fixes_swapped_letters_and_short_slips() {
         let (settings, mut typing) = (Settings::default(), typing("swap"));
+        teach(&mut typing);
         assert_eq!(
             type_text(&mut typing, &settings, "laern ").unwrap().text,
             "learn "
@@ -699,6 +705,7 @@ mod tests {
     #[test]
     fn splits_glued_words_and_moves_a_stray_letter() {
         let (settings, mut typing) = (Settings::default(), typing("glue"));
+        teach(&mut typing);
         assert_eq!(
             type_text(&mut typing, &settings, "thanksfor ")
                 .unwrap()
@@ -706,6 +713,7 @@ mod tests {
             "thanks for "
         );
         let mut typing = self::typing("shift");
+        teach(&mut typing);
         let fix = type_text(&mut typing, &settings, "focusm ore ").unwrap();
         assert_eq!(fix.text, "focus more ");
         assert_eq!(fix.erase, "focus ore ".len());
@@ -714,6 +722,7 @@ mod tests {
     #[test]
     fn does_not_learn_a_typo_it_could_fix() {
         let mut typing = typing("nolearn");
+        teach(&mut typing);
         typing.line = "i like to laern".into();
         assert_eq!(typing.without_typos(), "i like to learn");
     }
