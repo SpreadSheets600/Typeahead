@@ -1,3 +1,7 @@
 [workspace]
 members = ["engine", "cli", "desktop", "ghost"]
 resolver = "2"
+
+# The character model and the spelling search are too slow to test unoptimised.
+[profile.test]
+opt-level = 3
