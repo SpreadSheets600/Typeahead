@@ -53,6 +53,8 @@ pub struct Settings {
 
     pub min_letters: usize,
 
+    pub complete: bool,
+
     pub next_word: bool,
 
     pub autocorrect: bool,
@@ -86,6 +88,7 @@ impl Default for Settings {
             banglish: true,
             suggestions: 3,
             min_letters: 2,
+            complete: false,
             next_word: true,
             autocorrect: true,
             capitalise: true,

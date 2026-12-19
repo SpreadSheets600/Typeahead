@@ -437,7 +437,8 @@ impl Typing {
         }
         let prefix = typed_prefix(&self.line);
         let typing_word = prefix.chars().count() >= settings.min_letters;
-        let next_word = settings.next_word
+        let next_word = settings.complete
+            && settings.next_word
             && prefix.is_empty()
             && self.line.ends_with(' ')
             && self
@@ -448,7 +449,7 @@ impl Typing {
         if !typing_word && !next_word {
             return Vec::new();
         }
-        let completions: Vec<Offer> =
+        let completions: Vec<Offer> = if settings.complete {
             predict::suggest(&self.model, &self.lm, &self.line, settings.suggestions + 4)
                 .into_iter()
                 .filter(|s| settings.allows(&s.text))
@@ -457,7 +458,10 @@ impl Typing {
                     text: s.text,
                     replaces: 0,
                 })
-                .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let misspelt = completions.is_empty()
             && prefix.chars().count() >= predict::MIN_OFFER_LEN
