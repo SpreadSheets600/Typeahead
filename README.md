@@ -94,8 +94,12 @@ Settings has a sidebar of pages:
 - **Hinglish and Banglish are word lists, not model weights.** About 8 thousand common and 54 thousand rarer spellings
   are seeded far below English. They are ranked by use, not by the English model, and a rare spelling is never what an
   autocorrect turns your own typo into.
-- **Conservative autocorrect.** It acts on a finished word it has never seen: a known slip, a fix the sentence clearly
-  prefers, or the one clear single-edit fix. Anything unclear is offered on the strip instead.
+- **Autocorrect weighs every reading.** When you finish a word it looks for what you meant among 63 thousand English
+  words (US and UK spellings, from the SCOWL dictionaries with Google web counts). Each reading is scored twice: by the
+  character model, for how well it fits the sentence, and by a keyboard model, for how easily it becomes what you
+  typed (a neighbouring key, a swapped pair, a doubled or missing letter, a missing apostrophe). It fixes only when one
+  reading clearly wins, and a real word or a name needs more evidence. Once the next word is in it looks at the two
+  together, so `focusm ore` becomes `focus more` and `thanksfor` becomes `thanks for`.
 - **Your writing outweighs the base.** The English layer never decays; what you write counts a little more each time.
 - **One exe, two processes.** The tray app is plain Win32 and stays light. The editor and settings are the same exe
   started with `--editor` or `--settings`, so their memory is released when you close the window.

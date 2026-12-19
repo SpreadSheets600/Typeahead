@@ -30,8 +30,6 @@ pub struct Channel {
     pub missed_mark: f32,
     pub swapped: f32,
     pub space: f32,
-    /// Cost of keeping a word that is in no dictionary: people rarely mean to type a non-word.
-    pub unknown_word: f32,
     /// Extra evidence needed to replace a typed word that is itself a word, or a capitalised one.
     pub real_word: f32,
     /// How much the character model's view counts against the cost of the slips. The model favours
@@ -51,7 +49,6 @@ impl Default for Channel {
             missed_mark: 0.5,
             swapped: 1.5,
             space: 1.5,
-            unknown_word: 0.0,
             real_word: 3.0,
             lm_weight: 0.6,
         }
@@ -267,7 +264,7 @@ impl Corrector {
         } else {
             (MAX_COST, 0.0)
         };
-        let mut out = vec![(lower.clone(), self.unknown_cost(&lower))];
+        let mut out = vec![(lower.clone(), 0.0)];
         out.extend(
             self.candidates(&lower, limit)
                 .into_iter()
@@ -278,14 +275,6 @@ impl Corrector {
                 }),
         );
         out
-    }
-
-    fn unknown_cost(&self, lower: &str) -> f32 {
-        let unknown = lower
-            .split(' ')
-            .filter(|w| !self.words.contains_key(*w))
-            .count();
-        unknown as f32 * self.channel.unknown_word
     }
 
     /// Turning a lowercase word into a name ("laern" -> "Karen") needs the same extra evidence as
@@ -328,7 +317,7 @@ impl Corrector {
         }
         let context = lm.context(left);
         let readings = self.readings(typed, POOL);
-        let as_typed = self.score(&context, &format!("{typed}{after}"), readings[0].1);
+        let as_typed = self.score(&context, &format!("{typed}{after}"), 0.0);
         let (best, score) = readings
             .into_iter()
             .skip(1)
@@ -383,7 +372,7 @@ impl Corrector {
             })
             .collect();
 
-        // Moving or dropping the space is only worth trying when it leaves no word unknown.
+        // Moving or dropping the space is only tried when one of the two words is not a word.
         let (first_lower, second_lower) = (&firsts[0].0, &seconds[0].0);
         let unknown =
             !self.words.contains_key(first_lower) || !self.words.contains_key(second_lower);
@@ -415,8 +404,7 @@ impl Corrector {
         );
         let current = format!("{shown} {second}");
         let context = lm.context(left);
-        let current_cost = shown_cost + self.unknown_cost(&current.to_lowercase());
-        let current_score = self.score(&context, &format!("{current}{after}"), current_cost);
+        let current_score = self.score(&context, &format!("{current}{after}"), shown_cost);
         let (best, score) = readings
             .into_iter()
             .map(|(w, cost)| {

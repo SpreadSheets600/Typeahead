@@ -749,10 +749,7 @@ mod tests {
         let summary = format!(
             "words right: {before}/{total} as typed, {after}/{total} after fixes; clean words broken: {broken}\n{report}"
         );
-        eprintln!("{summary}");
-        assert!(
-            after > before && broken == 0 && std::env::var("SHOW_EVAL").is_ok(),
-            "{summary}"
-        );
+        // 299 of 337 words are right as typed; the corrector gets 326 and must not slip back or break a word.
+        assert!(after >= 326 && broken == 0, "{summary}");
     }
 }
