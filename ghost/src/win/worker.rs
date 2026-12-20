@@ -31,7 +31,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, PAUSED, SENT, SHOWN},
+    hooks::{Event, SENT, SHOWN},
     overlay::{self, Strip},
     uia::Uia,
 };
@@ -222,8 +222,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) || !settings.suggests()
-        {
+        let words = if suppressed || idle || !settings.suggests() {
             Vec::new()
         } else {
             typing.suggestions(&settings)
