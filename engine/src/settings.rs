@@ -4,6 +4,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::Store;
 
+const TERMINALS: &[&str] = &[
+    "windowsterminal.exe",
+    "wt.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "conhost.exe",
+    "openconsole.exe",
+    "wsl.exe",
+    "wslhost.exe",
+    "bash.exe",
+    "mintty.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "kitty.exe",
+    "putty.exe",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Behaviour {
     Careful,
@@ -155,16 +173,26 @@ impl Settings {
         self.romanised || !crate::lang::is_romanized(word)
     }
 
+    /// Terminals are always left alone: what is typed there is commands, not prose.
     pub fn is_excluded(&self, process: &str) -> bool {
-        self.excluded_apps
-            .iter()
-            .any(|a| a.eq_ignore_ascii_case(process))
+        TERMINALS.iter().any(|t| t.eq_ignore_ascii_case(process))
+            || self
+                .excluded_apps
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(process))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminals_are_always_excluded() {
+        let settings = Settings::default();
+        assert!(settings.is_excluded("WindowsTerminal.exe"));
+        assert!(!settings.is_excluded("notepad.exe"));
+    }
 
     #[test]
     fn the_master_switch_overrides_every_option() {

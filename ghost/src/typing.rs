@@ -213,7 +213,7 @@ impl Typing {
             .chars()
             .last()
             .is_none_or(|c| c.is_whitespace() || OPENERS.contains(c));
-        if word.is_empty() || !after_space {
+        if word.is_empty() || !after_space || grammar::is_command(word) {
             return None;
         }
         // "i.e." and "(i)" are not the pronoun, so "i" never fires on a closer.
