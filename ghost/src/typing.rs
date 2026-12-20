@@ -309,6 +309,21 @@ impl Typing {
         })
     }
 
+    /// Takes a fix back before it reached the screen: the line goes back to what was typed,
+    /// and nothing is learned from it.
+    pub fn drop_fix(&mut self) {
+        let Some(Undo {
+            original, fixed, ..
+        }) = self.undo.take()
+        else {
+            return;
+        };
+        let sep = self.line.pop().expect("a fix ends with its separator");
+        self.line.truncate(self.line.len() - fixed.len());
+        self.line.push_str(&original);
+        self.line.push(sep);
+    }
+
     pub fn last_fix(&self) -> Option<&str> {
         let undo = self.undo.as_ref()?;
         Some(undo.taught.as_deref().unwrap_or(&undo.original))
@@ -627,5 +642,16 @@ mod tests {
         typing.autocorrect(&settings).unwrap();
         typing.backspace().unwrap();
         assert!(typing.dictionary.contains("importnat"));
+    }
+
+    #[test]
+    fn a_dropped_fix_leaves_what_was_typed_and_teaches_nothing() {
+        let (settings, mut typing) = (Settings::default(), typing("dropped"));
+        type_text(&mut typing, &settings, "ok teh ").expect("teh is fixed");
+        assert_eq!(typing.line, "ok the ");
+        typing.drop_fix();
+        assert_eq!(typing.line, "ok teh ");
+        assert!(typing.last_fix().is_none());
+        assert!(!typing.dictionary.contains("teh"));
     }
 }

@@ -45,8 +45,13 @@ pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 static STRIP: AtomicIsize = AtomicIsize::new(0);
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
+/// Events sent to the worker so far. The worker compares it with how many it has handled to
+/// tell that the user kept typing while a fix was being worked out.
+pub static SENT: AtomicUsize = AtomicUsize::new(0);
+
 pub(super) fn send(event: Event) {
     if let Some(tx) = TX.get() {
+        SENT.fetch_add(1, Ordering::SeqCst);
         let _ = tx.send(event);
     }
 }
