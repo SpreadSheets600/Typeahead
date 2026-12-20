@@ -125,6 +125,7 @@ struct Report {
     typos: usize,
     repaired: usize,
     wrong: Vec<(String, String, String)>,
+    missed: Vec<(String, String)>,
 }
 
 fn measure() -> Report {
@@ -137,6 +138,7 @@ fn measure() -> Report {
         typos: 0,
         repaired: 0,
         wrong: Vec::new(),
+        missed: Vec::new(),
     };
     for line in &lines {
         report.words += line.split_whitespace().count();
@@ -165,6 +167,9 @@ fn measure() -> Report {
                         .wrong
                         .push((broken[i].clone(), (*w).to_string(), words[i].to_string()));
                 }
+                Some(w) if *w == broken[i] => report
+                    .missed
+                    .push((broken[i].clone(), words[i].to_string())),
                 _ => {}
             }
         }
@@ -193,6 +198,9 @@ fn eval_report() {
         r.wrong.len(),
         r.wrong.len() as f64 * 100.0 / r.typos as f64
     );
+    for (typed, want) in &r.missed {
+        println!("  left {typed:?}, wanted {want:?}");
+    }
     for (typed, got, want) in &r.wrong {
         println!("  {typed:?} became {got:?}, wanted {want:?}");
     }

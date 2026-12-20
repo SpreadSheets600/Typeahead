@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 
 const MAX_DIST: usize = 2;
 
@@ -135,6 +135,9 @@ const SMALL_WORDS: &[&str] = &[
 
 const CLEAR_WINNER: f64 = 5.0;
 
+/// How many nats of likelihood one whole edit is worth when weighing candidates.
+pub const COST_WEIGHT: f32 = 1.5;
+
 pub struct Speller {
     vocab: HashMap<String, f64>,
 }
@@ -188,6 +191,68 @@ fn osa(a: &[char], b: &[char], rows: &mut [usize]) -> usize {
     prev[b.len()]
 }
 
+/// How unlikely a slip is, in whole edits: a neighbouring key, a swap or a doubled letter is
+/// cheaper than a random edit, and a wrong first letter costs extra because it is rare.
+pub fn typo_cost(typed: &[char], candidate: &str) -> f32 {
+    const FIRST_LETTER: f32 = 0.8;
+    let mut buf = ['\0'; MAX_CHARS];
+    let mut n = 0;
+    for c in candidate.chars() {
+        let Some(slot) = buf.get_mut(n) else {
+            return f32::INFINITY;
+        };
+        *slot = c;
+        n += 1;
+    }
+    if typed.len() > MAX_CHARS {
+        return f32::INFINITY;
+    }
+    let b = &buf[..n];
+    let w = n + 1;
+    let mut rows = [0.0f32; 3 * (MAX_CHARS + 1)];
+    let (mut before_prev, rest) = rows[..3 * w].split_at_mut(w);
+    let (mut prev, mut cur) = rest.split_at_mut(w);
+    for j in 1..=n {
+        let doubled = j > 1 && b[j - 1] == b[j - 2];
+        prev[j] =
+            prev[j - 1] + if doubled { 0.7 } else { 1.0 } + if j == 1 { FIRST_LETTER } else { 0.0 };
+    }
+    for i in 1..=typed.len() {
+        let doubled = i > 1 && typed[i - 1] == typed[i - 2];
+        cur[0] =
+            prev[0] + if doubled { 0.7 } else { 1.0 } + if i == 1 { FIRST_LETTER } else { 0.0 };
+        for j in 1..=n {
+            let first = if i == 1 || j == 1 { FIRST_LETTER } else { 0.0 };
+            let sub = if typed[i - 1] == b[j - 1] {
+                0.0
+            } else if neighbouring_keys(typed[i - 1], b[j - 1]) {
+                0.7 + first
+            } else {
+                1.2 + first
+            };
+            let skipped = if i > 1 && typed[i - 1] == typed[i - 2] {
+                0.7
+            } else {
+                1.0
+            };
+            let added = if j > 1 && b[j - 1] == b[j - 2] {
+                0.7
+            } else {
+                1.0
+            };
+            let mut d = (prev[j] + skipped + if i == 1 { FIRST_LETTER } else { 0.0 })
+                .min(cur[j - 1] + added + if j == 1 { FIRST_LETTER } else { 0.0 })
+                .min(prev[j - 1] + sub);
+            if i > 1 && j > 1 && typed[i - 1] == b[j - 2] && typed[i - 2] == b[j - 1] {
+                d = d.min(before_prev[j - 2] + 0.6);
+            }
+            cur[j] = d;
+        }
+        (before_prev, prev, cur) = (prev, cur, before_prev);
+    }
+    prev[n]
+}
+
 const KEY_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 fn key_position(c: char) -> Option<(i32, i32)> {
@@ -224,9 +289,28 @@ impl Speller {
         Self { vocab }
     }
 
+    /// `vocab` plus a bundled list of common English words the language model never saw, so
+    /// valid words like "taller" are not mistaken for typos.
+    pub fn bundled(mut vocab: HashMap<String, f64>) -> Self {
+        static EXTRA: OnceLock<Vec<(&'static str, f64)>> = OnceLock::new();
+        let extra = EXTRA.get_or_init(|| {
+            include_str!("../assets/words_extra.txt")
+                .lines()
+                .filter_map(|l| {
+                    let (word, count) = l.split_once('\t')?;
+                    Some((word, count.parse().ok()?))
+                })
+                .collect()
+        });
+        for (word, count) in extra {
+            vocab.entry((*word).to_string()).or_insert(*count);
+        }
+        Self::new(vocab)
+    }
+
     pub fn correct(&self, word: &str) -> Option<String> {
         let lower = word.to_lowercase();
-        if self.vocab.contains_key(&lower) {
+        if self.knows(&lower) {
             return None;
         }
         let typed: Vec<char> = lower.chars().collect();
@@ -245,7 +329,46 @@ impl Speller {
 
 impl Speller {
     pub fn knows(&self, word: &str) -> bool {
-        self.vocab.contains_key(&word.to_lowercase())
+        let lower = word.to_lowercase();
+        self.vocab.contains_key(&lower) || self.has_known_stem(&lower)
+    }
+
+    /// True for a regular inflection of a known word: "taller", "snows", "running", "carried".
+    fn has_known_stem(&self, word: &str) -> bool {
+        // (ending, text put back on the stem, what the stem must end with)
+        const ENDINGS: [(&str, &str, &str); 17] = [
+            ("s", "", ""),
+            ("es", "", "sxzho"),
+            ("ed", "", ""),
+            ("d", "", "e"),
+            ("ing", "", ""),
+            ("ing", "e", ""),
+            ("er", "", ""),
+            ("r", "", "e"),
+            ("est", "", ""),
+            ("st", "", "e"),
+            ("ly", "", ""),
+            ("ness", "", ""),
+            ("ies", "y", ""),
+            ("ied", "y", ""),
+            ("ier", "y", ""),
+            ("iest", "y", ""),
+            ("ily", "y", ""),
+        ];
+        // Short stems collide with typos: "woked" is not "wok" + "ed".
+        let known = |stem: &str| stem.chars().count() >= 4 && self.vocab.contains_key(stem);
+        ENDINGS.iter().any(|(ending, restore, last)| {
+            let Some(stem) = word.strip_suffix(ending) else {
+                return false;
+            };
+            if !last.is_empty() && !stem.ends_with(|c| last.contains(c)) {
+                return false;
+            }
+            let doubled = stem
+                .strip_suffix(|c: char| stem.ends_with([c, c]) && !"aeiou".contains(c))
+                .filter(|_| matches!(*ending, "ing" | "ed" | "er" | "est"));
+            known(&format!("{stem}{restore}")) || doubled.is_some_and(known)
+        })
     }
 
     pub fn candidates(&self, word: &str, max_dist: usize, limit: usize) -> Vec<String> {
@@ -308,7 +431,8 @@ impl Speller {
         if TYPOS.iter().any(|(typo, _)| *typo == lower) {
             return self.slip(word);
         }
-        let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+        // Contractions and possessives are valid as typed: "doesn't" is one edit from "doesnt".
+        let plain = word.chars().all(char::is_lowercase);
         let typed: Vec<char> = lower.chars().collect();
         if !plain {
             return None;
@@ -325,28 +449,28 @@ impl Speller {
                 })
                 .map(|w| (*w).to_string());
         }
-        if typed.len() < 3 || self.vocab.contains_key(&lower) {
+        if typed.len() < 3 || self.knows(&lower) {
             return None;
         }
-        // A short word is only fixed when two letters were swapped ("teh", "adn"): that slip
-        // is common and rarely lands on another real word.
-        let swaps_only = typed.len() == 3;
-        let mut near: Vec<(&String, f64)> = self
+        let mut near: Vec<(&String, f32, bool)> = self
             .vocab
             .iter()
             .filter(|(c, _)| within(&typed, c, 1) == Some(1))
-            .filter(|(c, _)| {
-                let swap = is_swap(&typed, c);
-                (swap || !swaps_only) && self.first_letter_plausible(typed[0], c, swap)
+            .map(|(c, w)| {
+                let score = w.ln() as f32 - COST_WEIGHT * typo_cost(&typed, c);
+                (c, score, is_swap(&typed, c))
             })
-            .map(|(c, w)| (c, *w))
             .collect();
         near.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let (best, weight) = *near.first()?;
+        let &(best, score, swap) = near.first()?;
+        // A short word is only fixed when two letters were swapped ("teh", "adn"), and only if
+        // nothing more likely is one edit away ("ort" is more likely "or" than "rot").
+        let allowed = typed.len() > 3 || swap;
         let clear = near
             .get(1)
-            .is_none_or(|(_, next)| weight >= CLEAR_WINNER * next);
-        clear.then(|| best.clone())
+            .is_none_or(|(_, next, _)| score - next >= CLEAR_WINNER.ln() as f32);
+        (allowed && clear && self.first_letter_plausible(typed[0], best, swap))
+            .then(|| best.clone())
     }
 
     /// A wrong first letter is rare, so it only counts as a slip when it is a neighbouring key
@@ -461,5 +585,46 @@ mod tests {
         assert_eq!(speller.split("thankyou").as_deref(), Some("thank you"));
         assert_eq!(speller.split("Thankyou").as_deref(), Some("Thank you"));
         assert_eq!(speller.split("thank"), None);
+    }
+
+    #[test]
+    fn knows_regular_inflections_but_not_typos_that_look_like_one() {
+        let vocab = [
+            ("tall", 1.0),
+            ("snow", 1.0),
+            ("run", 1.0),
+            ("carry", 1.0),
+            ("want", 1.0),
+            ("work", 1.0),
+            ("need", 1.0),
+        ];
+        let speller = Speller::new(vocab.into_iter().map(|(w, n)| (w.to_string(), n)).collect());
+        for known in ["taller", "snows", "carried", "wants"] {
+            assert!(speller.knows(known), "{known}");
+        }
+        for typo in ["wantes", "needd", "woked"] {
+            assert!(!speller.knows(typo), "{typo}");
+        }
+    }
+
+    #[test]
+    fn prices_a_neighbouring_key_below_a_far_one() {
+        let typed: Vec<char> = "wanted".chars().collect();
+        let near = typo_cost(&typed, "wantes");
+        let far = typo_cost(&typed, "wantep");
+        assert!(near < far, "{near} {far}");
+        let swap = typo_cost(&"teh".chars().collect::<Vec<_>>(), "the");
+        assert!(swap < 1.0);
+    }
+
+    #[test]
+    fn leaves_apostrophe_words_alone() {
+        let speller = Speller::new(
+            [("doesnt", 5.0), ("does", 9.0)]
+                .into_iter()
+                .map(|(w, n)| (w.to_string(), n))
+                .collect(),
+        );
+        assert_eq!(speller.correct_confident("doesn't"), None);
     }
 }
