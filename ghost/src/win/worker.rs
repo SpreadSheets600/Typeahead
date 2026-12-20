@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engine::{Model, Store, corrections::Corrections, dictionary::Dictionary, settings::Settings};
+use engine::{
+    Model, Store, corrections::Corrections, dictionary::Dictionary, ledger::Ledger,
+    settings::Settings,
+};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND},
@@ -125,7 +128,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         Dictionary::load().expect("the data folder exists: the database opened from it");
     let corrections =
         Corrections::load().expect("the data folder exists: the database opened from it");
-    let mut typing = Typing::new(model, dictionary, corrections);
+    let mut typing = Typing::new(model, dictionary, corrections)
+        .with_ledger(Ledger::load().expect("the data folder exists: the database opened from it"));
     let mut settings = Settings::load();
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();

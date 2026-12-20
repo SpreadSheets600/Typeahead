@@ -6,6 +6,7 @@ use engine::{
     corrections::Corrections,
     dictionary::Dictionary,
     emoji, grammar,
+    ledger::{self, Ledger},
     predict::{self, typed_prefix},
     settings::{Behaviour, Settings},
     spell::{distance, match_case},
@@ -54,6 +55,7 @@ pub struct Typing {
     speller: Speller,
     dictionary: Dictionary,
     corrections: Corrections,
+    ledger: Ledger,
     watches: Vec<Watch>,
     undo: Option<Undo>,
     declined: HashSet<String>,
@@ -82,6 +84,7 @@ impl Typing {
             lm: CharLm::bundled(),
             dictionary,
             corrections,
+            ledger: Ledger::default(),
             watches: Vec::new(),
             undo: None,
             declined: HashSet::new(),
@@ -90,6 +93,11 @@ impl Typing {
             shown: None,
             choices: Vec::new(),
         }
+    }
+
+    pub fn with_ledger(mut self, ledger: Ledger) -> Self {
+        self.ledger = ledger;
+        self
     }
 
     pub fn model(&self) -> &Model {
@@ -415,13 +423,40 @@ impl Typing {
                 self.model.record_choice(&offered, &chosen);
             }
             if !self.line.trim().is_empty() {
-                self.model.learn(&self.line);
+                let text = self.vetted(&self.line.clone());
+                self.model.learn(&text);
                 self.refresh_vocabulary();
             }
         }
         self.shown = None;
         self.line.clear();
         self.fresh = true;
+    }
+
+    /// The line with every unproven new word cut out (the text around it is kept, as separate
+    /// lines), so a slip left in a line is not learned as a word.
+    fn vetted(&mut self, line: &str) -> String {
+        let today = ledger::today();
+        self.ledger.expire(today);
+        let (mut kept, mut part) = (Vec::new(), Vec::new());
+        for token in line.split_whitespace() {
+            let word = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+            let new = !word.is_empty()
+                && word.chars().all(|c| c.is_alphabetic() || c == '\'')
+                && !self.speller.knows(word)
+                && !self.dictionary.contains(word);
+            if new && !self.ledger.note(word, today) {
+                kept.push(part.join(" "));
+                part.clear();
+            } else {
+                part.push(token);
+            }
+        }
+        kept.push(part.join(" "));
+        if let Err(e) = self.ledger.save() {
+            eprintln!("could not save the pending words: {e}");
+        }
+        kept.join("\n")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -696,5 +731,15 @@ mod tests {
             fixes(&mut typing, "we see weather ti is"),
             ["see whether ", "it "]
         );
+    }
+
+    #[test]
+    fn a_new_word_is_only_learned_after_repeated_use() {
+        let mut typing = typing("ledger");
+        let line = "we met ettos today";
+        for _ in 0..5 {
+            assert!(!typing.vetted(line).contains("ettos"));
+        }
+        assert!(typing.vetted(line).contains("ettos"));
     }
 }

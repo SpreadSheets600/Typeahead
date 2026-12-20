@@ -6,6 +6,7 @@ pub mod edit;
 pub mod emoji;
 pub mod grammar;
 pub mod lang;
+pub mod ledger;
 pub mod markdown;
 pub mod model;
 pub mod predict;
