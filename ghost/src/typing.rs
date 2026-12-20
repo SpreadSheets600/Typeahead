@@ -291,7 +291,7 @@ impl Typing {
             .or_else(|| self.speller.correct_confident(word))
             .or_else(|| {
                 (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
-                    .then(|| self.speller.correct(word))
+                    .then(|| self.speller.split(word).or_else(|| self.speller.correct(word)))
                     .flatten()
             })
             .filter(|fixed| settings.allows(fixed) && !engine::lang::is_rare(fixed))
