@@ -16,6 +16,14 @@ const WATCHED: usize = 6;
 
 const MIN_LETTERS: usize = 2;
 
+/// Words that are easily swapped for each other. Only pairs the character model can tell apart
+/// from the words before alone: "is their" and "I saw there" are valid, so those are left out.
+const CONFUSABLE: &[(&str, &str)] = &[("then", "than"), ("were", "where")];
+
+/// How many nats better the other word must fit the sentence so far before it replaces one the
+/// user typed, about 55 times as likely.
+const CONFUSABLE_GAIN: f32 = 4.0;
+
 const SHORTCUT: char = ';';
 const SEPARATORS: &str = " ,!?;:";
 const CLOSERS: &str = ".)";
@@ -79,7 +87,7 @@ impl Typing {
         }
 
         Self {
-            speller: Speller::new(model.vocab()),
+            speller: Speller::bundled(model.vocab()),
             model,
             lm: CharLm::bundled(),
             dictionary,
@@ -252,6 +260,11 @@ impl Typing {
                 .then(|| self.spelling_fix(word, left, settings))
                 .flatten()
         });
+        let spelled = spelled.or_else(|| {
+            (settings.fixes_grammar() && settings.behaviour != Behaviour::Careful)
+                .then(|| self.confusable_fix(word, left))
+                .flatten()
+        });
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
         let tidy = grammar::fix(
             &current,
@@ -288,6 +301,20 @@ impl Typing {
             learned,
         });
         Some(Fix { erase, text })
+    }
+
+    fn confusable_fix(&self, word: &str, left: &str) -> Option<String> {
+        if !word.chars().all(char::is_lowercase) || left.split_whitespace().count() < 2 {
+            return None;
+        }
+        let alt = CONFUSABLE.iter().find_map(|&(a, b)| match word {
+            w if w == a => Some(b),
+            w if w == b => Some(a),
+            _ => None,
+        })?;
+        let context = self.lm.context(left);
+        let gain = context.score(&format!("{alt} ")) - context.score(&format!("{word} "));
+        (gain >= CONFUSABLE_GAIN).then(|| alt.to_string())
     }
 
     fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
@@ -403,7 +430,7 @@ impl Typing {
     }
 
     pub fn refresh_vocabulary(&mut self) {
-        self.speller = Speller::new(self.model.vocab());
+        self.speller = Speller::bundled(self.model.vocab());
     }
 
     pub fn reset(&mut self) {
@@ -625,6 +652,15 @@ mod tests {
         )
     }
 
+    fn bundled(dir: &str) -> Typing {
+        let mut typing = typing(dir);
+        let mut model = Model::default();
+        engine::base::seed_bundled(&mut model);
+        typing.model = model;
+        typing.refresh_vocabulary();
+        typing
+    }
+
     fn type_text(typing: &mut Typing, settings: &Settings, text: &str) -> Option<Fix> {
         let mut fix = None;
         for c in text.chars() {
@@ -701,17 +737,7 @@ mod tests {
 
     #[test]
     fn english_comes_first_and_swapped_small_words_are_fixed() {
-        let dir = std::env::temp_dir().join("typeahead-test-bundled");
-        std::fs::create_dir_all(&dir).unwrap();
-        let _ = std::fs::remove_file(dir.join("dictionary.txt"));
-        let _ = std::fs::remove_file(dir.join("corrections.txt"));
-        let mut model = Model::default();
-        engine::base::seed_bundled(&mut model);
-        let mut typing = Typing::new(
-            model,
-            Dictionary::at(dir.join("dictionary.txt")),
-            Corrections::at(dir.join("corrections.txt")),
-        );
+        let mut typing = bundled("bundled");
         let settings = Settings::default();
         let fixes = |typing: &mut Typing, text: &str| -> Vec<String> {
             typing.reset();
@@ -741,5 +767,13 @@ mod tests {
             assert!(!typing.vetted(line).contains("ettos"));
         }
         assert!(typing.vetted(line).contains("ettos"));
+    }
+
+    #[test]
+    fn fixes_a_confused_word_the_sentence_clearly_rules_out() {
+        let (settings, mut typing) = (Settings::default(), bundled("confusable"));
+        let fix = type_text(&mut typing, &settings, "ok they where ").expect("where is fixed");
+        assert_eq!(fix.text, "were ");
+        assert!(type_text(&mut typing, &settings, "ok I know where ").is_none());
     }
 }
