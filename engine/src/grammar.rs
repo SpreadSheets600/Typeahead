@@ -86,6 +86,8 @@ pub fn is_command(word: &str) -> bool {
     COMMANDS.contains(&word.to_lowercase().as_str())
 }
 
+const WHETHER_AFTER: &[&str] = &["see", "know", "ask", "wonder", "decide", "unsure", "check"];
+
 const MODALS: &[&str] = &["could", "should", "would", "must", "might"];
 
 const SILENT_H: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
@@ -145,6 +147,7 @@ fn pair_fix(prev: &str, word: &str) -> Option<String> {
         "its" if ITS.contains(&w.as_str()) => Some(text("it's", word)),
         _ if p == w && NOT_DOUBLED.contains(&w.as_str()) => Some(prev.to_string()),
         _ if w == "of" && MODALS.contains(&p.as_str()) => Some(text(&p, "have")),
+        _ if w == "weather" && WHETHER_AFTER.contains(&p.as_str()) => Some(text(&p, "whether")),
         _ if w == "then" && COMPARATIVES.contains(&p.as_str()) => Some(text(&p, "than")),
         "there" | "their" if THEYRE.contains(&w.as_str()) => Some(text("they're", word)),
         "their" if THERE_BE.contains(&w.as_str()) => Some(text("there", word)),
@@ -234,6 +237,7 @@ mod tests {
             ("their going", "they're going"),
             ("their are", "there are"),
             ("to much", "too much"),
+            ("see weather", "see whether"),
             ("suppose to", "supposed to"),
             ("they was", "they were"),
             ("You is", "You are"),

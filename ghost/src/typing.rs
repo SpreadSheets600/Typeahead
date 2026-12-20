@@ -287,14 +287,21 @@ impl Typing {
         if settings.behaviour == Behaviour::Careful {
             return slip;
         }
-        slip.or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
-            .or_else(|| self.speller.correct_confident(word))
-            .or_else(|| {
-                (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
-                    .then(|| self.speller.split(word).or_else(|| self.speller.correct(word)))
-                    .flatten()
-            })
-            .filter(|fixed| settings.allows(fixed) && !engine::lang::is_rare(fixed))
+        slip.or_else(|| {
+            predict::best_in_context(&self.speller, &self.lm, &self.model, word, left)
+                .or_else(|| self.speller.correct_confident(word))
+                .or_else(|| {
+                    (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
+                        .then(|| {
+                            self.speller
+                                .split(word)
+                                .or_else(|| self.speller.correct(word))
+                        })
+                        .flatten()
+                })
+                // English comes first: a typo is never turned into a Hindi or Bengali word.
+                .filter(|fixed| !engine::lang::is_romanized(fixed) && !engine::lang::is_rare(fixed))
+        })
     }
 
     pub fn backspace(&mut self) -> Option<Fix> {
@@ -655,5 +662,39 @@ mod tests {
         assert_eq!(typing.line, "ok teh ");
         assert!(typing.last_fix().is_none());
         assert!(!typing.dictionary.contains("teh"));
+    }
+
+    #[test]
+    fn english_comes_first_and_swapped_small_words_are_fixed() {
+        let dir = std::env::temp_dir().join("typeahead-test-bundled");
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("dictionary.txt"));
+        let _ = std::fs::remove_file(dir.join("corrections.txt"));
+        let mut model = Model::default();
+        engine::base::seed_bundled(&mut model);
+        let mut typing = Typing::new(
+            model,
+            Dictionary::at(dir.join("dictionary.txt")),
+            Corrections::at(dir.join("corrections.txt")),
+        );
+        let settings = Settings::default();
+        let fixes = |typing: &mut Typing, text: &str| -> Vec<String> {
+            typing.reset();
+            let mut out = Vec::new();
+            for c in text.chars() {
+                typing.push(c);
+                let fix = typing
+                    .expand(&settings)
+                    .or_else(|| typing.autocorrect(&settings));
+                out.extend(fix.map(|f| f.text));
+            }
+            out
+        };
+        assert!(fixes(&mut typing, "kemon aschis lol").is_empty());
+        assert_eq!(fixes(&mut typing, "i need ot test"), ["I ", "to "]);
+        assert_eq!(
+            fixes(&mut typing, "we see weather ti is"),
+            ["see whether ", "it "]
+        );
     }
 }

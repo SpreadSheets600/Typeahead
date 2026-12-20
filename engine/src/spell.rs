@@ -126,6 +126,13 @@ const TYPOS: &[(&str, &str)] = &[
     ("threshhold", "threshold"),
 ];
 
+/// Two-letter words that a swap of letters ("ot", "ti") turns back into: short enough that only
+/// these very common words are safe to restore.
+const SMALL_WORDS: &[&str] = &[
+    "to", "it", "in", "of", "is", "an", "at", "my", "on", "or", "so", "we", "he", "be", "by", "do",
+    "go", "if", "me", "no", "up", "us", "as", "am",
+];
+
 const CLEAR_WINNER: f64 = 5.0;
 
 pub struct Speller {
@@ -303,7 +310,22 @@ impl Speller {
         }
         let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
         let typed: Vec<char> = lower.chars().collect();
-        if typed.len() < 3 || !plain || self.vocab.contains_key(&lower) {
+        if !plain {
+            return None;
+        }
+        if typed.len() == 2 {
+            // Junk like "ot" and "ti" sits in the word list, so a known word only counts as
+            // typed on purpose when the swapped word is far more common.
+            let own = self.vocab.get(&lower).copied().unwrap_or(0.0);
+            return SMALL_WORDS
+                .iter()
+                .find(|w| {
+                    is_swap(&typed, w)
+                        && self.vocab.get(**w).is_some_and(|best| *best >= 100.0 * own)
+                })
+                .map(|w| (*w).to_string());
+        }
+        if typed.len() < 3 || self.vocab.contains_key(&lower) {
             return None;
         }
         // A short word is only fixed when two letters were swapped ("teh", "adn"): that slip
