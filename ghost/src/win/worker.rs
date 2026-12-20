@@ -31,7 +31,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, PAUSED, SHOWN},
+    hooks::{Event, PAUSED, SENT, SHOWN},
     overlay::{self, Strip},
     uia::Uia,
 };
@@ -136,10 +136,16 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
 
     let mut fullscreen = false;
 
+    let mut handled = 0;
+    // A key pressed while a fix was prepared lands in the app before the fix does, so the
+    // backspaces would hit the wrong characters. Such a fix is dropped, never applied late.
+    let typed_since = |handled: usize| SENT.load(Ordering::SeqCst) != handled;
+
     for event in events {
         if matches!(event, Event::Quit) {
             break;
         }
+        handled += 1;
         let now = unsafe { GetForegroundWindow() };
         let reloaded = settings_checked.elapsed() >= SETTINGS_POLL;
         if reloaded {
@@ -165,11 +171,16 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 }
                 if !suppressed && !idle {
                     typing.push(c);
-                    let fix = typing
-                        .expand(&settings)
-                        .or_else(|| typing.autocorrect(&settings));
-                    if let Some(fix) = fix {
-                        replace_text(fix.erase, &fix.text);
+                    if !typed_since(handled) {
+                        if let Some(fix) = typing.expand(&settings) {
+                            replace_text(fix.erase, &fix.text);
+                        } else if let Some(fix) = typing.autocorrect(&settings) {
+                            if typed_since(handled) {
+                                typing.drop_fix();
+                            } else {
+                                replace_text(fix.erase, &fix.text);
+                            }
+                        }
                     }
                 }
             }
