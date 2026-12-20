@@ -31,7 +31,7 @@ word, or the rest of the one you are typing. <kbd>Tab</kbd> takes it.
 
 | Feature | What it does |
 | :-- | :-- |
-| **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen. Your choice, in Settings. |
+| **Suggestions** | A strip above or below where you type, or pinned to the bottom of the screen, offering spelling fixes. Word completion is off by default; turn it on in Settings. |
 | **Autocorrect** | Fixes clear slips when you finish a word. <kbd>Backspace</kbd> right after takes it back, and the word is yours from then on. |
 | **Capitals and grammar** | New sentences get a capital. `a apple`, `your welcome`, `its not`, `the the`, `could of`, `their going`, `to much` and `they was` are fixed. |
 | **Learns you** | Every finished line teaches it your words and phrasing. Passwords are never read. |
@@ -57,7 +57,7 @@ Nothing to set up; the language data is inside the exe.
 | :-- | :-- |
 | <kbd>Tab</kbd> | take the first suggestion |
 | <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>Ctrl</kbd> + <kbd>5</kbd> | take another |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | show or hide the strip (<kbd>Tab</kbd> still completes) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | show or hide the strip |
 | <kbd>Backspace</kbd> after a fix | undo it and keep your word |
 | `;name` then <kbd>Space</kbd> | insert a shortcut |
 
@@ -69,13 +69,14 @@ Settings has a sidebar of pages:
 
 | Page | What you can change |
 | :-- | :-- |
-| **Suggestions** | The strip on or off; how many suggestions; text size; strip position (above, below or bottom). |
-| **Prediction** | _Behaviour_ (**Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), Hinglish and Banglish on or off, letters before completing, next-word suggestions. |
-| **Autocorrect** | Typos, capitals, grammar. |
-| **Learning** | Learn on or off, programs to leave alone, import notes, your words, clear everything. |
+| **Writing** | Fix spelling (with _How careful_: **Careful** fixes only slips it knows, **Balanced** is the default, **Eager** also fixes any word one clear edit away), fix grammar, capital letters, Hindi and Bengali words, highlight fixes. |
+| **Suggestions** | The strip on or off (off by default); word completion; how many; text size; position; emoji. |
+| **Learning** | Learn on or off, import notes, your words, clear everything. |
 | **Shortcuts** | Your text shortcuts. |
 | **Appearance** | Light, dark or system; writing font and size. |
-| **General** | Start with Windows. |
+| **General** | The master switch, full-screen apps, programs to leave alone, start with Windows. |
+
+The master switch in **General** (also Pause in the tray) turns everything off at once: while it is off, every other option is ignored and greyed out. Terminals are always left alone, and command words like `cd` and `git` are never capitalised.
 
 > [!TIP]
 > Your data, settings and dictionary live in `%LOCALAPPDATA%\ac\`.

@@ -68,6 +68,8 @@ pub struct Settings {
 
     pub suggestions: usize,
 
+    pub complete: bool,
+
     pub autocorrect: bool,
 
     pub capitalise: bool,
@@ -95,6 +97,7 @@ impl Default for Settings {
             behaviour: Behaviour::Balanced,
             romanised: true,
             suggestions: 3,
+            complete: false,
             autocorrect: true,
             capitalise: true,
             grammar: true,
