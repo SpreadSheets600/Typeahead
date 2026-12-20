@@ -1,6 +1,6 @@
 use std::sync::{
     OnceLock,
-    atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering},
+    atomic::{AtomicIsize, AtomicUsize, Ordering},
     mpsc::Sender,
 };
 
@@ -43,7 +43,6 @@ static TX: OnceLock<Sender<Event>> = OnceLock::new();
 pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
-pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// Events sent to the worker so far. The worker compares it with how many it has handled to
 /// tell that the user kept typing while a fix was being worked out.
@@ -138,7 +137,7 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
 }
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && !PAUSED.load(Ordering::Relaxed) {
+    if code >= 0 {
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
 

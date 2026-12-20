@@ -11,9 +11,8 @@ use crate::{Editor, MONO, Overlay, UI, icon, theme::Theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
+    Writing,
     Suggestions,
-    Prediction,
-    Autocorrect,
     Learning,
     Shortcuts,
     Appearance,
@@ -21,10 +20,9 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 7] = [
+    const ALL: [Section; 6] = [
+        Section::Writing,
         Section::Suggestions,
-        Section::Prediction,
-        Section::Autocorrect,
         Section::Learning,
         Section::Shortcuts,
         Section::Appearance,
@@ -33,9 +31,8 @@ impl Section {
 
     fn label(self) -> &'static str {
         match self {
+            Section::Writing => "Writing",
             Section::Suggestions => "Suggestions",
-            Section::Prediction => "Prediction",
-            Section::Autocorrect => "Autocorrect",
             Section::Learning => "Learning",
             Section::Shortcuts => "Shortcuts",
             Section::Appearance => "Appearance",
@@ -45,9 +42,8 @@ impl Section {
 
     fn icon(self) -> &'static str {
         match self {
+            Section::Writing => "check",
             Section::Suggestions => "sparkles",
-            Section::Prediction => "command",
-            Section::Autocorrect => "check",
             Section::Learning => "book-open",
             Section::Shortcuts => "keyboard",
             Section::Appearance => "sun-moon",
@@ -147,11 +143,20 @@ impl Editor {
         flip: Change,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        self.toggle(theme, id, on)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                flip(this);
-                this.persist(cx);
-            }))
+        let toggle = self.toggle(theme, id, on);
+        if self.locked.get() {
+            return toggle.opacity(0.4).cursor_default();
+        }
+        toggle.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            flip(this);
+            this.persist(cx);
+        }))
+    }
+
+    /// Greys out and disables the controls built after this call when `off`, or when the whole
+    /// page is off because the master switch is.
+    fn lock(&self, off: bool) {
+        self.locked.set(self.page_off.get() || off);
     }
 
     fn choice(
@@ -160,16 +165,20 @@ impl Editor {
         options: Vec<(&'static str, bool, Change)>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let locked = self.locked.get();
         div()
             .flex()
             .gap_1()
+            .when(locked, |d| d.opacity(0.4))
             .children(options.into_iter().map(|(label, on, set)| {
-                self.segment(theme, label, label, on).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        set(this);
-                        this.persist(cx);
-                    },
-                ))
+                let segment = self.segment(theme, label, label, on);
+                if locked {
+                    return segment.cursor_default();
+                }
+                segment.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    set(this);
+                    this.persist(cx);
+                }))
             }))
     }
 
@@ -181,11 +190,12 @@ impl Editor {
         steps: (Change, Change),
         cx: &mut Context<Self>,
     ) -> Div {
+        let locked = self.locked.get();
         let small = |name: &'static str,
                      label: &'static str,
                      step: fn(&mut Editor),
                      cx: &mut Context<Self>| {
-            div()
+            let button = div()
                 .id(gpui::SharedString::from(format!("{id}{name}")))
                 .flex()
                 .items_center()
@@ -195,16 +205,20 @@ impl Editor {
                 .cursor_pointer()
                 .bg(theme.surface)
                 .hover(|d| d.bg(theme.border_subtle))
-                .child(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    step(this);
-                    this.persist(cx);
-                }))
+                .child(label);
+            if locked {
+                return button.cursor_default();
+            }
+            button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                step(this);
+                this.persist(cx);
+            }))
         };
         div()
             .flex()
             .items_center()
             .gap_2()
+            .when(locked, |d| d.opacity(0.4))
             .child(small("-", "−", steps.0, cx))
             .child(
                 div()
@@ -327,10 +341,12 @@ impl Editor {
                     }))
             }));
 
+        self.page_off
+            .set(!self.core.enabled && section != Section::General);
+        self.locked.set(self.page_off.get());
         let page = match section {
+            Section::Writing => self.page_writing(theme, cx),
             Section::Suggestions => self.page_suggestions(theme, cx),
-            Section::Prediction => self.page_prediction(theme, cx),
-            Section::Autocorrect => self.page_autocorrect(theme, cx),
             Section::Learning => self.page_learning(theme, cx),
             Section::Shortcuts => self.page_shortcuts(theme, cx),
             Section::Appearance => self.page_appearance(theme, cx),
@@ -370,24 +386,125 @@ impl Editor {
             .into_any_element()
     }
 
-    fn page_suggestions(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let c = &self.core;
-        let completion = self.row(
+    fn page_writing(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let spelling = self.row(
             theme,
-            "Show the strip",
-            "The words offered while you type. Off, Tab and Alt+digit still take them.",
+            "Fix spelling",
+            "Fixes clear typos when you finish a word. Backspace right after takes it back.",
+            self.switch(
+                theme,
+                "typos",
+                self.core.autocorrect,
+                |e| e.core.autocorrect = !e.core.autocorrect,
+                cx,
+            ),
+        );
+        let grammar = self.row(
+            theme,
+            "Fix grammar",
+            "a apple, your welcome, its not, the the, could of, their going, to much, they was.",
+            self.switch(
+                theme,
+                "grammar",
+                self.core.grammar,
+                |e| e.core.grammar = !e.core.grammar,
+                cx,
+            ),
+        );
+        let caps = self.row(
+            theme,
+            "Capital letters",
+            "A capital after . ! or ? and for I. Commands like cd and git are left alone.",
+            self.switch(
+                theme,
+                "caps",
+                self.core.capitalise,
+                |e| e.core.capitalise = !e.core.capitalise,
+                cx,
+            ),
+        );
+        self.lock(!self.core.autocorrect);
+        let behaviour = self.core.behaviour;
+        let style = self.row(
+            theme,
+            "How careful",
+            "Careful: only slips it knows. Balanced: the default. Eager: also any word one clear edit away.",
+            self.choice(
+                theme,
+                vec![
+                    ("Careful", behaviour == Behaviour::Careful, |e| e.core.behaviour = Behaviour::Careful),
+                    ("Balanced", behaviour == Behaviour::Balanced, |e| e.core.behaviour = Behaviour::Balanced),
+                    ("Eager", behaviour == Behaviour::Eager, |e| e.core.behaviour = Behaviour::Eager),
+                ],
+                cx,
+            ),
+        );
+        self.lock(false);
+        let romanised = self.row(
+            theme,
+            "Hindi and Bengali words",
+            "Hindi and Bengali written in English letters are known words and never \"corrected\".",
+            self.switch(
+                theme,
+                "romanised",
+                self.core.romanised,
+                |e| e.core.romanised = !e.core.romanised,
+                cx,
+            ),
+        );
+        let highlight = self.row(
+            theme,
+            "Highlight fixes",
+            "A brief underline on the word that changed, in this editor.",
+            self.switch(
+                theme,
+                "highlight",
+                self.prefs.highlight_fixes,
+                |e| e.prefs.highlight_fixes = !e.prefs.highlight_fixes,
+                cx,
+            ),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(spelling)
+            .child(style)
+            .child(grammar)
+            .child(caps)
+            .child(romanised)
+            .child(highlight)
+    }
+
+    fn page_suggestions(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let show = self.row(
+            theme,
+            "Show suggestions",
+            "Words offered while you type. Tab takes the first, Ctrl+1 to Ctrl+5 the others.",
             self.switch(
                 theme,
                 "show-strip",
-                c.show_strip,
+                self.core.show_strip,
                 |e| e.core.show_strip = !e.core.show_strip,
+                cx,
+            ),
+        );
+        self.lock(!self.core.show_strip);
+        let complete = self.row(
+            theme,
+            "Complete words",
+            "Offer the rest of the word you are typing, and the next word. Spelling fixes are offered either way.",
+            self.switch(
+                theme,
+                "complete",
+                self.core.complete,
+                |e| e.core.complete = !e.core.complete,
                 cx,
             ),
         );
         let count = self.row(
             theme,
             "Suggestions shown",
-            "Tab takes the first, Alt+1 to Alt+5 the others.",
+            "How many words the strip offers.",
             self.number(
                 theme,
                 "count",
@@ -401,7 +518,7 @@ impl Editor {
         );
         let text_size = self.row(
             theme,
-            "Suggestion text size",
+            "Text size",
             "Size of the words on the strip, here and in other apps.",
             self.number(
                 theme,
@@ -417,7 +534,7 @@ impl Editor {
         let side = self.core.strip_place;
         let place = self.row(
             theme,
-            "Strip position",
+            "Position",
             "Above or below where you type, or pinned to the bottom of the screen.",
             self.choice(
                 theme,
@@ -447,193 +564,34 @@ impl Editor {
                 cx,
             ),
         );
-        div()
-            .flex()
-            .flex_col()
-            .child(completion)
-            .child(count)
-            .child(text_size)
-            .child(place)
-            .child(dark)
-    }
-
-    fn page_prediction(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let behaviour = self.core.behaviour;
-        let style = self.row(
-            theme,
-            "Behaviour",
-            "Careful: only slips it knows, a next word only when sure. Balanced: the default. Eager: fixes any word one clear edit away and offers the next word readily.",
-            self.choice(
-                theme,
-                vec![
-                    ("Careful", behaviour == Behaviour::Careful, |e| e.core.behaviour = Behaviour::Careful),
-                    ("Balanced", behaviour == Behaviour::Balanced, |e| e.core.behaviour = Behaviour::Balanced),
-                    ("Eager", behaviour == Behaviour::Eager, |e| e.core.behaviour = Behaviour::Eager),
-                ],
-                cx,
-            ),
-        );
-        let complete = self.row(
-            theme,
-            "Complete words",
-            "Offer the rest of the word you are typing, and the next word. Spelling fixes are offered either way.",
-            self.switch(
-                theme,
-                "complete",
-                self.core.complete,
-                |e| e.core.complete = !e.core.complete,
-                cx,
-            ),
-        );
-        let letters = self.row(
-            theme,
-            "Letters before completing",
-            "How much of a word you type before it is completed.",
-            self.number(
-                theme,
-                "letters",
-                self.core.min_letters.to_string(),
-                (
-                    |e| e.core.min_letters = e.core.min_letters.saturating_sub(1).max(1),
-                    |e| e.core.min_letters = (e.core.min_letters + 1).min(4),
-                ),
-                cx,
-            ),
-        );
-        let next = self.row(
-            theme,
-            "Suggest the next word",
-            "After a space, offer the likely next word.",
-            self.switch(
-                theme,
-                "next",
-                self.core.next_word,
-                |e| e.core.next_word = !e.core.next_word,
-                cx,
-            ),
-        );
-        let hinglish = self.row(
-            theme,
-            "Hinglish words",
-            "Suggest and keep Hindi written in English letters. English always comes first.",
-            self.switch(
-                theme,
-                "hinglish",
-                self.core.hinglish,
-                |e| e.core.hinglish = !e.core.hinglish,
-                cx,
-            ),
-        );
-        let banglish = self.row(
-            theme,
-            "Banglish words",
-            "Suggest and keep Bengali written in English letters. English always comes first.",
-            self.switch(
-                theme,
-                "banglish",
-                self.core.banglish,
-                |e| e.core.banglish = !e.core.banglish,
-                cx,
-            ),
-        );
         let emoji = self.row(
             theme,
-            "Suggest emoji",
-            "Type lol, love or thanks and the strip offers 😂, ❤️ or 🙏 after the word suggestions. Type ; and a name, like ;crying face, to search them all.",
+            "Emoji",
+            "Type lol or love and the strip offers an emoji. Type ; and a name, like ;crying face, to search them all.",
             self.switch(theme, "emoji", self.core.emoji, |e| e.core.emoji = !e.core.emoji, cx),
         );
         div()
             .flex()
             .flex_col()
-            .child(style)
+            .child(show)
             .child(complete)
-            .child(letters)
-            .child(next)
-            .child(hinglish)
-            .child(banglish)
+            .child(count)
+            .child(text_size)
+            .child(place)
+            .child(dark)
             .child(emoji)
-    }
-
-    fn page_autocorrect(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let typos = self.row(
-            theme,
-            "Fix clear typos",
-            "When you finish a word. Backspace right after undoes it.",
-            self.switch(
-                theme,
-                "typos",
-                self.core.autocorrect,
-                |e| e.core.autocorrect = !e.core.autocorrect,
-                cx,
-            ),
-        );
-        let caps = self.row(
-            theme,
-            "Capitalise new sentences",
-            "After . ! or ? and after Enter, in other apps.",
-            self.switch(
-                theme,
-                "caps",
-                self.core.capitalise,
-                |e| e.core.capitalise = !e.core.capitalise,
-                cx,
-            ),
-        );
-        let grammar = self.row(
-            theme,
-            "Fix common grammar slips",
-            "a apple, your welcome, its not, the the, could of, their going, to much, they was. In other apps.",
-            self.switch(
-                theme,
-                "grammar",
-                self.core.grammar,
-                |e| e.core.grammar = !e.core.grammar,
-                cx,
-            ),
-        );
-        let highlight = self.row(
-            theme,
-            "Highlight fixes",
-            "A brief underline on the word that changed, in this editor.",
-            self.switch(
-                theme,
-                "highlight",
-                self.prefs.highlight_fixes,
-                |e| e.prefs.highlight_fixes = !e.prefs.highlight_fixes,
-                cx,
-            ),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .child(typos)
-            .child(caps)
-            .child(grammar)
-            .child(highlight)
     }
 
     fn page_learning(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let learn = self.row(
             theme,
             "Learn from what I type",
-            "Finished lines teach it your words and phrases. Password fields are never read.",
+            "Finished lines teach it your words and phrases, and a slip you fix by hand is fixed for you next time. Password fields are never read.",
             self.switch(
                 theme,
                 "learn",
                 self.core.learn,
                 |e| e.core.learn = !e.core.learn,
-                cx,
-            ),
-        );
-        let fixes = self.row(
-            theme,
-            "Remember my corrections",
-            "When you fix a word by hand, the same slip is fixed for you next time. Backspace right after a fix takes it back and forgets it.",
-            self.switch(
-                theme,
-                "learn-fixes",
-                self.core.learn_fixes,
-                |e| e.core.learn_fixes = !e.core.learn_fixes,
                 cx,
             ),
         );
@@ -643,19 +601,6 @@ impl Editor {
             "Learn from text or Markdown files.",
             self.button(theme, "import", "Choose files", false)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import(cx))),
-        );
-        let apps = self.row(
-            theme,
-            "Leave these programs alone",
-            "Program names separated by commas, for example keepass.exe.",
-            self.field_box(
-                theme,
-                Field::Apps,
-                "apps",
-                "keepass.exe, bank.exe",
-                240.0,
-                cx,
-            ),
         );
         let query = self.inputs.search.to_lowercase();
         let words: Vec<String> = self
@@ -730,9 +675,7 @@ impl Editor {
             .flex()
             .flex_col()
             .child(learn)
-            .child(fixes)
             .child(import)
-            .child(apps)
             .child(words_box)
             .child(clear)
     }
@@ -912,8 +855,8 @@ impl Editor {
     fn page_general(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let on = self.row(
             theme,
-            "Suggest while I type",
-            "Everything at once in other apps: suggestions, autocorrect and learning.",
+            "Typeahead",
+            "The master switch. Off, nothing in any app is fixed, suggested or learned.",
             self.switch(
                 theme,
                 "enabled",
@@ -922,9 +865,10 @@ impl Editor {
                 cx,
             ),
         );
+        self.lock(!self.core.enabled);
         let fullscreen = self.row(
             theme,
-            "Suggest in full-screen apps",
+            "Work in full-screen apps",
             "Off by default: games, videos and presentations are left alone.",
             self.switch(
                 theme,
@@ -934,6 +878,20 @@ impl Editor {
                 cx,
             ),
         );
+        let apps = self.row(
+            theme,
+            "Leave these programs alone",
+            "Program names separated by commas, for example keepass.exe.",
+            self.field_box(
+                theme,
+                Field::Apps,
+                "apps",
+                "keepass.exe, bank.exe",
+                240.0,
+                cx,
+            ),
+        );
+        self.lock(false);
         #[cfg(windows)]
         let startup = {
             let on = startup::enabled();
@@ -959,6 +917,7 @@ impl Editor {
             .flex_col()
             .child(on)
             .child(fullscreen)
+            .child(apps)
             .children(startup)
             .child(
                 div()
@@ -978,7 +937,7 @@ impl Editor {
 
     pub fn open_settings(&mut self) {
         if !matches!(self.view, crate::View::Settings(_)) {
-            self.view = crate::View::Settings(Section::Suggestions);
+            self.view = crate::View::Settings(Section::Writing);
         }
         self.field = None;
     }

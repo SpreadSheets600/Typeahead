@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::{
     charlm::CharLm,
     model::{Model, Suggestion},
-    spell::Speller,
+    spell::{COST_WEIGHT, Speller, typo_cost},
     tokenize::is_word,
 };
 
@@ -100,11 +100,12 @@ pub fn ranked_spellings(
     limit: usize,
 ) -> Vec<(String, f32)> {
     let context = lm.context(left);
+    let typed: Vec<char> = word.to_lowercase().chars().collect();
     let mut ranked: Vec<(String, f32)> = speller
         .candidates(word, max_dist, limit)
         .into_iter()
         .map(|c| {
-            let score = context.score(&format!("{c} "));
+            let score = context.score(&format!("{c} ")) - COST_WEIGHT * typo_cost(&typed, &c);
             (c, score)
         })
         .collect();
@@ -133,7 +134,7 @@ pub fn best_in_context(
     word: &str,
     left: &str,
 ) -> Option<String> {
-    let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+    let plain = word.chars().all(char::is_lowercase);
     if !plain || speller.knows(word) {
         return None;
     }
@@ -164,11 +165,13 @@ fn best_loose(
         return None;
     }
     let context = lm.context(&spaced(left));
+    let typed: Vec<char> = word.to_lowercase().chars().collect();
     let mut ranked: Vec<(String, f32)> = speller
         .candidates_any_start(word, 1, 8)
         .into_iter()
         .map(|c| {
-            let score = context.score(&format!("{c} ")) + follow_bonus(follows, &c);
+            let score = context.score(&format!("{c} ")) + follow_bonus(follows, &c)
+                - COST_WEIGHT * typo_cost(&typed, &c);
             (c, score)
         })
         .collect();
@@ -194,7 +197,7 @@ pub fn best_with_right(
     right: &str,
 ) -> Option<String> {
     let right = right.trim();
-    let plain = word.chars().all(|c| c.is_lowercase() || c == '\'');
+    let plain = word.chars().all(char::is_lowercase);
     if word.chars().count() < MIN_CONTEXT_LEN || !plain || right.is_empty() || speller.knows(word) {
         return None;
     }

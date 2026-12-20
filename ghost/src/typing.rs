@@ -6,12 +6,23 @@ use engine::{
     corrections::Corrections,
     dictionary::Dictionary,
     emoji, grammar,
+    ledger::{self, Ledger},
     predict::{self, typed_prefix},
     settings::{Behaviour, Settings},
     spell::{distance, match_case},
 };
 
 const WATCHED: usize = 6;
+
+const MIN_LETTERS: usize = 2;
+
+/// Words that are easily swapped for each other. Only pairs the character model can tell apart
+/// from the words before alone: "is their" and "I saw there" are valid, so those are left out.
+const CONFUSABLE: &[(&str, &str)] = &[("then", "than"), ("were", "where")];
+
+/// How many nats better the other word must fit the sentence so far before it replaces one the
+/// user typed, about 55 times as likely.
+const CONFUSABLE_GAIN: f32 = 4.0;
 
 const SHORTCUT: char = ';';
 const SEPARATORS: &str = " ,!?;:";
@@ -52,6 +63,7 @@ pub struct Typing {
     speller: Speller,
     dictionary: Dictionary,
     corrections: Corrections,
+    ledger: Ledger,
     watches: Vec<Watch>,
     undo: Option<Undo>,
     declined: HashSet<String>,
@@ -75,11 +87,12 @@ impl Typing {
         }
 
         Self {
-            speller: Speller::new(model.vocab()),
+            speller: Speller::bundled(model.vocab()),
             model,
             lm: CharLm::bundled(),
             dictionary,
             corrections,
+            ledger: Ledger::default(),
             watches: Vec::new(),
             undo: None,
             declined: HashSet::new(),
@@ -88,6 +101,11 @@ impl Typing {
             shown: None,
             choices: Vec::new(),
         }
+    }
+
+    pub fn with_ledger(mut self, ledger: Ledger) -> Self {
+        self.ledger = ledger;
+        self
     }
 
     pub fn model(&self) -> &Model {
@@ -165,7 +183,7 @@ impl Typing {
             .map(|w| w.word.clone());
         if let Some(old) = edited
             && untouched
-            && settings.learn_fixes
+            && settings.learns()
             && self.is_manual_fix(&old, &word)
         {
             let real_word = self.speller.knows(&old);
@@ -211,19 +229,19 @@ impl Typing {
             .chars()
             .last()
             .is_none_or(|c| c.is_whitespace() || OPENERS.contains(c));
-        if word.is_empty() || !after_space {
+        if word.is_empty() || !after_space || grammar::is_command(word) {
             return None;
         }
         // "i.e." and "(i)" are not the pronoun, so "i" never fires on a closer.
         let slip_only = CLOSERS.contains(sep);
         if slip_only
-            && (!settings.autocorrect
+            && (!settings.fixes_spelling()
                 || word.eq_ignore_ascii_case("i")
                 || self.speller.slip(word).is_none())
         {
             return None;
         }
-        let learned = (settings.autocorrect && settings.learn_fixes)
+        let learned = (settings.fixes_spelling() && settings.learns())
             .then(|| {
                 self.corrections
                     .get(word)
@@ -238,12 +256,22 @@ impl Typing {
         let left = &before[..start];
         let spelled = learned.clone().or_else(|| {
             settings
-                .autocorrect
+                .fixes_spelling()
                 .then(|| self.spelling_fix(word, left, settings))
                 .flatten()
         });
+        let spelled = spelled.or_else(|| {
+            (settings.fixes_grammar() && settings.behaviour != Behaviour::Careful)
+                .then(|| self.confusable_fix(word, left))
+                .flatten()
+        });
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
-        let tidy = grammar::fix(&current, settings.grammar, settings.capitalise, self.fresh);
+        let tidy = grammar::fix(
+            &current,
+            settings.fixes_grammar(),
+            settings.capitalises(),
+            self.fresh,
+        );
         let (cut, fixed) = match tidy {
             Some(t) => (t.start, t.text),
             None => (start, spelled.clone()?),
@@ -275,19 +303,40 @@ impl Typing {
         Some(Fix { erase, text })
     }
 
+    fn confusable_fix(&self, word: &str, left: &str) -> Option<String> {
+        if !word.chars().all(char::is_lowercase) || left.split_whitespace().count() < 2 {
+            return None;
+        }
+        let alt = CONFUSABLE.iter().find_map(|&(a, b)| match word {
+            w if w == a => Some(b),
+            w if w == b => Some(a),
+            _ => None,
+        })?;
+        let context = self.lm.context(left);
+        let gain = context.score(&format!("{alt} ")) - context.score(&format!("{word} "));
+        (gain >= CONFUSABLE_GAIN).then(|| alt.to_string())
+    }
+
     fn spelling_fix(&self, word: &str, left: &str, settings: &Settings) -> Option<String> {
         let slip = self.speller.slip(word);
         if settings.behaviour == Behaviour::Careful {
             return slip;
         }
-        slip.or_else(|| predict::best_in_context(&self.speller, &self.lm, &self.model, word, left))
-            .or_else(|| self.speller.correct_confident(word))
-            .or_else(|| {
-                (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
-                    .then(|| self.speller.correct(word))
-                    .flatten()
-            })
-            .filter(|fixed| settings.allows(fixed) && !engine::lang::is_rare(fixed))
+        slip.or_else(|| {
+            predict::best_in_context(&self.speller, &self.lm, &self.model, word, left)
+                .or_else(|| self.speller.correct_confident(word))
+                .or_else(|| {
+                    (settings.behaviour == Behaviour::Eager && word.chars().count() >= 4)
+                        .then(|| {
+                            self.speller
+                                .split(word)
+                                .or_else(|| self.speller.correct(word))
+                        })
+                        .flatten()
+                })
+                // English comes first: a typo is never turned into a Hindi or Bengali word.
+                .filter(|fixed| !engine::lang::is_romanized(fixed) && !engine::lang::is_rare(fixed))
+        })
     }
 
     pub fn backspace(&mut self) -> Option<Fix> {
@@ -381,7 +430,7 @@ impl Typing {
     }
 
     pub fn refresh_vocabulary(&mut self) {
-        self.speller = Speller::new(self.model.vocab());
+        self.speller = Speller::bundled(self.model.vocab());
     }
 
     pub fn reset(&mut self) {
@@ -401,13 +450,40 @@ impl Typing {
                 self.model.record_choice(&offered, &chosen);
             }
             if !self.line.trim().is_empty() {
-                self.model.learn(&self.line);
+                let text = self.vetted(&self.line.clone());
+                self.model.learn(&text);
                 self.refresh_vocabulary();
             }
         }
         self.shown = None;
         self.line.clear();
         self.fresh = true;
+    }
+
+    /// The line with every unproven new word cut out (the text around it is kept, as separate
+    /// lines), so a slip left in a line is not learned as a word.
+    fn vetted(&mut self, line: &str) -> String {
+        let today = ledger::today();
+        self.ledger.expire(today);
+        let (mut kept, mut part) = (Vec::new(), Vec::new());
+        for token in line.split_whitespace() {
+            let word = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+            let new = !word.is_empty()
+                && word.chars().all(|c| c.is_alphabetic() || c == '\'')
+                && !self.speller.knows(word)
+                && !self.dictionary.contains(word);
+            if new && !self.ledger.note(word, today) {
+                kept.push(part.join(" "));
+                part.clear();
+            } else {
+                part.push(token);
+            }
+        }
+        kept.push(part.join(" "));
+        if let Err(e) = self.ledger.save() {
+            eprintln!("could not save the pending words: {e}");
+        }
+        kept.join("\n")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -451,9 +527,8 @@ impl Typing {
                 .collect();
         }
         let prefix = typed_prefix(&self.line);
-        let typing_word = prefix.chars().count() >= settings.min_letters;
+        let typing_word = prefix.chars().count() >= MIN_LETTERS;
         let next_word = settings.complete
-            && settings.next_word
             && prefix.is_empty()
             && self.line.ends_with(' ')
             && self
@@ -581,6 +656,15 @@ mod tests {
         )
     }
 
+    fn bundled(dir: &str) -> Typing {
+        let mut typing = typing(dir);
+        let mut model = Model::default();
+        engine::base::seed_bundled(&mut model);
+        typing.model = model;
+        typing.refresh_vocabulary();
+        typing
+    }
+
     fn type_text(typing: &mut Typing, settings: &Settings, text: &str) -> Option<Fix> {
         let mut fix = None;
         for c in text.chars() {
@@ -653,5 +737,47 @@ mod tests {
         assert_eq!(typing.line, "ok teh ");
         assert!(typing.last_fix().is_none());
         assert!(!typing.dictionary.contains("teh"));
+    }
+
+    #[test]
+    fn english_comes_first_and_swapped_small_words_are_fixed() {
+        let mut typing = bundled("bundled");
+        let settings = Settings::default();
+        let fixes = |typing: &mut Typing, text: &str| -> Vec<String> {
+            typing.reset();
+            let mut out = Vec::new();
+            for c in text.chars() {
+                typing.push(c);
+                let fix = typing
+                    .expand(&settings)
+                    .or_else(|| typing.autocorrect(&settings));
+                out.extend(fix.map(|f| f.text));
+            }
+            out
+        };
+        assert!(fixes(&mut typing, "kemon aschis lol").is_empty());
+        assert_eq!(fixes(&mut typing, "i need ot test"), ["I ", "to "]);
+        assert_eq!(
+            fixes(&mut typing, "we see weather ti is"),
+            ["see whether ", "it "]
+        );
+    }
+
+    #[test]
+    fn a_new_word_is_only_learned_after_repeated_use() {
+        let mut typing = typing("ledger");
+        let line = "we met ettos today";
+        for _ in 0..5 {
+            assert!(!typing.vetted(line).contains("ettos"));
+        }
+        assert!(typing.vetted(line).contains("ettos"));
+    }
+
+    #[test]
+    fn fixes_a_confused_word_the_sentence_clearly_rules_out() {
+        let (settings, mut typing) = (Settings::default(), bundled("confusable"));
+        let fix = type_text(&mut typing, &settings, "ok they where ").expect("where is fixed");
+        assert_eq!(fix.text, "were ");
+        assert!(type_text(&mut typing, &settings, "ok I know where ").is_none());
     }
 }

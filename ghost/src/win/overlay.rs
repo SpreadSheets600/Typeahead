@@ -1,7 +1,6 @@
 use std::{
     mem::size_of,
     sync::Mutex,
-    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -61,7 +60,7 @@ use engine::settings::{Settings, StripPlace};
 
 use super::{
     anchor::Place,
-    hooks::{Event, PAUSED, send},
+    hooks::{Event, send},
 };
 
 const WM_STRIP: u32 = WM_APP + 1;
@@ -591,7 +590,8 @@ unsafe fn add_tray(hwnd: HWND) {
 unsafe fn tray_menu(hwnd: HWND) {
     unsafe {
         let menu = CreatePopupMenu().expect("popup menu");
-        let paused = PAUSED.load(Ordering::Relaxed);
+        let settings = Settings::load();
+        let paused = !settings.enabled;
         let _ = AppendMenuW(
             menu,
             MF_STRING,
@@ -602,7 +602,7 @@ unsafe fn tray_menu(hwnd: HWND) {
             menu,
             MF_STRING,
             4,
-            if Settings::load().show_strip {
+            if settings.show_strip {
                 w!("Hide suggestions\tCtrl+Alt+Space")
             } else {
                 w!("Show suggestions\tCtrl+Alt+Space")
@@ -610,6 +610,7 @@ unsafe fn tray_menu(hwnd: HWND) {
         );
         let _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings..."));
         let _ = AppendMenuW(menu, MF_STRING, 5, w!("Open editor"));
+        let _ = AppendMenuW(menu, MF_STRING, 6, w!("Check for updates..."));
         let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit"));
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
@@ -627,11 +628,22 @@ unsafe fn tray_menu(hwnd: HWND) {
         let _ = DestroyMenu(menu);
         match choice.0 {
             1 => {
-                PAUSED.store(!paused, Ordering::Relaxed);
+                let settings = Settings {
+                    enabled: paused,
+                    ..settings
+                };
+                if let Err(e) = settings.save() {
+                    super::message(&format!("Could not save the settings: {e}"));
+                }
                 show(hwnd, None);
             }
             3 => open_app("--settings"),
             5 => open_app("--editor"),
+            6 => {
+                let _ = std::process::Command::new("explorer")
+                    .arg("https://github.com/SpreadSheets600/Typeahead/releases/latest")
+                    .spawn();
+            }
             4 => send(Event::ToggleStrip),
             2 => {
                 let nid = NOTIFYICONDATAW {

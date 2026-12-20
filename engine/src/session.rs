@@ -127,7 +127,7 @@ impl Session {
         Self {
             known: vocab.keys().cloned().collect(),
             declined: HashSet::new(),
-            speller: Speller::new(vocab),
+            speller: Speller::bundled(vocab),
             lm: Arc::new(CharLm::bundled()),
             model: Arc::new(RwLock::new(model)),
             store,
@@ -157,7 +157,7 @@ impl Session {
                 .expect("model lock")
                 .learn(&unseen.join("\n"));
             self.known.extend(unseen.iter().map(|w| w.to_string()));
-            self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+            self.speller = Speller::bundled(self.model.read().expect("model lock").vocab());
         }
         self.declined
             .extend(dictionary.words().into_iter().map(String::from));
@@ -227,7 +227,7 @@ impl Session {
             .collect();
         self.model.write().expect("model lock").learn(text);
         self.known.extend(words.iter().cloned());
-        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        self.speller = Speller::bundled(self.model.read().expect("model lock").vocab());
         self.save();
         words.len()
     }
@@ -242,7 +242,7 @@ impl Session {
         }
         let vocab = self.model.read().expect("model lock").vocab();
         self.known = vocab.keys().cloned().collect();
-        self.speller = Speller::new(vocab);
+        self.speller = Speller::bundled(vocab);
         self.declined.clear();
         self.text.clear();
         self.history.clear();
@@ -425,7 +425,7 @@ impl Session {
         self.known.insert(word.to_lowercase());
         self.declined.insert(word.to_lowercase());
         self.model.write().expect("model lock").learn(word);
-        self.speller = Speller::new(self.model.read().expect("model lock").vocab());
+        self.speller = Speller::bundled(self.model.read().expect("model lock").vocab());
         if let Some(dictionary) = self.dictionary.as_mut()
             && let Err(e) = dictionary.add(word)
         {

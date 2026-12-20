@@ -1,0 +1,1 @@
+words_extra.txt: common English words (frequency list from the SymSpell project, MIT licence, derived from Google Books n-grams and SCOWL), used only for spell checking, with counts scaled to the main word list.

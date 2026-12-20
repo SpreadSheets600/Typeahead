@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engine::{Model, Store, corrections::Corrections, dictionary::Dictionary, settings::Settings};
+use engine::{
+    Model, Store, corrections::Corrections, dictionary::Dictionary, ledger::Ledger,
+    settings::Settings,
+};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND},
@@ -31,7 +34,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, PAUSED, SENT, SHOWN},
+    hooks::{Event, SENT, SHOWN},
     overlay::{self, Strip},
     uia::Uia,
 };
@@ -125,7 +128,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         Dictionary::load().expect("the data folder exists: the database opened from it");
     let corrections =
         Corrections::load().expect("the data folder exists: the database opened from it");
-    let mut typing = Typing::new(model, dictionary, corrections);
+    let mut typing = Typing::new(model, dictionary, corrections)
+        .with_ledger(Ledger::load().expect("the data folder exists: the database opened from it"));
     let mut settings = Settings::load();
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
@@ -190,7 +194,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 }
             }
             Event::Enter => {
-                let learn = learn_ok && !suppressed && !idle && settings.learn;
+                let learn = learn_ok && !suppressed && !idle && settings.learns();
                 typing.enter(learn);
                 unsaved += u32::from(learn);
                 if unsaved >= SAVE_EVERY {
@@ -222,7 +226,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) {
+        let words = if suppressed || idle || !settings.suggests() {
             Vec::new()
         } else {
             typing.suggestions(&settings)
@@ -237,7 +241,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         let undo = (!suppressed && !idle)
             .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
             .flatten();
-        let strip = (settings.show_strip && (!words.is_empty() || undo.is_some())).then(|| Strip {
+        let strip = (settings.suggests() && (!words.is_empty() || undo.is_some())).then(|| Strip {
             words,
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| typing.typed_word().to_string()),

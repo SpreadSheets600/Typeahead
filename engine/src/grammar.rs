@@ -23,6 +23,71 @@ const COMPARATIVES: &[&str] = &[
     "more", "less", "better", "worse", "rather", "bigger", "smaller", "faster", "larger",
     "greater", "higher", "lower",
 ];
+/// Shell and tool commands that are not English words. Words like "cat" or "type" are left out:
+/// they are real words and must still be capitalised at the start of a sentence.
+const COMMANDS: &[&str] = &[
+    "cd",
+    "ls",
+    "pwd",
+    "rm",
+    "mv",
+    "cp",
+    "mkdir",
+    "rmdir",
+    "git",
+    "gh",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "bun",
+    "cargo",
+    "rustc",
+    "rustup",
+    "pip",
+    "pip3",
+    "python",
+    "python3",
+    "node",
+    "deno",
+    "docker",
+    "kubectl",
+    "sudo",
+    "apt",
+    "brew",
+    "curl",
+    "wget",
+    "ssh",
+    "scp",
+    "grep",
+    "sed",
+    "awk",
+    "chmod",
+    "chown",
+    "cls",
+    "ipconfig",
+    "winget",
+    "vim",
+    "nvim",
+    "nano",
+    "uv",
+    "ruff",
+    "tmux",
+    "ffmpeg",
+    "adb",
+    "wsl",
+    "powershell",
+    "cmd",
+    "tar",
+    "unzip",
+];
+
+pub fn is_command(word: &str) -> bool {
+    COMMANDS.contains(&word.to_lowercase().as_str())
+}
+
+const WHETHER_AFTER: &[&str] = &["see", "know", "ask", "wonder", "decide", "unsure", "check"];
+
 const MODALS: &[&str] = &["could", "should", "would", "must", "might"];
 
 const SILENT_H: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
@@ -82,6 +147,7 @@ fn pair_fix(prev: &str, word: &str) -> Option<String> {
         "its" if ITS.contains(&w.as_str()) => Some(text("it's", word)),
         _ if p == w && NOT_DOUBLED.contains(&w.as_str()) => Some(prev.to_string()),
         _ if w == "of" && MODALS.contains(&p.as_str()) => Some(text(&p, "have")),
+        _ if w == "weather" && WHETHER_AFTER.contains(&p.as_str()) => Some(text(&p, "whether")),
         _ if w == "then" && COMPARATIVES.contains(&p.as_str()) => Some(text(&p, "than")),
         "there" | "their" if THEYRE.contains(&w.as_str()) => Some(text("they're", word)),
         "their" if THERE_BE.contains(&w.as_str()) => Some(text("there", word)),
@@ -96,9 +162,7 @@ fn pair_fix(prev: &str, word: &str) -> Option<String> {
             };
             Some(text(&p, verb))
         }
-        _ if SINGULAR_SUBJECTS.contains(&p.as_str()) && w == "don't" => {
-            Some(text(&p, "doesn't"))
-        }
+        _ if SINGULAR_SUBJECTS.contains(&p.as_str()) && w == "don't" => Some(text(&p, "doesn't")),
         _ => None,
     }
 }
@@ -152,7 +216,7 @@ pub fn fix(before: &str, grammar: bool, capitalise_starts: bool, fresh: bool) ->
             });
         }
     }
-    let lower_start = word.starts_with(char::is_lowercase);
+    let lower_start = word.starts_with(char::is_lowercase) && !is_command(word);
     (capitalise_starts && lower_start && starts_sentence(left, fresh)).then(|| Fix {
         start,
         text: capitalise(word),
@@ -173,6 +237,7 @@ mod tests {
             ("their going", "they're going"),
             ("their are", "there are"),
             ("to much", "too much"),
+            ("see weather", "see whether"),
             ("suppose to", "supposed to"),
             ("they was", "they were"),
             ("You is", "You are"),
@@ -188,8 +253,26 @@ mod tests {
 
     #[test]
     fn leaves_valid_text_alone() {
-        for typed in ["they were", "he don", "we are", "to be", "their car", "should he have"] {
+        for typed in [
+            "they were",
+            "he don",
+            "we are",
+            "to be",
+            "their car",
+            "should he have",
+        ] {
             assert_eq!(fixed(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn capitalises_a_sentence_start_but_not_a_command() {
+        assert_eq!(
+            fix("hello", false, true, true).map(|f| f.text).as_deref(),
+            Some("Hello")
+        );
+        for command in ["cd", "git", "ls", "sudo", "npm"] {
+            assert!(fix(command, false, true, true).is_none(), "{command}");
         }
     }
 }

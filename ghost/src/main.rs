@@ -1,4 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(test)]
+mod eval;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod typing;
 
