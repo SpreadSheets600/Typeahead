@@ -32,7 +32,7 @@ finish each word. It stays out of the way: terminals are left alone, a fix is dr
 
 | Feature | What it does |
 | :-- | :-- |
-| **Spelling** | Fixes clear slips when you finish a word: swapped letters, a neighbouring key, a dropped or doubled letter, words run together. Contractions (`don't`, `mother's`) and valid word forms are never touched. |
+| **Spelling** | Fixes clear slips when you finish a word: swapped letters, a neighbouring key, a dropped or doubled letter, and words run together (common ones always, any in Eager mode). Contractions (`don't`, `mother's`) and valid word forms are never touched. |
 | **Grammar and capitals** | New sentences get a capital, and `I` always does. `a apple`, `your welcome`, `its not`, `the the`, `could of`, `their going`, `to much`, `they was`, `weather` for `whether` and more are fixed, and `then`/`than` and `were`/`where` when the sentence rules out the typed one. |
 | **Never in your way** | Terminals are left alone, and command words like `cd` and `git` are never capitalised. If you keep typing while a fix is prepared, the fix is dropped instead of garbling your words. <kbd>Backspace</kbd> right after a fix takes it back; do that twice and the word is yours. |
 | **English first, Hinglish and Banglish too** | English always ranks first. Hindi and Bengali written in English letters are known words, never "corrected", and a typo is never turned into one. One switch turns them off. |
