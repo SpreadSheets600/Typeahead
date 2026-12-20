@@ -13,6 +13,8 @@ use engine::{
 
 const WATCHED: usize = 6;
 
+const MIN_LETTERS: usize = 2;
+
 const SHORTCUT: char = ';';
 const SEPARATORS: &str = " ,!?;:";
 const CLOSERS: &str = ".)";
@@ -165,7 +167,7 @@ impl Typing {
             .map(|w| w.word.clone());
         if let Some(old) = edited
             && untouched
-            && settings.learn_fixes
+            && settings.learns()
             && self.is_manual_fix(&old, &word)
         {
             let real_word = self.speller.knows(&old);
@@ -217,13 +219,13 @@ impl Typing {
         // "i.e." and "(i)" are not the pronoun, so "i" never fires on a closer.
         let slip_only = CLOSERS.contains(sep);
         if slip_only
-            && (!settings.autocorrect
+            && (!settings.fixes_spelling()
                 || word.eq_ignore_ascii_case("i")
                 || self.speller.slip(word).is_none())
         {
             return None;
         }
-        let learned = (settings.autocorrect && settings.learn_fixes)
+        let learned = (settings.fixes_spelling() && settings.learns())
             .then(|| {
                 self.corrections
                     .get(word)
@@ -238,12 +240,17 @@ impl Typing {
         let left = &before[..start];
         let spelled = learned.clone().or_else(|| {
             settings
-                .autocorrect
+                .fixes_spelling()
                 .then(|| self.spelling_fix(word, left, settings))
                 .flatten()
         });
         let current = format!("{left}{}", spelled.as_deref().unwrap_or(word));
-        let tidy = grammar::fix(&current, settings.grammar, settings.capitalise, self.fresh);
+        let tidy = grammar::fix(
+            &current,
+            settings.fixes_grammar(),
+            settings.capitalises(),
+            self.fresh,
+        );
         let (cut, fixed) = match tidy {
             Some(t) => (t.start, t.text),
             None => (start, spelled.clone()?),
@@ -451,9 +458,8 @@ impl Typing {
                 .collect();
         }
         let prefix = typed_prefix(&self.line);
-        let typing_word = prefix.chars().count() >= settings.min_letters;
-        let next_word = settings.next_word
-            && prefix.is_empty()
+        let typing_word = prefix.chars().count() >= MIN_LETTERS;
+        let next_word = prefix.is_empty()
             && self.line.ends_with(' ')
             && self
                 .model

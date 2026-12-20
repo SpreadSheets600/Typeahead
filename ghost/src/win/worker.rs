@@ -190,7 +190,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
                 }
             }
             Event::Enter => {
-                let learn = learn_ok && !suppressed && !idle && settings.learn;
+                let learn = learn_ok && !suppressed && !idle && settings.learns();
                 typing.enter(learn);
                 unsaved += u32::from(learn);
                 if unsaved >= SAVE_EVERY {
@@ -222,7 +222,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) {
+        let words = if suppressed || idle || PAUSED.load(Ordering::Relaxed) || !settings.suggests()
+        {
             Vec::new()
         } else {
             typing.suggestions(&settings)
@@ -237,7 +238,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, model: Model, mut store: Stor
         let undo = (!suppressed && !idle)
             .then(|| typing.last_fix().map(|word| format!("keep “{word}”")))
             .flatten();
-        let strip = (settings.show_strip && (!words.is_empty() || undo.is_some())).then(|| Strip {
+        let strip = (settings.suggests() && (!words.is_empty() || undo.is_some())).then(|| Strip {
             words,
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| typing.typed_word().to_string()),

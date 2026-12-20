@@ -44,16 +44,11 @@ pub struct Settings {
 
     pub behaviour: Behaviour,
 
-    pub hinglish: bool,
-    pub banglish: bool,
+    pub romanised: bool,
 
     pub strip_place: StripPlace,
 
     pub suggestions: usize,
-
-    pub min_letters: usize,
-
-    pub next_word: bool,
 
     pub autocorrect: bool,
 
@@ -65,8 +60,6 @@ pub struct Settings {
 
     pub learn: bool,
 
-    pub learn_fixes: bool,
-
     pub excluded_apps: Vec<String>,
 
     pub text_size: u32,
@@ -77,22 +70,18 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
-            show_strip: true,
+            show_strip: false,
             emoji: true,
             in_fullscreen: false,
             strip_place: StripPlace::Above,
             behaviour: Behaviour::Balanced,
-            hinglish: true,
-            banglish: true,
+            romanised: true,
             suggestions: 3,
-            min_letters: 2,
-            next_word: true,
             autocorrect: true,
             capitalise: true,
             grammar: true,
             shortcuts: BTreeMap::new(),
             learn: true,
-            learn_fixes: true,
             excluded_apps: Vec::new(),
             text_size: 16,
             dark: true,
@@ -123,7 +112,6 @@ impl Settings {
 
     fn clamped(mut self) -> Self {
         self.suggestions = self.suggestions.clamp(1, 5);
-        self.min_letters = self.min_letters.clamp(1, 4);
         self.text_size = self.text_size.clamp(12, 32);
         for app in &mut self.excluded_apps {
             *app = app.trim().to_lowercase();
@@ -137,18 +125,70 @@ impl Settings {
         self
     }
 
+    /// Every option below the master switch is ignored while it is off, so no code path can
+    /// act on a sub-setting by itself.
+    pub fn fixes_spelling(&self) -> bool {
+        self.enabled && self.autocorrect
+    }
+
+    pub fn fixes_grammar(&self) -> bool {
+        self.enabled && self.grammar
+    }
+
+    pub fn capitalises(&self) -> bool {
+        self.enabled && self.capitalise
+    }
+
+    pub fn suggests(&self) -> bool {
+        self.enabled && self.show_strip
+    }
+
+    pub fn learns(&self) -> bool {
+        self.enabled && self.learn
+    }
+
     pub fn shortcut(&self, name: &str) -> Option<&str> {
         self.shortcuts.get(&name.to_lowercase()).map(String::as_str)
     }
 
     pub fn allows(&self, word: &str) -> bool {
-        (self.hinglish || !crate::lang::is_hinglish(word))
-            && (self.banglish || !crate::lang::is_banglish(word))
+        self.romanised || !crate::lang::is_romanized(word)
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {
         self.excluded_apps
             .iter()
             .any(|a| a.eq_ignore_ascii_case(process))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_master_switch_overrides_every_option() {
+        let all_on = Settings {
+            show_strip: true,
+            ..Settings::default()
+        };
+        assert!(
+            all_on.fixes_spelling()
+                && all_on.fixes_grammar()
+                && all_on.capitalises()
+                && all_on.suggests()
+                && all_on.learns()
+        );
+        let off = Settings {
+            enabled: false,
+            ..all_on
+        };
+        assert!(
+            !off.fixes_spelling()
+                && !off.fixes_grammar()
+                && !off.capitalises()
+                && !off.suggests()
+                && !off.learns()
+        );
     }
 }

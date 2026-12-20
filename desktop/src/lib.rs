@@ -66,6 +66,9 @@ const COMMANDS: [(Command, &str, &str); 7] = [
 ];
 
 struct Editor {
+    /// Controls built while this is set are greyed out and ignore clicks.
+    locked: std::cell::Cell<bool>,
+    page_off: std::cell::Cell<bool>,
     session: Session,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -345,8 +348,8 @@ impl Editor {
 
     fn apply_switches(&mut self) {
         self.session.set_tuning(&self.core);
-        self.session.set_autocorrect(self.core.autocorrect);
-        self.session.set_learning(self.core.learn);
+        self.session.set_autocorrect(self.core.fixes_spelling());
+        self.session.set_learning(self.core.learns());
     }
 
     fn current_line(&mut self, theme: &Theme, caret_on: bool) -> StyledText {
@@ -437,7 +440,7 @@ impl Editor {
     }
 
     fn strip(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.core.show_strip {
+        if !self.core.suggests() {
             return None;
         }
         let count = self.core.suggestions;
@@ -1082,6 +1085,8 @@ pub fn run() -> ExitCode {
                         focus.focus(window, cx);
                         let welcome = !prefs.welcomed;
                         let mut editor = Editor {
+                            locked: Default::default(),
+                            page_off: Default::default(),
                             session,
                             focus,
                             scroll: ScrollHandle::new(),
