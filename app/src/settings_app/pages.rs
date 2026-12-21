@@ -1,10 +1,8 @@
 use engine::Care;
 use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px};
 
-use crate::{
-    Field, MONO, Section, SettingsApp, Theme, UI, icon,
-    settings::{Settings, StripPlace},
-};
+use super::{Field, MONO, Section, SettingsApp, Theme, UI, icon};
+use crate::settings::{Settings, StripPlace};
 
 impl Section {
     const ALL: [Section; 5] = [
