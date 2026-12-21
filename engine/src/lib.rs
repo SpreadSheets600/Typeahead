@@ -1,22 +1,5 @@
-pub mod base;
-pub mod charlm;
-pub mod corrections;
-pub mod dictionary;
-pub mod edit;
-pub mod emoji;
-pub mod grammar;
-pub mod lang;
-pub mod ledger;
-pub mod markdown;
-pub mod model;
-pub mod predict;
-pub mod session;
-pub mod settings;
+pub mod lexicon;
 pub mod spell;
-pub mod store;
-pub mod tokenize;
 
-pub use model::{Model, Suggestion};
-pub use session::Session;
+pub use lexicon::Lexicon;
 pub use spell::Speller;
-pub use store::Store;

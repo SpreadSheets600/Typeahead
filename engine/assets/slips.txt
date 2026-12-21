@@ -1,0 +1,121 @@
+i	I
+im	I'm
+ive	I've
+i'm	I'm
+i'll	I'll
+i'd	I'd
+i've	I've
+cna	can
+teh	the
+hte	the
+adn	and
+nad	and
+taht	that
+thier	their
+wich	which
+waht	what
+yuo	you
+jsut	just
+becuase	because
+beacuse	because
+recieve	receive
+definately	definitely
+seperate	separate
+occured	occurred
+untill	until
+wierd	weird
+alot	a lot
+dont	don't
+doesnt	doesn't
+didnt	didn't
+cant	can't
+isnt	isn't
+wasnt	wasn't
+arent	aren't
+couldnt	couldn't
+wouldnt	wouldn't
+shouldnt	shouldn't
+havent	haven't
+hasnt	hasn't
+youre	you're
+theyre	they're
+thats	that's
+weve	we've
+youve	you've
+theyve	they've
+wouldve	would've
+couldve	could've
+shouldve	should've
+whats	what's
+theres	there's
+heres	here's
+ofcourse	of course
+infact	in fact
+atleast	at least
+tehy	they
+tommorow	tomorrow
+tomorow	tomorrow
+tommorrow	tomorrow
+goverment	government
+enviroment	environment
+accomodate	accommodate
+neccessary	necessary
+necesary	necessary
+freind	friend
+truely	truly
+adress	address
+begining	beginning
+beleive	believe
+buisness	business
+comming	coming
+diffrent	different
+intresting	interesting
+libary	library
+occassion	occasion
+realy	really
+sucess	success
+suprise	surprise
+writting	writing
+thankyou	thank you
+aswell	as well
+incase	in case
+eachother	each other
+everytime	every time
+noone	no one
+alittle	a little
+inspite	in spite
+wont	won't
+hadnt	hadn't
+mustnt	mustn't
+lets	let's
+whos	who's
+hows	how's
+recomend	recommend
+reccomend	recommend
+embarass	embarrass
+existance	existence
+independant	independent
+knowlege	knowledge
+occurence	occurrence
+persistant	persistent
+priviledge	privilege
+refered	referred
+relevent	relevant
+restaraunt	restaurant
+tomatos	tomatoes
+wether	whether
+acheive	achieve
+calender	calendar
+collegue	colleague
+concious	conscious
+dissapear	disappear
+foriegn	foreign
+gaurd	guard
+harrass	harass
+immediatly	immediately
+noticable	noticeable
+paralel	parallel
+posession	possession
+publically	publicly
+sieze	seize
+threshhold	threshold

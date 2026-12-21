@@ -1,0 +1,62 @@
+# Typeahead v2: design
+
+Typeahead fixes spelling and grammar as you type in any Windows app, and suggests the next word, the way a phone keyboard
+does. It must never get in the way of typing, and it must stay **under 200 MB of RAM** while running.
+
+v1 (on `main`) works, but it has two copies of the typing pipeline (the tray app and the editor), and it keeps every
+word list on the heap. v2 starts again, keeping only the data and the parts of v1 that worked.
+
+## Goals
+
+1. Fix spelling slips when you finish a word, only when one fix is clearly right.
+2. Fix common grammar slips at the end of a sentence.
+3. Suggest the next word, ranked by your own writing first.
+4. Learn you: a word you keep putting back becomes yours, and phrases you use rise in the suggestions.
+5. Romanized Hindi and Bengali are known words: never flagged, and a typo is never turned into one.
+6. Under 200 MB while running, everything on your computer.
+
+## Pipeline
+
+```
+keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
+  each key      prefix completion: fst lookup + your counts               (<1 ms)
+  word end      spelling: known slip, held letters, or the clear one-edit  (<5 ms)
+                fix (word frequency minus QWERTY slip cost); romanized
+                words compete but never win
+                next-word suggestions: n-gram backoff + your n-grams
+  sentence end  grammar rules (harper-core)                                (<10 ms)
+  pause         small neural grammar model (t5-tiny, int8, about 33 MB),
+                loaded lazily, unloaded when idle, only for sentences that
+                are mostly English and look wrong, offered and never applied
+learning        SQLite: accepted fixes, undone fixes and new words
+```
+
+The word lists are compiled into fst maps at build time (`engine/build.rs`) and read straight from the exe's read-only
+data, so the OS pages in only the parts a lookup touches and they cost no heap.
+
+## Plan
+
+Each step is one pull request into the `v2` branch, stacked on the one before.
+
+| Step | What | Status |
+| :-- | :-- | :-- |
+| 1 | Engine on fst word lists: speller, romanized gate, eval harness in CI | in review |
+| 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI check on peak memory | |
+| 3 | Next-word suggestions from n-grams and your own counts | |
+| 4 | Learning: undo and accept counts feed your dictionary | |
+| 5 | Grammar rules with harper-core | |
+| 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | |
+
+Not planned: the v1 writing editor, emoji, the character model.
+
+## Notes from research
+
+- Gboard runs a chain of small parts: a spatial model, an fst decoder with an n-gram LM, a 1.4 MB LSTM for the next
+  word and a 20 MB quantized grammar model. A desktop keyboard has no touch coordinates, so the spatial model becomes
+  a QWERTY slip cost.
+- [rabden/t5-tiny-gec-hone](https://huggingface.co/rabden/t5-tiny-gec-hone) (MIT): int8 encoder and decoder of about
+  33 MB, about 30 to 115 ms per sentence on a CPU. It sometimes changes meaning ("have went" became "have been"), so
+  it may only suggest.
+- [arXiv 2511.22769](https://arxiv.org/html/2511.22769v1) is a 60M-parameter transliteration model for romanized Hindi
+  and Bengali. It does not fit the budget, but its IndoTranslit data could grow the romanized word lists.
+- The v1 research notes are in [spelling-grammar-research.md](spelling-grammar-research.md).
