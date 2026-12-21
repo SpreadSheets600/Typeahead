@@ -3,8 +3,8 @@
     python export_context.py OUT_DIR [MODEL REVISION]
 
 Writes OUT_DIR/context.onnx and OUT_DIR/vocab.txt, then prints the model's guesses for a few
-masked sentences so a bad export is obvious. MODEL defaults to Google's BERT-mini (4 layers,
-256 wide, 11M parameters, Apache 2.0), read from its safetensors revision: weights only, no
+masked sentences so a bad export is obvious. MODEL defaults to Google's BERT-medium (8 layers,
+512 wide, 41M parameters, Apache 2.0), read from its safetensors revision: weights only, no
 pickled code.
 """
 
@@ -19,7 +19,7 @@ from onnxruntime.quantization import QuantType, quantize_dynamic
 from transformers import BertForMaskedLM, BertTokenizer
 
 out = Path(sys.argv[1])
-name, revision = sys.argv[2:4] if len(sys.argv) > 3 else ("google/bert_uncased_L-4_H-256_A-4", "refs/pr/2")
+name, revision = sys.argv[2:4] if len(sys.argv) > 3 else ("google/bert_uncased_L-8_H-512_A-8", "refs/pr/1")
 out.mkdir(parents=True, exist_ok=True)
 
 model, info = BertForMaskedLM.from_pretrained(
