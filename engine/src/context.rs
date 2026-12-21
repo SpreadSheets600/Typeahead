@@ -1,7 +1,7 @@
 //! How well words fit their sentence, from a small BERT masked language model (Google's
 //! BERT-mini, int8 ONNX, built by `train/export_context.py`). The speller uses it to pick the fix
 //! the words around a typo call for, and to catch real words typed by mistake.
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 
 use ort::{environment::Environment, session::Session, value::Tensor};
 
@@ -32,7 +32,11 @@ fn text(e: impl std::fmt::Display) -> String {
 
 impl Context {
     pub fn bundled() -> Result<Self, String> {
-        let env = ort::init().build().map_err(text)?;
+        // ONNX Runtime allows one environment per process, so every Context shares it.
+        static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+        let env = ENV
+            .get_or_init(|| ort::init().build().map_err(text))
+            .clone()?;
         let mut builder = Session::builder(&env)
             .map_err(text)?
             // One thread: it runs between keystrokes and must not compete with the app.

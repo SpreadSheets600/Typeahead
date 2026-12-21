@@ -348,7 +348,7 @@ impl Session {
                         word,
                         prev.as_deref(),
                         sentence_start,
-                        left,
+                        (left, ""),
                     )
                 })
         {
@@ -360,6 +360,9 @@ impl Session {
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
             changed = changed.or(Some(typo));
+        }
+        if options.spelling && ends_sentence {
+            line = self.second_pass(line);
         }
         if options.grammar && ends_sentence {
             line = self.with_grammar(line);
@@ -441,6 +444,54 @@ impl Session {
         })
     }
 
+    /// `line` with each word of the sentence it ends with checked again, now with the words on
+    /// both sides: an unclear typo left alone at its word end, and a real word that a slip or a
+    /// commonly confused word fits far better ("I want to go their." to "there").
+    fn second_pass(&mut self, mut line: String) -> String {
+        let body = line.len() - line.chars().last().map_or(0, char::len_utf8);
+        let start = line[..body]
+            .rfind(|c| SENTENCE_ENDS.contains(c))
+            .map_or(0, |i| i + 1);
+        let mut ends = Vec::new();
+        let mut rest = &line[start..body];
+        while let Some(at) = rest.rfind(|c: char| c.is_alphanumeric() || c == '\'') {
+            let end = at + rest[at..].chars().next().map_or(1, char::len_utf8);
+            ends.push(start + end);
+            rest = &rest[..end - last_word(&rest[..end]).len()];
+        }
+        // From the last word back, so a fix never moves a word still to be checked.
+        for end in ends {
+            let word = last_word(&line[..end]).to_string();
+            let at = end - word.len();
+            let left = &line[..at];
+            let after_space = left
+                .chars()
+                .last()
+                .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
+            if !after_space || self.learned.knows(&word.to_lowercase()) {
+                continue;
+            }
+            let sentence_start = at == start || left[start..].trim().is_empty();
+            let prev = (!sentence_start)
+                .then(|| last_word(left.trim_end()).to_lowercase())
+                .filter(|p| !p.is_empty());
+            let typo = spell(
+                &self.speller,
+                &mut self.context,
+                &word,
+                prev.as_deref(),
+                sentence_start,
+                (left, &line[end..]),
+            );
+            if let Some(fixed) = typo {
+                line.replace_range(at..end, &fixed);
+            } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end]) {
+                line.replace_range(at..at + typed.len(), &meant);
+            }
+        }
+        line
+    }
+
     /// `line` with grammar fixes in the sentence it ends with.
     fn with_grammar(&mut self, line: String) -> String {
         let body = &line[..line.len() - line.chars().last().map_or(0, char::len_utf8)];
@@ -460,7 +511,7 @@ impl Session {
     }
 }
 
-/// The speller's fix for `word`, with the sentence so far, `left`, to rank candidates. At the
+/// The speller's fix for `word`, with the text on its `sides` to rank candidates. At the
 /// start of a sentence a capitalised word ("Apprently") is checked as if lowercase; elsewhere a
 /// capital means a name, which is left alone.
 fn spell(
@@ -469,9 +520,9 @@ fn spell(
     word: &str,
     prev: Option<&str>,
     sentence_start: bool,
-    left: &str,
+    (left, right): (&str, &str),
 ) -> Option<String> {
-    let mut rescore = |words: &[&str]| context.as_mut()?.score(left, words, "").ok();
+    let mut rescore = |words: &[&str]| context.as_mut()?.score(left, words, right).ok();
     let mut chars = word.chars();
     let capitalised = chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
     if !(sentence_start && capitalised && word.len() > 1) {
@@ -550,6 +601,15 @@ mod tests {
         assert_eq!(typed(&mut session, "I don;t know "), "I don't know ");
         session.reset();
         assert_eq!(typed(&mut session, "I ate a apple."), "I ate an apple.");
+    }
+
+    #[test]
+    fn checks_the_sentence_again_when_it_ends() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(
+            typed(&mut session, "I want to go their."),
+            "I want to go there."
+        );
     }
 
     #[test]
