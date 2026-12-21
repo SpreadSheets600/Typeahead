@@ -8,6 +8,7 @@ const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
     spelling: true,
     grammar: false,
+    learn: false,
 };
 
 /// Types `text` through the session the way the keyboard hook would, applying every fix, and

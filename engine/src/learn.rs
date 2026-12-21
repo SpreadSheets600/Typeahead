@@ -1,6 +1,6 @@
 //! What Typeahead learns from you, kept in one text file: words you use that the dictionary
-//! lacks, fixes you took back, and the word pairs you write. A new word is only trusted after
-//! repeated use, so a one-off typo never becomes a word.
+//! lacks, fixes you took back, typos you fixed by hand, and the word pairs you write. Each is
+//! only trusted after it repeats, so a one-off slip never becomes a word or a fix.
 use std::{collections::HashMap, fs, io, path::PathBuf};
 
 /// Uses before an unknown word counts as yours.
@@ -9,6 +9,9 @@ const USES_TO_KNOW: u32 = 5;
 /// Times a fix of a word is taken back before the word counts as yours.
 const REVERTS_TO_KNOW: u32 = 2;
 
+/// Times you fix a typo by hand the same way before Typeahead fixes it for you.
+const FIXES_TO_KNOW: u32 = 2;
+
 #[derive(Default)]
 pub struct Learned {
     path: Option<PathBuf>,
@@ -16,6 +19,8 @@ pub struct Learned {
     reverts: HashMap<String, u32>,
     // shortcut: every pair ever written is kept; prune rare ones if the file grows past a few MB.
     pairs: HashMap<String, u32>,
+    /// "typo fix" to how often you fixed it so.
+    fixes: HashMap<String, u32>,
 }
 
 impl Learned {
@@ -41,6 +46,7 @@ impl Learned {
                 "use" => &mut learned.uses,
                 "revert" => &mut learned.reverts,
                 "pair" => &mut learned.pairs,
+                "fix" => &mut learned.fixes,
                 _ => continue,
             };
             table.insert(key.to_string(), count);
@@ -57,6 +63,7 @@ impl Learned {
             ("use", &self.uses),
             ("revert", &self.reverts),
             ("pair", &self.pairs),
+            ("fix", &self.fixes),
         ] {
             for (key, count) in table {
                 text.push_str(&format!("{kind}\t{key}\t{count}\n"));
@@ -85,6 +92,23 @@ impl Learned {
     /// You used a word the dictionary does not know.
     pub fn used(&mut self, word: &str) {
         *self.uses.entry(word.to_lowercase()).or_default() += 1;
+    }
+
+    /// You erased `typo` and wrote `fix` in its place.
+    pub fn fixed(&mut self, typo: &str, fix: &str) {
+        let key = format!("{} {}", typo.to_lowercase(), fix.to_lowercase());
+        *self.fixes.entry(key).or_default() += 1;
+    }
+
+    /// How you fix a lowercase `typo`, once you have fixed it the same way often enough.
+    pub fn fix_of(&self, typo: &str) -> Option<&str> {
+        let from = format!("{typo} ");
+        self.fixes
+            .iter()
+            .filter(|&(_, &n)| n >= FIXES_TO_KNOW)
+            .filter_map(|(pair, &n)| Some((pair.strip_prefix(&from)?, n)))
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(fix, _)| fix)
     }
 
     /// You wrote `next` right after `word`.
@@ -134,12 +158,16 @@ mod tests {
         learned.reverted("teh");
         learned.reverted("teh");
         learned.paired("good", "morning");
+        learned.fixed("ot", "to");
+        assert_eq!(learned.fix_of("ot"), None);
+        learned.fixed("Ot", "To");
         learned.save().unwrap();
 
         let again = Learned::load(path.clone()).unwrap();
         assert!(again.knows("kolkata") && again.knows("teh"));
         assert_eq!(again.completions("kol"), ["kolkata"]);
         assert_eq!(again.next_words("good"), ["morning"]);
+        assert_eq!(again.fix_of("ot"), Some("to"));
         let _ = fs::remove_file(path);
     }
 }

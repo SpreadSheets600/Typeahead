@@ -1,7 +1,11 @@
 //! The typing pipeline: it mirrors the line being typed, proposes fixes as words and sentences
 //! end, offers completions and next words, and learns from finished lines. The app sends it
 //! keys and applies the fixes; nothing here touches the screen.
-use crate::{Context, Grammar, Lexicon, Speller, learn::Learned, spell::match_case};
+use crate::{
+    Context, Grammar, Lexicon, Speller,
+    learn::Learned,
+    spell::{distance, match_case},
+};
 
 const SEPARATORS: &str = " ,!?;:";
 const CLOSERS: &str = ".)";
@@ -18,6 +22,10 @@ const REAL_WORD_GAIN: f32 = 8.0;
 /// How many nats better a commonly confused word must fit ("their going" to "they're going"):
 /// about 150 times as likely. Lower than for any slip, because these mix-ups are common.
 const CONFUSABLE_GAIN: f32 = 5.0;
+
+/// How much more common a word must be than the one you erased for it to be learned as that
+/// one's fix: "ot" to "to" is learned, a change of mind like "cat" to "car" is not.
+const HAND_FIX_RATIO: u64 = 1000;
 
 /// Words often typed for each other.
 const CONFUSABLE: &[&[&str]] = &[
@@ -61,6 +69,8 @@ pub struct Fix {
 pub struct Options {
     pub spelling: bool,
     pub grammar: bool,
+    /// Learn the typos you fix by hand.
+    pub learn: bool,
 }
 
 struct Undo {
@@ -80,6 +90,9 @@ pub struct Session {
     line: String,
     proposed: Option<(String, Option<String>)>,
     undo: Option<Undo>,
+    /// A finished word you backspaced into, and where it starts: what you type there instead
+    /// may be its fix.
+    erased: Option<(usize, String)>,
 }
 
 impl Session {
@@ -95,6 +108,7 @@ impl Session {
             line: String::new(),
             proposed: None,
             undo: None,
+            erased: None,
         }
     }
 
@@ -127,9 +141,26 @@ impl Session {
     /// puts back what was typed; taking back the same word's fix twice makes the word yours.
     pub fn backspace(&mut self) -> Option<Fix> {
         self.proposed = None;
-        self.line.pop();
+        let removed = self.line.pop();
         // The backspace removed the fix's last character, so the typed one goes too.
-        self.take_back(true)
+        if let Some(fix) = self.take_back(true) {
+            return Some(fix);
+        }
+        if self
+            .erased
+            .as_ref()
+            .is_some_and(|(at, _)| self.line.len() < *at)
+        {
+            self.erased = None;
+        }
+        let word = last_word(&self.line);
+        if self.erased.is_none()
+            && removed.is_some_and(|c| !c.is_alphanumeric())
+            && !word.is_empty()
+        {
+            self.erased = Some((self.line.len() - word.len(), word.to_string()));
+        }
+        None
     }
 
     /// Put back what was typed before the last fix, as when "keep" is clicked on the strip.
@@ -172,6 +203,7 @@ impl Session {
         self.line.clear();
         self.proposed = None;
         self.undo = None;
+        self.erased = None;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -279,6 +311,12 @@ impl Session {
         }
         let word = &before[start..];
         let left = &before[..start];
+        if let Some((at, old)) = self.erased.take()
+            && options.learn
+            && at == start
+        {
+            self.learn_hand_fix(&old, word);
+        }
         let after_space = left
             .chars()
             .last()
@@ -298,16 +336,21 @@ impl Session {
             && after_space
             && !pronoun_letter
             && !self.learned.knows(&word.to_lowercase())
-            && let Some(fixed) = typed.or_else(|| {
-                spell(
-                    &self.speller,
-                    &mut self.context,
-                    word,
-                    prev.as_deref(),
-                    sentence_start,
-                    left,
-                )
-            })
+            && let Some(fixed) = typed
+                .or_else(|| {
+                    let fix = self.learned.fix_of(&word.to_lowercase())?;
+                    Some(match_case(word, fix))
+                })
+                .or_else(|| {
+                    spell(
+                        &self.speller,
+                        &mut self.context,
+                        word,
+                        prev.as_deref(),
+                        sentence_start,
+                        left,
+                    )
+                })
         {
             line = format!("{left}{fixed}{c}");
             changed = Some(word.to_string());
@@ -322,6 +365,21 @@ impl Session {
             line = self.with_grammar(line);
         }
         (line != self.line).then_some((line, changed))
+    }
+
+    /// You erased `old` and typed `new` in its place: a typo fixed by hand when `new` is a
+    /// known word close to it and far more common.
+    fn learn_hand_fix(&mut self, old: &str, new: &str) {
+        let (old, new) = (old.to_lowercase(), new.to_lowercase());
+        let known = self.speller.knows(&new) || self.learned.knows(&new);
+        let common = |w: &str| self.lexicon.english(w).unwrap_or(0);
+        if old != new
+            && known
+            && distance(old.as_bytes(), new.as_bytes()) <= 2
+            && common(&old).saturating_mul(HAND_FIX_RATIO) < common(&new)
+        {
+            self.learned.fixed(&old, &new);
+        }
     }
 
     /// A real word typed by mistake just before the word that ended ("three are"): checked now
@@ -462,6 +520,7 @@ mod tests {
     const ALL: Options = Options {
         spelling: true,
         grammar: true,
+        learn: true,
     };
 
     /// Types `text` and applies every fix, returning the screen.
@@ -510,6 +569,32 @@ mod tests {
         }
         session.reset();
         assert_eq!(typed(&mut session, "teh "), "teh ");
+    }
+
+    #[test]
+    fn learns_a_typo_you_fix_by_hand_twice() {
+        let mut session = Session::new(Learned::default());
+        for _ in 0..2 {
+            session.reset();
+            assert_eq!(typed(&mut session, "ort "), "ort ");
+            for _ in 0..4 {
+                assert_eq!(session.backspace(), None);
+            }
+            assert_eq!(typed(&mut session, "or "), "or ");
+        }
+        session.reset();
+        assert_eq!(typed(&mut session, "ort "), "or ");
+        // A change of mind between common words is not a typo.
+        for _ in 0..2 {
+            session.reset();
+            typed(&mut session, "cat ");
+            for _ in 0..4 {
+                session.backspace();
+            }
+            typed(&mut session, "car ");
+        }
+        session.reset();
+        assert_eq!(typed(&mut session, "cat "), "cat ");
     }
 
     #[test]

@@ -350,7 +350,7 @@ fn edits1(word: &str) -> Vec<String> {
 }
 
 /// Edit distance counting a swap of two neighbouring letters as one edit.
-fn distance(a: &[u8], b: &[u8]) -> usize {
+pub(crate) fn distance(a: &[u8], b: &[u8]) -> usize {
     let w = b.len() + 1;
     let mut rows = vec![0; 3 * w];
     let (mut before_prev, rest) = rows.split_at_mut(w);

@@ -162,6 +162,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         let options = Options {
             spelling: settings.spelling,
             grammar: settings.grammar,
+            learn: settings.learns(),
         };
         match event {
             Event::Char(c) => {
@@ -171,6 +172,11 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                     learn_ok = password == Some(false);
                 }
                 if !suppressed && !idle {
+                    // Nothing is learned from a field that might hold a password.
+                    let options = Options {
+                        learn: options.learn && learn_ok,
+                        ..options
+                    };
                     if let Some(fix) = session.push(c, options) {
                         if typed_since(handled) {
                             session.drop_fix();
