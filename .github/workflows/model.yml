@@ -1,7 +1,9 @@
 name: Context model
 
-# Run by hand; the exported model is then committed to engine/assets.
+# Runs when the export changes; the exported model is then committed to engine/assets.
 on:
+  push:
+    paths: [train/export_context.py, .github/workflows/model.yml]
   workflow_dispatch:
 
 jobs:
