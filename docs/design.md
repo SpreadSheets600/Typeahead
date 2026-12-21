@@ -52,7 +52,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
 | 7 | Sentence model: BERT-mini (int8 ONNX) ranks fixes and suggestions, and catches real-word and confused-word slips | done |
 
-Not planned: the v1 writing editor, emoji, text shortcuts, the character model. Settings are a text file for now.
+Not planned: the v1 writing editor, emoji, text shortcuts, the character model.
 
 ## Notes from research
 

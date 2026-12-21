@@ -28,7 +28,7 @@ Typeahead sits in the tray and works in whatever you type in:
 Download `typeahead.exe` from the latest Windows build on the `v2` branch (Actions, artifact `typeahead-windows`) and run
 it. Right-click the tray icon for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
 
-Settings is a text file that opens in Notepad; save it and changes apply within a second. Your data lives in
+**Settings...** opens a settings window; saved changes apply within a second. Your data lives in
 `%LOCALAPPDATA%\Typeahead\`: `settings.txt` and `learned.txt`.
 
 | Key | Action |
