@@ -1,5 +1,5 @@
 //! Builds one part of the engine and stays alive, so CI can measure what that part costs in
-//! memory: `cargo run --release --example mem -- lexicon|grammar|session`.
+//! memory: `cargo run --release --example mem -- lexicon|harper-dictionary|grammar|session`.
 use std::{hint::black_box, thread, time::Duration};
 
 use engine::{Grammar, Learned, Lexicon, Options, Session, Speller};
@@ -9,6 +9,10 @@ fn main() {
         Some("lexicon") => {
             let speller = Speller::new(Lexicon::bundled());
             black_box(speller.fix("teh", None));
+        }
+        Some("harper-dictionary") => {
+            let document = harper_core::Document::new_plain_english_curated("I ate a apple.");
+            black_box(document.get_tokens().len());
         }
         Some("grammar") => {
             let mut grammar = Grammar::default();

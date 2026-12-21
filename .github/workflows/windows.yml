@@ -38,7 +38,7 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release -p engine --example mem
-          foreach ($part in "lexicon", "grammar", "session") {
+          foreach ($part in "lexicon", "harper-dictionary", "grammar", "session") {
             $p = Start-Process target/release/examples/mem.exe -ArgumentList $part -PassThru
             Start-Sleep -Seconds 3
             $p.Refresh()
