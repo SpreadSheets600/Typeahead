@@ -475,7 +475,7 @@ impl Session {
             changed = Some(word.to_string());
         }
         if options.spelling
-            && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
+            && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care, false)
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
             changed = changed.or(Some(typo));
@@ -507,6 +507,7 @@ impl Session {
         line: &str,
         left: &str,
         care: Care,
+        whole_sentence: bool,
     ) -> Option<(usize, String, String)> {
         if care == Care::Careful {
             return None;
@@ -528,7 +529,15 @@ impl Session {
         let (alternatives, needed) = if !confusable.is_empty() {
             (confusable, CONFUSABLE_GAIN)
         } else if plain {
-            (self.speller.slips_of(word), REAL_WORD_GAIN)
+            let mut alternatives = self.speller.slips_of(word);
+            if whole_sentence {
+                for form in crate::forms::forms_of(&self.lexicon, &lower) {
+                    if !alternatives.contains(&form) {
+                        alternatives.push(form);
+                    }
+                }
+            }
+            (alternatives, REAL_WORD_GAIN)
         } else {
             return None;
         };
@@ -607,7 +616,9 @@ impl Session {
             );
             if let Some(fixed) = typo {
                 line.replace_range(at..end, &fixed);
-            } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end], care) {
+            } else if let Some((at, typed, meant)) =
+                self.real_word_fix(&line, &line[..end], care, true)
+            {
                 line.replace_range(at..at + typed.len(), &meant);
             }
         }
@@ -738,6 +749,15 @@ mod tests {
         assert_eq!(typed(&mut session, "I am ;name "), "I am Suhamaiti ");
         session.reset();
         assert_eq!(typed(&mut session, "it;s ;other "), "it's ;other ");
+    }
+
+    #[test]
+    fn fixes_the_form_of_a_word_when_the_sentence_ends() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(
+            typed(&mut session, "she walk to work every day."),
+            "She walks to work every day."
+        );
     }
 
     #[test]

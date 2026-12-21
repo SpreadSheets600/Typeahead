@@ -1,5 +1,6 @@
 pub mod context;
 mod deletes;
+mod forms;
 pub mod grammar;
 pub mod learn;
 pub mod lexicon;
