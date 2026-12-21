@@ -1,6 +1,6 @@
 //! The bundled word lists. build.rs compiles them into fst maps that live in the exe's read-only
 //! data, so they cost no heap and the OS pages in only the parts a lookup touches.
-use fst::Map;
+use fst::{IntoStreamer, Map, Streamer};
 
 use crate::deletes::deletes;
 
@@ -8,12 +8,14 @@ static ENGLISH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/english.fst"))
 static ROMANIZED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/romanized.fst"));
 static DELETES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/deletes.fst"));
 static POSTINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postings.bin"));
+static PAIRS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pairs.fst"));
 static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
 pub struct Lexicon {
     english: Map<&'static [u8]>,
     romanized: Map<&'static [u8]>,
     deletes: Map<&'static [u8]>,
+    pairs: Map<&'static [u8]>,
 }
 
 impl Lexicon {
@@ -22,6 +24,7 @@ impl Lexicon {
             english: Map::new(ENGLISH).expect("build.rs writes a valid english.fst"),
             romanized: Map::new(ROMANIZED).expect("build.rs writes a valid romanized.fst"),
             deletes: Map::new(DELETES).expect("build.rs writes a valid deletes.fst"),
+            pairs: Map::new(PAIRS).expect("build.rs writes a valid pairs.fst"),
         }
     }
 
@@ -58,5 +61,59 @@ impl Lexicon {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    /// The `k` most common English words that start with `prefix`, most common first.
+    pub fn completions(&self, prefix: &str, k: usize) -> Vec<String> {
+        top(&self.english, prefix, k)
+    }
+
+    /// The `k` most common romanized words that start with `prefix`, most common first.
+    pub fn romanized_completions(&self, prefix: &str, k: usize) -> Vec<String> {
+        top(&self.romanized, prefix, k)
+    }
+
+    /// The `k` words that most often follow `word`, most common first.
+    pub fn next_words(&self, word: &str, k: usize) -> Vec<String> {
+        let from = format!("{word} ");
+        top(&self.pairs, &from, k)
+            .into_iter()
+            .map(|pair| pair[from.len()..].to_string())
+            .collect()
+    }
+}
+
+/// The `k` keys of `map` with the highest counts among those starting with `prefix`.
+fn top(map: &Map<&'static [u8]>, prefix: &str, k: usize) -> Vec<String> {
+    // No UTF-8 key contains the byte 0xFF, so it bounds every key that starts with `prefix`.
+    let mut upper = prefix.as_bytes().to_vec();
+    upper.push(0xFF);
+    let mut stream = map.range().ge(prefix).lt(&upper).into_stream();
+    let mut best: Vec<(u64, String)> = Vec::new();
+    while let Some((key, count)) = stream.next() {
+        if best.len() == k && best.last().is_some_and(|(least, _)| count <= *least) {
+            continue;
+        }
+        best.push((count, String::from_utf8_lossy(key).into_owned()));
+        best.sort_by(|a, b| b.0.cmp(&a.0));
+        best.truncate(k);
+    }
+    best.into_iter().map(|(_, key)| key).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completes_and_predicts_from_the_bundled_lists() {
+        let lexicon = Lexicon::bundled();
+        let done = lexicon.completions("th", 3);
+        assert_eq!(done.len(), 3);
+        assert!(done.iter().all(|w| w.starts_with("th")), "{done:?}");
+        assert!(done.contains(&"the".to_string()), "{done:?}");
+        assert!(!lexicon.next_words("thank", 3).is_empty());
+        assert!(lexicon.next_words("ke", 5).contains(&"liye".to_string()));
+        assert!(lexicon.next_words("qqqq", 3).is_empty());
     }
 }

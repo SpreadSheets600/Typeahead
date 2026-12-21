@@ -1,27 +1,56 @@
 <div align="center">
 
+<img src="app/assets/icon.png" width="88" alt="Typeahead icon">
+
 # Typeahead v2
 
-**Gboard-style spelling, grammar and next-word help in every Windows app, in under 200 MB.**
+**Spelling, grammar and next-word help in every Windows app, in under 200 MB.**
 
 </div>
 
 > [!NOTE]
-> This is the `v2` branch, a rewrite in progress. The released app is v1, on `main`.
+> This is the `v2` branch, a rewrite being tested. The released app is v1, on `main`.
 
-v2 is built in steps; see [docs/design.md](docs/design.md) for the goals, the pipeline and the plan. So far there is
-the engine: a speller that reads fst word lists from the exe, leaves Hindi and Bengali words written in English
-letters alone, and fixes a word only when one fix is clearly right.
+Typeahead sits in the tray and works in whatever you type in:
+
+| | What it does |
+| :-- | :-- |
+| **Spelling** | When you finish a word, a clear slip is fixed: swapped letters, a neighbouring key, a dropped, doubled or held letter, up to two edits in longer words. Known words, word forms like `taller`, contractions, command words and your own words are never touched. |
+| **Grammar** | When you finish a sentence, plain mistakes are fixed (`a apple`, repeated words, agreement, word choice), using harper-core's rules. Style advice is never applied. |
+| **Suggestions** | A strip near the caret offers completions of the word you are typing, or the next word. <kbd>Tab</kbd> takes the first, <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> another. Your own words and phrases come first. |
+| **Hindi and Bengali** | Hindi and Bengali written in English letters are known words, never flagged, and a sentence that is mostly not English is left alone. |
+| **Learns you** | <kbd>Backspace</kbd> right after a fix takes it back; do that twice for the same word and it is yours. A new word you use five times becomes yours. Your word pairs rank first in suggestions. Password boxes are never read. |
+| **Out of the way** | Terminals are left alone. If you keep typing while a fix is prepared, the fix is dropped instead of garbling your text. |
+
+## Get it
+
+Download `typeahead.exe` from the latest Windows build on the `v2` branch (Actions, artifact `typeahead-windows`) and run
+it. Right-click the tray icon for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
+
+Settings is a text file that opens in Notepad; save it and changes apply within a second. Your data lives in
+`%LOCALAPPDATA%\Typeahead\`: `settings.txt` and `learned.txt`.
+
+| Key | Action |
+| :-- | :-- |
+| <kbd>Tab</kbd> | take the first suggestion |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | take another |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | show or hide the strip |
+| <kbd>Backspace</kbd> after a fix | undo it and keep your word |
+
+## How it works
+
+See [docs/design.md](docs/design.md). In short: the word lists, the word-pair list and a SymSpell index are compiled into
+fst files at build time and read straight from the exe, so they cost no heap. One `Session` in `engine/` holds the whole
+typing pipeline; `app/` is the Windows layer (keyboard hook, caret position, strip and tray).
 
 ## Build it
 
 ```sh
-cargo test -p engine -- --nocapture   # prints the speller's eval report
+cargo test -p engine -p typeahead -- --nocapture   # prints the speller and grammar eval reports
+cargo build --release -p typeahead                 # Windows exe
 ```
 
-CI runs the same on Windows for every push and pull request. The eval types a clean corpus (`engine/eval/clean.txt`)
-through the speller, then injects typos, and fails if a correct word is changed. Set `TYPEAHEAD_EVAL_TEXT` to a file
-of your own prose to measure on it.
+CI runs both on Windows for every push and pull request, uploads the exe, and reports its memory after startup.
 
-The word lists in `engine/assets` are built by `train/romanized.py` and `train/romanized_rare.py` (Hindi and Bengali)
-and come from public frequency lists; see `engine/assets/NOTICE.txt`.
+The word lists in `engine/assets` come from public frequency lists (see `engine/assets/NOTICE.txt`); the Hindi and
+Bengali lists are built by `train/romanized.py` and `train/romanized_rare.py`.

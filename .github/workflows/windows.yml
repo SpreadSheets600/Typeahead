@@ -13,5 +13,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # --nocapture prints the speller's eval report in the log.
-      - run: cargo test -p engine -- --nocapture
+      # --nocapture prints the speller's and grammar's eval reports in the log.
+      - run: cargo test -p engine -p typeahead -- --nocapture
+      - run: cargo build --release -p typeahead
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typeahead-windows
+          path: target/release/typeahead.exe
+      # Idle memory after startup, with the grammar rules loaded. Typing is not simulated, so
+      # this is a floor, not the peak while typing.
+      - name: Memory after startup
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process target/release/typeahead.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "typeahead.exe exited early (code $($p.ExitCode))" }
+          $p.Refresh()
+          $mb = [math]::Round($p.PeakWorkingSet64 / 1MB)
+          Stop-Process $p
+          "peak working set after startup: $mb MB"
+          if ($mb -gt 200) { throw "over the 200 MB budget" }
