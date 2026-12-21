@@ -2,4 +2,4 @@
 name = "typeahead-train"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["torch", "numpy", "pyarrow"]
+dependencies = []
