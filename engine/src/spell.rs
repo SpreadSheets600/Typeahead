@@ -101,8 +101,9 @@ impl Speller {
         Self { lexicon }
     }
 
-    /// The fix for a finished word, or `None` to leave it as typed.
-    pub fn fix(&self, word: &str) -> Option<String> {
+    /// The fix for a finished word, or `None` to leave it as typed. `prev` is the lowercase
+    /// word before it in the same sentence, when there is one, to rank fixes by context.
+    pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
         if let Some(meant) = slip(word) {
             return Some(meant);
         }
@@ -116,7 +117,10 @@ impl Speller {
         if word.len() < 3 || word.len() > MAX_CHARS || self.knows(word) {
             return None;
         }
-        self.squeeze(word).or_else(|| self.nearest(word))
+        self.squeeze(word, 3)
+            .or_else(|| self.nearest(word, prev))
+            // Last, a doubled letter in a short word: "oon" for "on".
+            .or_else(|| (word.len() <= 4).then(|| self.squeeze(word, 2)).flatten())
     }
 
     /// A known English or romanized word, or a regular inflection of an English one.
@@ -180,13 +184,13 @@ impl Speller {
         })
     }
 
-    /// Letters held down too long: "sooo" becomes "so", "goood" becomes "good". Only for runs of
-    /// three, so a plain double letter is left to `nearest`.
-    fn squeeze(&self, word: &str) -> Option<String> {
+    /// Letters held down too long: "sooo" becomes "so", "goood" becomes "good". Only when a
+    /// letter repeats `run` times or more.
+    fn squeeze(&self, word: &str, run: usize) -> Option<String> {
         let held = word
             .as_bytes()
-            .windows(3)
-            .any(|w| w[0] == w[1] && w[1] == w[2]);
+            .windows(run)
+            .any(|w| w.iter().all(|&b| b == w[0]));
         if !held {
             return None;
         }
@@ -207,10 +211,11 @@ impl Speller {
     /// The English word within two edits that best explains `word`, if it clearly beats every
     /// other. Romanized words one edit away compete too, so an ambiguous slip is left alone, but
     /// never win: a typo is never turned into a Hindi or Bengali word.
-    fn nearest(&self, word: &str) -> Option<String> {
+    fn nearest(&self, word: &str, prev: Option<&str>) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
-            score: (count as f32).ln() - COST_WEIGHT * typo_cost(&typed, &c),
+            score: self.lexicon.probability(&c, count, prev).ln() as f32
+                - COST_WEIGHT * typo_cost(&typed, &c),
             swap: is_swap(&typed, &c),
             english,
             word: c,
@@ -236,9 +241,11 @@ impl Speller {
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let best = near.first()?;
-        // A short word is only fixed when two letters were swapped ("hte"), and only if nothing
-        // more likely is one edit away ("ort" is more likely "or" than "rot").
-        let allowed = typed.len() > 3 || best.swap;
+        // A short word is only fixed when two letters were swapped ("hte") or the word before
+        // backs the fix ("to hbe"), and only if nothing more likely is one edit away ("ort" is
+        // more likely "or" than "rot").
+        let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
+        let allowed = typed.len() > 3 || best.swap || backed;
         let clear = near
             .get(1)
             .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
@@ -418,9 +425,9 @@ mod tests {
     fn fixes_known_slips_and_the_pronoun_with_case() {
         let speller = speller();
         for (typed, fixed) in [("i", "I"), ("i'm", "I'm"), ("teh", "the"), ("Teh", "The")] {
-            assert_eq!(speller.fix(typed).as_deref(), Some(fixed), "{typed}");
+            assert_eq!(speller.fix(typed, None).as_deref(), Some(fixed), "{typed}");
         }
-        assert_eq!(speller.fix("I"), None);
+        assert_eq!(speller.fix("I", None), None);
     }
 
     #[test]
@@ -432,15 +439,20 @@ mod tests {
             ("ot", "to"),
             ("goood", "good"),
         ] {
-            assert_eq!(speller.fix(typed).as_deref(), Some(fixed), "{typed}");
+            assert_eq!(speller.fix(typed, None).as_deref(), Some(fixed), "{typed}");
         }
+    }
+
+    #[test]
+    fn fixes_a_doubled_letter_in_a_short_word() {
+        assert_eq!(speller().fix("oon", None).as_deref(), Some("on"));
     }
 
     #[test]
     fn fixes_two_slips_in_a_long_word() {
         let speller = speller();
         for (typed, fixed) in [("acommodate", "accommodate"), ("neccesary", "necessary")] {
-            assert_eq!(speller.fix(typed).as_deref(), Some(fixed), "{typed}");
+            assert_eq!(speller.fix(typed, None).as_deref(), Some(fixed), "{typed}");
         }
     }
 
@@ -464,7 +476,7 @@ mod tests {
         for word in [
             "taller", "carried", "doesn't", "NASA", "mp3", "npm", "kya", "nahi", "ami", "the",
         ] {
-            assert_eq!(speller.fix(word), None, "{word}");
+            assert_eq!(speller.fix(word, None), None, "{word}");
         }
     }
 

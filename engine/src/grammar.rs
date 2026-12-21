@@ -8,9 +8,10 @@ use harper_core::{
 
 use crate::Lexicon;
 
-/// Below this share of English words a sentence is taken as Hinglish or Banglish and left alone,
-/// so it is never "corrected" into broken English.
-const MIN_ENGLISH: f32 = 0.8;
+/// From this share of Hindi or Bengali words up, a sentence is taken as Hinglish or Banglish and
+/// left alone, so it is never "corrected" into broken English. Unknown words, often typos, do not
+/// count against English.
+const MAX_ROMANIZED: f32 = 0.25;
 
 /// One fix: replace bytes `start..end` of the sentence with `replacement`.
 #[derive(Debug, PartialEq)]
@@ -87,11 +88,11 @@ impl Grammar {
             .filter(|w| w.chars().any(char::is_alphabetic))
             .map(str::to_lowercase)
             .collect();
-        let english = words
+        let romanized = words
             .iter()
-            .filter(|w| w.contains('\'') || self.lexicon.english(w).is_some())
+            .filter(|w| self.lexicon.romanized(w).is_some())
             .count();
-        !words.is_empty() && english as f32 >= MIN_ENGLISH * words.len() as f32
+        !words.is_empty() && (romanized as f32) < MAX_ROMANIZED * words.len() as f32
     }
 }
 
@@ -126,6 +127,8 @@ mod tests {
     fn fixes_plain_grammar_slips() {
         assert_eq!(fixed("I ate a apple today."), "I ate an apple today.");
         assert_ne!(fixed("This is is a test."), "This is is a test.");
+        // Typos must not make a sentence look like Hinglish.
+        assert_ne!(fixed("Apprently it was but but fine."), "Apprently it was but but fine.");
     }
 
     #[test]
