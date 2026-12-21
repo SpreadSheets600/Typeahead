@@ -1,6 +1,3 @@
-//! Measures the speller on text instead of by feel: how often it changes correct words (must
-//! stay at zero) and how often it repairs injected typos. `--nocapture` prints the report; set
-//! `TYPEAHEAD_EVAL_TEXT` to a file of clean prose (one sentence per line) to measure on more.
 use engine::{Grammar, Learned, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
@@ -12,8 +9,6 @@ const SPELLING: Options = Options {
     care: engine::Care::Balanced,
 };
 
-/// Types `text` through the session the way the keyboard hook would, applying every fix, and
-/// returns the words on screen at the end.
 fn type_line(session: &mut Session, text: &str) -> Vec<String> {
     session.reset();
     let mut screen: Vec<char> = Vec::new();
@@ -64,7 +59,6 @@ fn neighbour(c: char, rng: &mut Rng) -> char {
     near[rng.next(near.len())]
 }
 
-/// One realistic slip: a swap, a neighbouring key, a dropped, doubled or extra letter.
 fn typo(word: &str, rng: &mut Rng) -> String {
     let mut chars: Vec<char> = word.chars().collect();
     let at = if rng.next(8) == 0 {

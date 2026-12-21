@@ -3,11 +3,17 @@
 mod settings;
 
 #[cfg(windows)]
+mod settings_app;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
 fn main() {
-    win::run();
+    if std::env::args().any(|a| a == "--settings") {
+        settings_app::run();
+    } else {
+        win::run();
+    }
 }
 
 #[cfg(not(windows))]

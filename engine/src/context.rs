@@ -1,6 +1,3 @@
-//! How well words fit their sentence, from a small BERT masked language model (Google's
-//! BERT-mini, int8 ONNX, built by `train/export_context.py`). The speller uses it to pick the fix
-//! the words around a typo call for, and to catch real words typed by mistake.
 use std::{collections::HashMap, sync::OnceLock};
 
 use ort::{environment::Environment, session::Session, value::Tensor};
@@ -8,11 +5,9 @@ use ort::{environment::Environment, session::Session, value::Tensor};
 static MODEL: &[u8] = include_bytes!("../assets/context.onnx");
 static VOCAB: &str = include_str!("../assets/vocab.txt");
 
-/// Word pieces of context kept on each side of the word; the model's cost grows with length.
 const MAX_BEFORE: usize = 48;
 const MAX_AFTER: usize = 16;
 
-/// Longer "words" are not split into pieces, as in BERT's own tokenizer.
 const MAX_WORD_CHARS: usize = 100;
 
 pub struct Context {
@@ -32,14 +27,12 @@ fn text(e: impl std::fmt::Display) -> String {
 
 impl Context {
     pub fn bundled() -> Result<Self, String> {
-        // ONNX Runtime allows one environment per process, so every Context shares it.
         static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
         let env = ENV
             .get_or_init(|| ort::init().build().map_err(text))
             .clone()?;
         let mut builder = Session::builder(&env)
             .map_err(text)?
-            // One thread: it runs between keystrokes and must not compete with the app.
             .with_intra_threads(1)
             .map_err(text)?;
         let session = builder.commit_from_memory(MODEL).map_err(text)?;
@@ -67,7 +60,6 @@ impl Context {
         })
     }
 
-    /// The log-probability of each candidate as the word between `before` and `after`.
     pub fn score(
         &mut self,
         before: &str,
@@ -78,7 +70,6 @@ impl Context {
         let left = &left[left.len().saturating_sub(MAX_BEFORE)..];
         let right = self.pieces(after);
         let right = &right[..right.len().min(MAX_AFTER)];
-        // Candidates with the same number of pieces share one input, so one run each.
         let mut runs: HashMap<usize, Vec<f32>> = HashMap::new();
         let mut scores = Vec::with_capacity(candidates.len());
         for candidate in candidates {
@@ -102,7 +93,6 @@ impl Context {
         Ok(scores)
     }
 
-    /// The `k` likeliest whole words to come right after `before`.
     pub fn next_words(&mut self, before: &str, k: usize) -> Result<Vec<String>, String> {
         let left = self.pieces(before);
         let left = &left[left.len().saturating_sub(MAX_BEFORE)..];
@@ -121,7 +111,6 @@ impl Context {
             .collect())
     }
 
-    /// `[CLS] left [MASK] x count right [SEP]`.
     fn input(&self, left: &[i64], count: usize, right: &[i64]) -> Vec<i64> {
         let mut ids = Vec::with_capacity(left.len() + count + right.len() + 2);
         ids.push(self.cls);
@@ -132,7 +121,6 @@ impl Context {
         ids
     }
 
-    /// The model's logits for every position, flattened: `ids.len()` rows of the vocabulary size.
     fn logits(&mut self, ids: &[i64]) -> Result<Vec<f32>, String> {
         let n = ids.len();
         let tensor = |values: Vec<i64>| Tensor::from_array(([1usize, n], values)).map_err(text);
@@ -150,7 +138,6 @@ impl Context {
         Ok(logits.to_vec())
     }
 
-    /// BERT's uncased tokenizer: lowercase, split off punctuation, then greedy word pieces.
     fn pieces(&self, text: &str) -> Vec<i64> {
         let lower = text.to_lowercase();
         let mut out = Vec::new();
@@ -194,7 +181,6 @@ impl Context {
     }
 }
 
-/// Words and single punctuation marks, the way BERT splits text before word pieces.
 fn words(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = None;

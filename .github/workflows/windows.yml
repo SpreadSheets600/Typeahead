@@ -13,15 +13,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p typeahead --bins
+      - run: cargo build --release -p typeahead
       - uses: actions/upload-artifact@v4
         with:
           name: typeahead-windows
-          path: |
-            target/release/typeahead.exe
-            target/release/typeahead-settings.exe
-      # Idle memory after startup, with the grammar rules loaded. Typing is not simulated, so
-      # this is a floor, not the peak while typing.
+          path: target/release/typeahead.exe
       - name: Memory after startup
         continue-on-error: true
         shell: pwsh
@@ -34,7 +30,6 @@ jobs:
           Stop-Process $p
           "peak working set after startup: $mb MB"
           if ($mb -gt 200) { throw "over the 200 MB budget" }
-      # What each part of the engine costs, to see where the memory goes.
       - name: Memory by part
         continue-on-error: true
         shell: pwsh
@@ -47,6 +42,4 @@ jobs:
             "peak working set, ${part}: $([math]::Round($p.PeakWorkingSet64 / 1MB)) MB"
             $p.WaitForExit()
           }
-      # After the upload, so a failing test never withholds a build to try.
-      # --nocapture prints the speller's and grammar's eval reports in the log.
       - run: cargo test -p engine -p typeahead -- --nocapture

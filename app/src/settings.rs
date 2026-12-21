@@ -1,9 +1,7 @@
-//! The settings, a plain text file of `name = value` lines that the settings window writes.
 use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
 
 use engine::Care;
 
-/// Apps that are always left alone: commands typed there are not prose.
 const TERMINALS: &[&str] = &[
     "windowsterminal.exe",
     "wt.exe",
@@ -43,7 +41,6 @@ pub struct Settings {
     pub in_fullscreen: bool,
     pub excluded_apps: Vec<String>,
     pub care: Care,
-    /// ";name" and a space becomes the text, by lowercase name.
     pub shortcuts: BTreeMap<String, String>,
 }
 
@@ -67,7 +64,6 @@ impl Default for Settings {
     }
 }
 
-/// `%LOCALAPPDATA%\Typeahead`, created if missing.
 pub fn data_dir() -> io::Result<PathBuf> {
     let base =
         env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
@@ -85,7 +81,6 @@ impl Settings {
         Ok(data_dir()?.join("settings.txt"))
     }
 
-    /// The saved settings; anything missing or unreadable keeps its default.
     pub fn load() -> Self {
         Self::path()
             .and_then(fs::read_to_string)
@@ -197,8 +192,6 @@ impl Settings {
         fs::write(Self::path()?, self.render())
     }
 
-    /// Changes to what was learned, asked for in the settings app: `add`, `forget` or `clear`
-    /// lines that the running app applies and then deletes, since it owns learned.txt.
     pub fn requests_path() -> io::Result<PathBuf> {
         Ok(data_dir()?.join("requests.txt"))
     }
@@ -213,7 +206,6 @@ impl Settings {
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {
-        // Typeahead's own settings window is not typed in for correcting.
         process == "typeahead.exe"
             || TERMINALS.contains(&process)
             || self.excluded_apps.iter().any(|a| a == process)

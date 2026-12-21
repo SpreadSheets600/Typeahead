@@ -44,11 +44,8 @@ pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
 
-/// The key held down now, so a shortcut fires once per press, not on every key repeat.
 static HELD: AtomicU32 = AtomicU32::new(0);
 
-/// Events sent to the worker so far. The worker compares it with how many it has handled to
-/// tell that the user kept typing while a fix was being worked out.
 pub static SENT: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn send(event: Event) {
@@ -120,7 +117,6 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         }
         return true;
     }
-    // Shift+Tab moves focus back; only a plain Tab takes a suggestion.
     if vk == VK_TAB && !ctrl && !alt && !shift && shown > 0 {
         if !repeat {
             send(Event::Pick(0));
@@ -135,7 +131,6 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         }
         return true;
     }
-    // Ctrl+Backspace deletes a whole word, so the copy of the line is no longer known.
     if vk == VK_BACK && (ctrl || alt) {
         send(Event::Reset);
         return false;

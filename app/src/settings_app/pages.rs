@@ -1,12 +1,8 @@
-//! The sidebar and the pages of the settings app, with v1's controls: switches, segmented
-//! choices, steppers and text boxes.
 use engine::Care;
 use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px};
 
-use crate::{
-    Field, MONO, Section, SettingsApp, Theme, UI, icon,
-    settings::{Settings, StripPlace},
-};
+use super::{Field, MONO, Section, SettingsApp, Theme, UI, icon};
+use crate::settings::{Settings, StripPlace};
 
 impl Section {
     const ALL: [Section; 5] = [
@@ -57,7 +53,6 @@ mod startup {
         reg(&["query", RUN_KEY, "/v", "Typeahead"])
     }
 
-    /// Starts typeahead.exe, which sits next to this app, when you sign in.
     pub fn set(on: bool) -> bool {
         if !on {
             return reg(&["delete", RUN_KEY, "/v", "Typeahead", "/f"]);
@@ -65,7 +60,7 @@ mod startup {
         let Ok(exe) = std::env::current_exe() else {
             return false;
         };
-        let value = format!("\"{}\"", exe.with_file_name("typeahead.exe").display());
+        let value = format!("\"{}\"", exe.display());
         reg(&[
             "add",
             RUN_KEY,
@@ -189,7 +184,6 @@ impl SettingsApp {
         }))
     }
 
-    /// Greys out the controls built after this call when `off`, or when Typeahead is off.
     fn lock(&self, off: bool) {
         self.locked.set(!self.settings.enabled || off);
     }
@@ -357,7 +351,6 @@ impl SettingsApp {
                     }))
             }));
 
-        // Off, every page but General is greyed out.
         self.locked
             .set(section != Section::General && !self.settings.enabled);
         let page = match section {

@@ -1,5 +1,3 @@
-//! The bundled word lists. build.rs compiles them into fst maps that live in the exe's read-only
-//! data, so they cost no heap and the OS pages in only the parts a lookup touches.
 use fst::{IntoStreamer, Map, Streamer};
 
 use crate::deletes::deletes;
@@ -16,7 +14,6 @@ pub struct Lexicon {
     romanized: Map<&'static [u8]>,
     deletes: Map<&'static [u8]>,
     pairs: Map<&'static [u8]>,
-    /// Sum of all English counts, to turn a count into a probability.
     total: u64,
 }
 
@@ -39,19 +36,14 @@ impl Lexicon {
         }
     }
 
-    /// How often a lowercase English word occurs.
     pub fn english(&self, word: &str) -> Option<u64> {
         self.english.get(word)
     }
 
-    /// How often a lowercase Hindi or Bengali word written in English letters occurs, on the
-    /// same scale as `english`. Words that are also English are only in `english`.
     pub fn romanized(&self, word: &str) -> Option<u64> {
         self.romanized.get(word)
     }
 
-    /// English words that may be within two edits of a lowercase ASCII `word` (SymSpell): a
-    /// superset, so the caller checks the real distance.
     pub fn near(&self, word: &str) -> Vec<&'static str> {
         let mut found = Vec::new();
         for key in deletes(word) {
@@ -74,8 +66,6 @@ impl Lexicon {
         found
     }
 
-    /// How likely `word` is, with `count` from `english` or `romanized`, given the word before
-    /// it when known: the bundled word pairs mixed half and half with the word's own frequency.
     pub fn probability(&self, word: &str, count: u64, prev: Option<&str>) -> f64 {
         let alone = count as f64 / self.total as f64;
         let Some(prev) = prev else {
@@ -98,22 +88,18 @@ impl Lexicon {
         0.5 * this as f64 / after as f64 + 0.5 * alone
     }
 
-    /// Whether the bundled pairs have `word` right after `prev`.
     pub fn follows(&self, prev: &str, word: &str) -> bool {
         self.pairs.get(format!("{prev} {word}")).is_some()
     }
 
-    /// The `k` most common English words that start with `prefix`, most common first.
     pub fn completions(&self, prefix: &str, k: usize) -> Vec<String> {
         top(&self.english, prefix, k)
     }
 
-    /// The `k` most common romanized words that start with `prefix`, most common first.
     pub fn romanized_completions(&self, prefix: &str, k: usize) -> Vec<String> {
         top(&self.romanized, prefix, k)
     }
 
-    /// The `k` words that most often follow `word`, most common first.
     pub fn next_words(&self, word: &str, k: usize) -> Vec<String> {
         let from = format!("{word} ");
         top(&self.pairs, &from, k)
@@ -123,9 +109,7 @@ impl Lexicon {
     }
 }
 
-/// The `k` keys of `map` with the highest counts among those starting with `prefix`.
 fn top(map: &Map<&'static [u8]>, prefix: &str, k: usize) -> Vec<String> {
-    // No UTF-8 key contains the byte 0xFF, so it bounds every key that starts with `prefix`.
     let mut upper = prefix.as_bytes().to_vec();
     upper.push(0xFF);
     let mut stream = map.range().ge(prefix).lt(&upper).into_stream();

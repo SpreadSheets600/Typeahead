@@ -119,7 +119,6 @@ fn save(session: &Session) {
     }
 }
 
-/// Applies the word changes asked for in the settings app, if any.
 fn apply_requests(session: &mut Session) -> bool {
     let Ok(path) = Settings::requests_path() else {
         return false;
@@ -142,7 +141,6 @@ fn apply_requests(session: &mut Session) -> bool {
 
 pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let uia = Uia::new();
-    // Built here, not on the UI thread: loading the grammar rules takes a moment.
     let mut session = Session::new(learned);
     let mut settings = Settings::load();
     session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
@@ -156,8 +154,6 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let mut fullscreen = false;
 
     let mut handled = 0;
-    // A key pressed while a fix was prepared lands in the app before the fix does, so the
-    // backspaces would hit the wrong characters. Such a fix is dropped, never applied late.
     let typed_since = |handled: usize| SENT.load(Ordering::SeqCst) != handled;
 
     for event in events {
@@ -199,7 +195,6 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                     learn_ok = password == Some(false);
                 }
                 if !suppressed && !idle {
-                    // Nothing is learned from a field that might hold a password.
                     let options = Options {
                         learn: options.learn && learn_ok,
                         ..options
