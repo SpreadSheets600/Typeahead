@@ -153,6 +153,40 @@ fn eval_report() {
         println!("  {typed:?} became {got:?}, wanted {want:?}");
     }
 
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut hard, mut hard_repaired, mut hard_wrong) = (0, 0, 0);
+    for line in &lines {
+        let clean: Vec<&str> = line.split_whitespace().collect();
+        let mut broken: Vec<String> = clean.iter().map(|w| w.to_string()).collect();
+        let mut spots = Vec::new();
+        for (i, w) in clean.iter().enumerate() {
+            if w.len() >= 7 && w.chars().all(|c| c.is_ascii_lowercase()) && rng.next(2) == 0 {
+                broken[i] = typo(&typo(w, &mut rng), &mut rng);
+                spots.push(i);
+            }
+        }
+        let out = type_line(&mut session, &broken.join(" "));
+        for i in spots {
+            hard += 1;
+            let got = out.get(i).map_or("", String::as_str);
+            if got == clean[i] {
+                hard_repaired += 1;
+            } else if got != broken[i] {
+                hard_wrong += 1;
+                println!(
+                    "  hard {:?} became {got:?}, wanted {:?}",
+                    broken[i], clean[i]
+                );
+            }
+        }
+    }
+    let of_hard = |n: usize| n as f64 * 100.0 / hard.max(1) as f64;
+    println!(
+        "hard typos (two slips in a long word): {hard}, repaired: {hard_repaired} ({:.0}%), made worse: {hard_wrong} ({:.0}%)",
+        of_hard(hard_repaired),
+        of_hard(hard_wrong)
+    );
+
     assert!(false_fixes.is_empty(), "correct words were changed");
     assert!(pct(wrong.len()) <= 3.0, "too many typos made worse");
     assert!(pct(repaired) >= 70.0, "too few typos repaired");

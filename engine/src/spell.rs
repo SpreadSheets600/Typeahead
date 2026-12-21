@@ -82,6 +82,7 @@ pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
 
 const RESCORED: usize = 6;
 
+#[derive(Clone)]
 struct Candidate {
     word: String,
     score: f32,
@@ -225,23 +226,28 @@ impl Speller {
             .map(|(count, c)| candidate(c, count, false));
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let mut confirmed = false;
         if let Some(rescore) = rescore
-            && typed.len() > 3
             && near.len() > 1
             && near.iter().take(RESCORED).all(|c| c.english)
         {
             near.truncate(RESCORED);
             let words: Vec<&str> = near.iter().map(|c| c.word.as_str()).collect();
             if let Some(fit) = rescore(&words) {
-                for (c, fit) in near.iter_mut().zip(fit) {
+                let mut ranked = near.clone();
+                for (c, fit) in ranked.iter_mut().zip(fit) {
                     c.score = fit - COST_WEIGHT * typo_cost(&typed, &c.word);
                 }
-                near.sort_by(|a, b| b.score.total_cmp(&a.score));
+                ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+                confirmed = ranked[0].word == near[0].word;
+                if typed.len() > 3 {
+                    near = ranked;
+                }
             }
         }
         let best = near.first()?;
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
-        let allowed = typed.len() > 3 || best.swap || backed;
+        let allowed = typed.len() > 3 || best.swap || backed || confirmed;
         let clear = near
             .get(1)
             .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
@@ -255,7 +261,8 @@ impl Speller {
         let typed: Vec<char> = word.chars().collect();
         edits1(word)
             .into_iter()
-            .filter(|c| self.lexicon.english(c).is_some() && is_swap(&typed, c))
+            .filter(|c| self.lexicon.english(c).is_some())
+            .filter(|c| is_swap(&typed, c) || is_dropped_letter(&typed, c))
             .collect()
     }
 }
@@ -275,6 +282,7 @@ fn first_letter_plausible(typed: &[char], best: &Candidate) -> bool {
     best.swap
         || first == typed.first().copied()
         || first.is_some_and(|f| neighbouring_keys(f, typed[0]))
+        || typed.len() >= 4 && best.word.chars().skip(1).eq(typed.iter().copied())
 }
 
 fn edits1(word: &str) -> Vec<String> {
@@ -384,6 +392,14 @@ fn neighbouring_keys(a: char, b: char) -> bool {
         (Some((r1, c1)), Some((r2, c2))) => a != b && r1.abs_diff(r2) <= 1 && c1.abs_diff(c2) <= 1,
         _ => false,
     }
+}
+
+fn is_dropped_letter(typed: &[char], candidate: &str) -> bool {
+    let candidate: Vec<char> = candidate.chars().collect();
+    typed.len() >= 4
+        && candidate.len() == typed.len() + 1
+        && candidate.first() == typed.first()
+        && candidate.last() == typed.last()
 }
 
 fn is_swap(typed: &[char], candidate: &str) -> bool {
