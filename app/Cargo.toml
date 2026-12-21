@@ -3,8 +3,19 @@ name = "typeahead"
 version = "0.5.0"
 edition = "2024"
 
+[[bin]]
+name = "typeahead"
+path = "src/main.rs"
+
+# The settings window, a separate process so its UI toolkit never adds to the running app's memory.
+[[bin]]
+name = "typeahead-settings"
+path = "src/settings_app/main.rs"
+
 [dependencies]
 engine = { path = "../engine" }
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 
 [build-dependencies]
 winresource = "0.1"
@@ -20,7 +31,6 @@ features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
-    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
