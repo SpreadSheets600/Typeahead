@@ -20,7 +20,7 @@ Typeahead sits in the tray and works in whatever you type in:
 | **Context** | A small sentence model (BERT-mini, 19 MB) picks the spelling fix that fits the words around it, catches real words typed by mistake (`three are`), and ranks suggestions. |
 | **Suggestions** | A strip near the caret offers completions of the word you are typing, or the next word. <kbd>Tab</kbd> takes the first, <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> another. Your own words and phrases come first. |
 | **Hindi and Bengali** | Hindi and Bengali written in English letters are known words, never flagged, and a sentence that is mostly not English is left alone. |
-| **Learns you** | <kbd>Backspace</kbd> right after a fix takes it back; do that twice for the same word and it is yours. Erase a typo and retype it the same way twice and it is fixed for you from then on. A new word you use five times becomes yours. Your word pairs rank first in suggestions. Password boxes are never read. |
+| **Learns you** | <kbd>Backspace</kbd> right after a fix takes it back; do that twice for the same word and it is yours. Erase a typo and retype it the same way twice and it is fixed for you from then on. A new word you use five times becomes yours. Your own two- and three-word phrases rank first in suggestions, recent ones above old, and words you use often win close spelling calls. Only counts are kept, never your text. Password boxes are never read. |
 | **Out of the way** | Terminals are left alone. If you keep typing while a fix is prepared, the fix is dropped instead of garbling your text. |
 
 ## Get it

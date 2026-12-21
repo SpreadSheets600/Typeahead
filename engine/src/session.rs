@@ -54,6 +54,9 @@ const CONFUSABLE: &[&[&str]] = &[
     &["whole", "hole"],
 ];
 
+/// How much your own use of a word counts when ranking spelling fixes.
+const PERSONAL_WEIGHT: f32 = 0.5;
+
 /// Completions looked up before the sentence model ranks them.
 const COMPLETIONS: usize = 8;
 
@@ -191,9 +194,7 @@ impl Session {
                     self.learned.used(w);
                 }
             }
-            for pair in words.windows(2) {
-                self.learned.paired(&pair[0], &pair[1]);
-            }
+            self.learned.wrote(&words);
         }
         self.reset();
     }
@@ -234,7 +235,11 @@ impl Session {
                 return Vec::new();
             }
             let prev = last_word(before).to_lowercase();
-            let mut found = self.learned.next_words(&prev);
+            let earlier = before[..before.len() - last_word(before).len()].trim_end();
+            let two_back = last_word(earlier).to_lowercase();
+            let two_back = (!two_back.is_empty() && earlier.ends_with(char::is_alphabetic))
+                .then_some(two_back.as_str());
+            let mut found = self.learned.next_words(two_back, &prev);
             if let Some(context) = &mut self.context {
                 found.extend(context.next_words(&self.line, k).unwrap_or_default());
             }
@@ -345,6 +350,7 @@ impl Session {
                     spell(
                         &self.speller,
                         &mut self.context,
+                        &self.learned,
                         word,
                         prev.as_deref(),
                         sentence_start,
@@ -478,6 +484,7 @@ impl Session {
             let typo = spell(
                 &self.speller,
                 &mut self.context,
+                &self.learned,
                 &word,
                 prev.as_deref(),
                 sentence_start,
@@ -511,18 +518,27 @@ impl Session {
     }
 }
 
-/// The speller's fix for `word`, with the text on its `sides` to rank candidates. At the
+/// The speller's fix for `word`, with the text on its `sides` and how much you use each candidate
+/// to rank them. At the
 /// start of a sentence a capitalised word ("Apprently") is checked as if lowercase; elsewhere a
 /// capital means a name, which is left alone.
 fn spell(
     speller: &Speller,
     context: &mut Option<Context>,
+    learned: &Learned,
     word: &str,
     prev: Option<&str>,
     sentence_start: bool,
     (left, right): (&str, &str),
 ) -> Option<String> {
-    let mut rescore = |words: &[&str]| context.as_mut()?.score(left, words, right).ok();
+    // Words you use often win close calls: e-fold more use is worth PERSONAL_WEIGHT nats.
+    let mut rescore = |words: &[&str]| {
+        let mut fit = context.as_mut()?.score(left, words, right).ok()?;
+        for (f, w) in fit.iter_mut().zip(words) {
+            *f += PERSONAL_WEIGHT * (1.0 + learned.usage(w) as f32).ln();
+        }
+        Some(fit)
+    };
     let mut chars = word.chars();
     let capitalised = chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
     if !(sentence_start && capitalised && word.len() > 1) {
