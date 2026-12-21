@@ -64,12 +64,27 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 9 | Second pass at sentence end, with the words on both sides | done |
 | 10 | Text shortcuts (`;name`), how careful (careful, balanced, eager) | done |
 | 11 | Settings window in v1's look: your words, shortcuts, start with Windows | done |
+| 12 | Missing letters in short words, a missing first letter, the sentence model confirming short fixes | done |
+| 13 | An eval of the owner's own typos (`engine/eval/mine.txt`) | done |
+| 14 | Glued-word splits and stray capitals | done |
+| 15 | Rethink a fix at sentence end with the words after it; real words checked again two words later | done |
+| 16 | Pronoun agreement for be, have and do as rules | done |
 
-Last CI eval: 0 of 864 correct words changed, 83% of typos repaired, 2% made worse, 85 MB after startup.
+Last CI eval: 0 of 864 correct words changed, 89% of typos repaired, 1% made worse; hard typos (two slips in a
+long word) 84% repaired, 7% made worse; 10 of 18 of the owner's own typo lines right; 87 MB after startup.
+
+Tried and dropped:
+
+- BERT-small as the sentence model: 142 MB after startup and no better on the eval (88% repaired, hard typos 78%).
+  BERT-medium took 169 MB.
+- Fixing word forms (tense, plurals, agreement) with the sentence model: it changed 6 of 864 correct words
+  (`hobbies` to `hobby`, `keeps` to `kept`), because a right and a wrong form score within a few nats of each other.
+  Agreement is done with rules instead (step 16).
 
 ## Next
 
-- Raise typo repair from 83% toward v1's 89%, without false fixes.
+- The owner's typos still missed: `thesere`, `metn`, `typeing`, `ti's`, `fFeatures`, `aals`, `three are`.
+- More agreement rules: a noun subject (`the dogs runs`), `there is` with a plural, and `a` or `this` with a plural.
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
 - Open review issues: fail closed when a password field can't be detected, and a partial insert when `SendInput` is
