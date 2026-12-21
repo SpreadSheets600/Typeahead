@@ -1,6 +1,7 @@
 mod anchor;
 mod hooks;
 mod overlay;
+mod settings_window;
 mod uia;
 mod worker;
 
@@ -13,8 +14,8 @@ use windows::{
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             WindowsAndMessaging::{
-                DispatchMessageW, GetMessageW, MB_ICONINFORMATION, MB_OK, MSG, MessageBoxW,
-                TranslateMessage,
+                DispatchMessageW, GetMessageW, IsDialogMessageW, MB_ICONINFORMATION, MB_OK, MSG,
+                MessageBoxW, TranslateMessage,
             },
         },
     },
@@ -58,6 +59,11 @@ pub fn run() {
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            // Tab, Enter and Esc in the settings window.
+            let settings = settings_window::window();
+            if !settings.is_invalid() && IsDialogMessageW(settings, &msg).as_bool() {
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -38,7 +38,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-use crate::settings::{self, Settings, StripPlace};
+use crate::settings::{Settings, StripPlace};
 
 use super::{
     anchor::Place,
@@ -557,7 +557,7 @@ unsafe fn tray_menu(hwnd: HWND) {
                 show(hwnd, None);
             }
             3 => {
-                if let Err(e) = settings::open() {
+                if let Err(e) = super::settings_window::open() {
                     super::message(&format!("Could not open the settings: {e}"));
                 }
             }

@@ -1,4 +1,4 @@
-//! The settings, a plain text file of `name = value` lines that Settings... opens in Notepad.
+//! The settings, a plain text file of `name = value` lines that the settings window writes.
 use std::{env, fs, io, path::PathBuf};
 
 /// Apps that are always left alone: commands typed there are not prose.
@@ -165,7 +165,10 @@ impl Settings {
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {
-        TERMINALS.contains(&process) || self.excluded_apps.iter().any(|a| a == process)
+        // Typeahead's own settings window is not typed in for correcting.
+        process == "typeahead.exe"
+            || TERMINALS.contains(&process)
+            || self.excluded_apps.iter().any(|a| a == process)
     }
 
     pub fn suggests(&self) -> bool {
@@ -175,18 +178,6 @@ impl Settings {
     pub fn learns(&self) -> bool {
         self.enabled && self.learn
     }
-}
-
-/// Opens the settings file in Notepad, writing the defaults first if there is none.
-pub fn open() -> io::Result<()> {
-    let path = Settings::path()?;
-    if !path.exists() {
-        Settings::default().save()?;
-    }
-    std::process::Command::new("notepad.exe")
-        .arg(path)
-        .spawn()?;
-    Ok(())
 }
 
 #[cfg(test)]
