@@ -1,10 +1,11 @@
 """Exports a small BERT masked language model as int8 ONNX for the engine's context scorer.
 
-    python export_context.py OUT_DIR [MODEL]
+    python export_context.py OUT_DIR [MODEL REVISION]
 
 Writes OUT_DIR/context.onnx and OUT_DIR/vocab.txt, then prints the model's guesses for a few
 masked sentences so a bad export is obvious. MODEL defaults to Google's BERT-mini (4 layers,
-256 wide, 11M parameters, Apache 2.0).
+256 wide, 11M parameters, Apache 2.0), read from its safetensors revision: weights only, no
+pickled code.
 """
 
 import shutil
@@ -18,10 +19,12 @@ from onnxruntime.quantization import QuantType, quantize_dynamic
 from transformers import BertForMaskedLM, BertTokenizer
 
 out = Path(sys.argv[1])
-name = sys.argv[2] if len(sys.argv) > 2 else "google/bert_uncased_L-4_H-256_A-4"
+name, revision = sys.argv[2:4] if len(sys.argv) > 3 else ("google/bert_uncased_L-4_H-256_A-4", "refs/pr/2")
 out.mkdir(parents=True, exist_ok=True)
 
-model, info = BertForMaskedLM.from_pretrained(name, output_loading_info=True)
+model, info = BertForMaskedLM.from_pretrained(
+    name, revision=revision, use_safetensors=True, output_loading_info=True
+)
 missing = [k for k in info["missing_keys"] if k.startswith("cls.")]
 if missing:
     sys.exit(f"{name} has no masked-LM head ({missing[:3]}); its guesses would be random")
