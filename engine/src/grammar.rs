@@ -10,6 +10,27 @@ const CONSONANT_SOUND: &[&str] = &[
     "uni", "use", "usu", "usa", "ura", "ure", "uti", "eu", "one", "once", "ewe", "ubiq",
 ];
 
+const AGREEMENT: &[(&[&str], &str, &str)] = &[
+    (&["he", "she", "it"], "have", "has"),
+    (&["he", "she", "it"], "are", "is"),
+    (&["he", "she", "it"], "do", "does"),
+    (&["he", "she", "it"], "don't", "doesn't"),
+    (&["i"], "is", "am"),
+    (&["i"], "are", "am"),
+    (&["i"], "has", "have"),
+    (&["i"], "does", "do"),
+    (&["i"], "doesn't", "don't"),
+    (&["you", "we", "they"], "is", "are"),
+    (&["you", "we", "they"], "was", "were"),
+    (&["you", "we", "they"], "has", "have"),
+    (&["you", "we", "they"], "does", "do"),
+    (&["you", "we", "they"], "doesn't", "don't"),
+];
+
+const CLAUSE_OPENERS: &[&str] = &[
+    "and", "but", "so", "because", "that", "when", "if", "then", "while", "since", "though",
+];
+
 const SILENT_H: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
 
 #[derive(Debug, PartialEq)]
@@ -72,6 +93,19 @@ impl Grammar {
                 continue;
             }
 
+            if let Some(((prev_start, _), subject)) = prev
+                && let Some(verb) = agreeing(&subject.to_lowercase(), &lower)
+                && opens_clause(sentence, &words, i - 1, prev_start)
+            {
+                fixes.push(Fix {
+                    start,
+                    end,
+                    replacement: match_case(word, verb),
+                    message: format!("\"{subject} {word}\" is \"{subject} {verb}\""),
+                });
+                continue;
+            }
+
             let mut fixed = word.to_string();
             if matches!(lower.as_str(), "a" | "an")
                 && let Some(next) = next
@@ -110,6 +144,21 @@ impl Grammar {
             .count();
         !words.is_empty() && (romanized as f32) < MAX_ROMANIZED * words.len() as f32
     }
+}
+
+fn agreeing(subject: &str, verb: &str) -> Option<&'static str> {
+    AGREEMENT
+        .iter()
+        .find(|(subjects, wrong, _)| *wrong == verb && subjects.contains(&subject))
+        .map(|(_, _, right)| *right)
+}
+
+fn opens_clause(sentence: &str, words: &[(usize, usize)], at: usize, start: usize) -> bool {
+    let Some(&(before_start, before_end)) = at.checked_sub(1).and_then(|b| words.get(b)) else {
+        return true;
+    };
+    sentence[before_end..start].contains([',', ';', ':', '.', '!', '?'])
+        || CLAUSE_OPENERS.contains(&sentence[before_start..before_end].to_lowercase().as_str())
 }
 
 fn article_for(next: &str) -> &'static str {
@@ -167,6 +216,31 @@ mod tests {
             fixed("Apprently it was but but fine."),
             "Apprently it was but fine."
         );
+    }
+
+    #[test]
+    fn makes_a_verb_agree_with_its_pronoun() {
+        assert_eq!(fixed("He have a new car."), "He has a new car.");
+        assert_eq!(
+            fixed("They was late, and it don't matter."),
+            "They were late, and it doesn't matter."
+        );
+        assert_eq!(
+            fixed("I is ready but she are not."),
+            "I am ready but she is not."
+        );
+    }
+
+    #[test]
+    fn leaves_questions_and_objects_alone() {
+        for ok in [
+            "Does he have a car?",
+            "Let it have a rest.",
+            "What do they do?",
+            "I made them do it.",
+        ] {
+            assert_eq!(Grammar::default().check(ok), Vec::new(), "{ok}");
+        }
     }
 
     #[test]
