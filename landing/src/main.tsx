@@ -1,3 +1,5 @@
+import screenImage from "./screen.webp";
+import recording from "../../.github/assests/demo.mp4";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { TextCursor as Logo, ArrowUpRight } from "lucide-react";
@@ -62,6 +64,27 @@ function Site() {
               {fixed ? "Undo corrections" : "Fix this sentence"}
             </button>
           </article>
+        </section>
+        <section className="capture">
+          <h2>Watch Typeahead in use</h2>
+          <figure>
+            <div>
+              <video
+                controls
+                playsInline
+                preload="none"
+                poster={screenImage}
+                src={recording}
+                aria-label="Typeahead running in a Windows text editor"
+              />
+            </div>
+            <figcaption>
+              A recording from the Windows app.{" "}
+              <a href={screenImage} target="_blank" rel="noopener">
+                Open screenshot ↗
+              </a>
+            </figcaption>
+          </figure>
         </section>
         <section className="split">
           <h2>One word at a time.</h2>
