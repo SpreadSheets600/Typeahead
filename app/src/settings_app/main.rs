@@ -426,7 +426,7 @@ fn main() {
                 })
             },
         )
-        .expect("open the settings window");
+        .detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
