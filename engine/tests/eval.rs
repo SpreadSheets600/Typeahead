@@ -1,39 +1,30 @@
 //! Measures the speller on text instead of by feel: how often it changes correct words (must
 //! stay at zero) and how often it repairs injected typos. `--nocapture` prints the report; set
 //! `TYPEAHEAD_EVAL_TEXT` to a file of clean prose (one sentence per line) to measure on more.
-use engine::{Grammar, Lexicon, Speller};
+use engine::{Grammar, Learned, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const SPELLING: Options = Options {
+    spelling: true,
+    grammar: false,
+};
 
-/// Each token of `text` with its word fixed the way the app would, plus every (typed, fixed).
-fn fix_line(speller: &Speller, text: &str) -> (Vec<String>, Vec<(String, String)>) {
-    let mut fixes = Vec::new();
-    let mut prev: Option<String> = None;
-    let tokens = text
-        .split_whitespace()
-        .map(|token| {
-            let start = token.find(char::is_alphanumeric).unwrap_or(token.len());
-            let end = token
-                .rfind(char::is_alphanumeric)
-                .map_or(start, |i| i + 1)
-                .max(start);
-            let word = &token[start..end];
-            let fixed = speller.fix(word, prev.as_deref());
-            // Context only runs within a sentence, as in the app.
-            let ends = token.ends_with(['.', '!', '?']);
-            prev = (!ends && word.chars().all(char::is_alphabetic))
-                .then(|| fixed.as_deref().unwrap_or(word).to_lowercase());
-            match fixed {
-                Some(fixed) => {
-                    fixes.push((word.to_string(), fixed.clone()));
-                    format!("{}{fixed}{}", &token[..start], &token[end..])
-                }
-                None => token.to_string(),
-            }
-        })
-        .collect();
-    (tokens, fixes)
+/// Types `text` through the session the way the keyboard hook would, applying every fix, and
+/// returns the words on screen at the end.
+fn type_line(session: &mut Session, text: &str) -> Vec<String> {
+    session.reset();
+    let mut screen: Vec<char> = Vec::new();
+    for c in text.chars().chain([' ']) {
+        screen.push(c);
+        if let Some(fix) = session.push(c, SPELLING) {
+            screen.truncate(screen.len() - fix.erase);
+            screen.extend(fix.text.chars());
+            session.commit();
+        }
+    }
+    let screen: String = screen.into_iter().collect();
+    screen.split_whitespace().map(str::to_string).collect()
 }
 
 struct Rng(u64);
@@ -107,13 +98,19 @@ fn lines() -> Vec<String> {
 
 #[test]
 fn eval_report() {
-    let speller = Speller::new(Lexicon::bundled());
+    let mut session = Session::new(Learned::default());
     let lines = lines();
 
     let (mut words, mut false_fixes) = (0, Vec::new());
     for line in &lines {
-        words += line.split_whitespace().count();
-        false_fixes.extend(fix_line(&speller, line).1);
+        let clean: Vec<&str> = line.split_whitespace().collect();
+        words += clean.len();
+        let out = type_line(&mut session, line);
+        for (want, got) in clean.iter().zip(&out) {
+            if want != got {
+                false_fixes.push((want.to_string(), got.clone()));
+            }
+        }
     }
 
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
@@ -128,15 +125,16 @@ fn eval_report() {
                 spots.push(i);
             }
         }
-        let (out, _) = fix_line(&speller, &broken.join(" "));
+        let out = type_line(&mut session, &broken.join(" "));
         for i in spots {
             typos += 1;
-            if out[i] == clean[i] {
+            let got = out.get(i).map_or("", String::as_str);
+            if got == clean[i] {
                 repaired += 1;
-            } else if out[i] == broken[i] {
+            } else if got == broken[i] {
                 missed.push((broken[i].clone(), clean[i]));
             } else {
-                wrong.push((broken[i].clone(), out[i].clone(), clean[i]));
+                wrong.push((broken[i].clone(), got.to_string(), clean[i]));
             }
         }
     }

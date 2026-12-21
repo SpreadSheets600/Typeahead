@@ -128,7 +128,10 @@ mod tests {
         assert_eq!(fixed("I ate a apple today."), "I ate an apple today.");
         assert_ne!(fixed("This is is a test."), "This is is a test.");
         // Typos must not make a sentence look like Hinglish.
-        assert_ne!(fixed("Apprently it was but but fine."), "Apprently it was but but fine.");
+        assert_ne!(
+            fixed("Apprently it was but but fine."),
+            "Apprently it was but but fine."
+        );
     }
 
     #[test]
