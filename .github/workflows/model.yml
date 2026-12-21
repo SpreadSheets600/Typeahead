@@ -16,7 +16,12 @@ jobs:
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install transformers onnx onnxruntime
       - run: python train/export_context.py model
+      - run: python train/export_context.py small google/bert_uncased_L-4_H-512_A-8 refs/pr/1
+      - run: python train/export_context.py medium google/bert_uncased_L-8_H-512_A-8 refs/pr/1
       - uses: actions/upload-artifact@v4
         with:
           name: context-model
-          path: model/
+          path: |
+            model/
+            small/
+            medium/
