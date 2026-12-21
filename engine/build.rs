@@ -54,15 +54,14 @@ fn write_index<'a>(english: impl Iterator<Item = &'a String>) {
 }
 
 fn main() {
-    let base = counts("base_1w.txt");
-    // words_extra.txt is scaled so the main list sums to 30, the weight v1 gave it.
-    let scale = base.iter().map(|(_, c)| c).sum::<f64>() / 30.0;
-    let extra = counts("words_extra.txt")
-        .into_iter()
-        .map(|(w, c)| (w, c * scale));
-
+    // Both lists count the same corpus, so their counts mix as they are; the 82k list adds the
+    // rarer words.
     let mut english = BTreeMap::new();
-    for (word, count) in base.into_iter().chain(counts("slang.txt")).chain(extra) {
+    for (word, count) in counts("base_1w.txt")
+        .into_iter()
+        .chain(counts("slang.txt"))
+        .chain(counts("english_82k.txt"))
+    {
         english.entry(word).or_insert(count.round().max(1.0) as u64);
     }
 
@@ -83,7 +82,7 @@ fn main() {
     }
 
     let mut pairs = BTreeMap::new();
-    for file in ["base_2w.txt", "romanized_2w.txt"] {
+    for file in ["english_2w.txt", "romanized_2w.txt"] {
         println!("cargo:rerun-if-changed=assets/{file}");
         let text = fs::read_to_string(format!("assets/{file}")).expect("read a bundled pair list");
         for line in text.lines() {
