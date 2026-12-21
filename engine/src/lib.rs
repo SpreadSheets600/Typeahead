@@ -1,8 +1,12 @@
 mod deletes;
 pub mod grammar;
+pub mod learn;
 pub mod lexicon;
+pub mod session;
 pub mod spell;
 
 pub use grammar::Grammar;
+pub use learn::Learned;
 pub use lexicon::Lexicon;
+pub use session::{Fix, Options, Session};
 pub use spell::Speller;

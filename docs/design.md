@@ -28,7 +28,7 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
   pause         small neural grammar model (t5-tiny, int8, about 33 MB),
                 loaded lazily, unloaded when idle, only for sentences that
                 are mostly English and look wrong, offered and never applied
-learning        SQLite: accepted fixes, undone fixes and new words
+learning        a text file: taken-back fixes, new words and your word pairs
 ```
 
 The word lists are compiled into fst maps at build time (`engine/build.rs`) and read straight from the exe's read-only
@@ -40,15 +40,16 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 
 | Step | What | Status |
 | :-- | :-- | :-- |
-| 1 | Engine on fst word lists: speller, romanized gate, eval harness in CI | in review |
-| 1b | SymSpell: candidates up to two edits away from an index built into the exe | in review |
-| 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI check on peak memory | |
-| 3 | Next-word suggestions from n-grams and your own counts | |
-| 4 | Learning: undo and accept counts feed your dictionary | |
-| 5 | Grammar rules with harper-core (moved ahead of 2) | in review |
-| 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | |
+| 1 | Engine on fst word lists: speller, romanized gate, eval harness in CI | done |
+| 1b | SymSpell: candidates up to two edits away from an index built into the exe | done |
+| 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI memory report | done |
+| 3 | Next-word suggestions and completions from word pairs and your own counts | done |
+| 4 | Learning: taken-back fixes, repeated new words and your word pairs, in `learned.txt` | done |
+| 5 | Grammar rules with harper-core | done |
+| 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
+| 7 | A trained word-level language model to rank suggestions and fixes by context | not started |
 
-Not planned: the v1 writing editor, emoji, the character model.
+Not planned: the v1 writing editor, emoji, text shortcuts, the character model. Settings are a text file for now.
 
 ## Notes from research
 

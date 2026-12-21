@@ -215,19 +215,25 @@ impl Speller {
             english,
             word: c,
         };
-        // Two edits only for longer words: in short ones they reach too many words.
-        let reach = if typed.len() >= MIN_TWO_EDITS { 2 } else { 1 };
-        let english = self.lexicon.near(word).into_iter().filter_map(|c| {
-            if !(1..=reach).contains(&distance(word.as_bytes(), c.as_bytes())) {
-                return None;
-            }
-            Some(candidate(c.to_string(), self.lexicon.english(c)?, true))
-        });
+        // One edit is far likelier than two, so two-edit words are only tried when nothing is
+        // one edit away, and only in longer words: in short ones they reach too many words.
+        let near_words = self.lexicon.near(word);
+        let within = |reach: usize| {
+            near_words
+                .iter()
+                .filter(move |c| distance(word.as_bytes(), c.as_bytes()) == reach)
+                .filter_map(|c| Some(candidate(c.to_string(), self.lexicon.english(c)?, true)))
+                .collect::<Vec<_>>()
+        };
+        let mut english = within(1);
+        if english.is_empty() && typed.len() >= MIN_TWO_EDITS {
+            english = within(2);
+        }
         let romanized = edits1(word)
             .into_iter()
             .filter_map(|c| Some((self.lexicon.romanized(&c)?, c)))
             .map(|(count, c)| candidate(c, count, false));
-        let mut near: Vec<Candidate> = english.chain(romanized).collect();
+        let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let best = near.first()?;
         // A short word is only fixed when two letters were swapped ("hte"), and only if nothing

@@ -1,0 +1,377 @@
+//! The typing pipeline: it mirrors the line being typed, proposes fixes as words and sentences
+//! end, offers completions and next words, and learns from finished lines. The app sends it
+//! keys and applies the fixes; nothing here touches the screen.
+use crate::{Grammar, Lexicon, Speller, learn::Learned, spell::match_case};
+
+const SEPARATORS: &str = " ,!?;:";
+const CLOSERS: &str = ".)";
+const SENTENCE_ENDS: &str = ".!?";
+const OPENERS: &str = "(\"[{\u{201c}\u{2018}";
+
+/// Letters typed before completions are offered.
+const MIN_PREFIX: usize = 2;
+
+/// Erase `erase` characters before the caret, then type `text`.
+#[derive(Debug, PartialEq)]
+pub struct Fix {
+    pub erase: usize,
+    pub text: String,
+}
+
+/// What to fix, from the settings.
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub spelling: bool,
+    pub grammar: bool,
+}
+
+struct Undo {
+    /// The line as typed, before the fix.
+    before: String,
+    /// The word the speller changed, if it did.
+    word: Option<String>,
+}
+
+pub struct Session {
+    speller: Speller,
+    grammar: Grammar,
+    lexicon: Lexicon,
+    learned: Learned,
+    line: String,
+    proposed: Option<(String, Option<String>)>,
+    undo: Option<Undo>,
+}
+
+impl Session {
+    pub fn new(learned: Learned) -> Self {
+        Self {
+            speller: Speller::new(Lexicon::bundled()),
+            grammar: Grammar::default(),
+            lexicon: Lexicon::bundled(),
+            learned,
+            line: String::new(),
+            proposed: None,
+            undo: None,
+        }
+    }
+
+    /// A typed character. Returns a fix to apply now; follow it with `commit` once applied, or
+    /// `drop_fix` when it could not be.
+    pub fn push(&mut self, c: char, options: Options) -> Option<Fix> {
+        self.proposed = None;
+        self.undo = None;
+        self.line.push(c);
+        let (target, word) = self.fixed_line(c, options)?;
+        let fix = diff(&self.line, &target);
+        self.proposed = Some((target, word));
+        Some(fix)
+    }
+
+    /// The fix from the last `push` was applied on screen.
+    pub fn commit(&mut self) {
+        if let Some((target, word)) = self.proposed.take() {
+            let before = std::mem::replace(&mut self.line, target);
+            self.undo = Some(Undo { before, word });
+        }
+    }
+
+    /// The fix from the last `push` was not applied.
+    pub fn drop_fix(&mut self) {
+        self.proposed = None;
+    }
+
+    /// Backspace, which the app has already applied. Right after a fix it returns the fix that
+    /// puts back what was typed; taking back the same word's fix twice makes the word yours.
+    pub fn backspace(&mut self) -> Option<Fix> {
+        self.proposed = None;
+        self.line.pop();
+        // The backspace removed the fix's last character, so the typed one goes too.
+        self.take_back(true)
+    }
+
+    /// Put back what was typed before the last fix, as when "keep" is clicked on the strip.
+    pub fn undo_fix(&mut self) -> Option<Fix> {
+        self.take_back(false)
+    }
+
+    fn take_back(&mut self, drop_last: bool) -> Option<Fix> {
+        let undo = self.undo.take()?;
+        if let Some(word) = &undo.word {
+            self.learned.reverted(word);
+        }
+        let mut target = undo.before;
+        if drop_last {
+            target.pop();
+        }
+        let fix = diff(&self.line, &target);
+        self.line = target;
+        Some(fix)
+    }
+
+    /// The line is finished. With `learn`, its words and pairs are learned.
+    pub fn enter(&mut self, learn: bool) {
+        if learn {
+            let words = words(&self.line);
+            for w in &words {
+                if !self.speller.knows(w) {
+                    self.learned.used(w);
+                }
+            }
+            for pair in words.windows(2) {
+                self.learned.paired(&pair[0], &pair[1]);
+            }
+        }
+        self.reset();
+    }
+
+    /// The caret moved somewhere unknown: forget the line.
+    pub fn reset(&mut self) {
+        self.line.clear();
+        self.proposed = None;
+        self.undo = None;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.line.is_empty()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.learned.save()
+    }
+
+    /// The word being typed, or "" between words.
+    pub fn typed_word(&self) -> &str {
+        last_word(&self.line)
+    }
+
+    /// The word as typed before the last fix, while Backspace can still take the fix back.
+    pub fn last_fix(&self) -> Option<&str> {
+        self.undo.as_ref()?.word.as_deref()
+    }
+
+    /// Up to `k` completions of the word being typed, or the next words after a finished one.
+    /// Your own words and pairs come first.
+    pub fn suggestions(&self, k: usize) -> Vec<String> {
+        let typed = self.typed_word();
+        let mut found = if typed.is_empty() {
+            let before = self.line.trim_end();
+            if before.len() == self.line.len() || !before.ends_with(char::is_alphabetic) {
+                return Vec::new();
+            }
+            let prev = last_word(before).to_lowercase();
+            let mut found = self.learned.next_words(&prev);
+            found.extend(self.lexicon.next_words(&prev, k));
+            found
+        } else {
+            let prefix = typed.to_lowercase();
+            if prefix.chars().count() < MIN_PREFIX {
+                return Vec::new();
+            }
+            let mut found = self.learned.completions(&prefix);
+            found.extend(self.lexicon.completions(&prefix, k));
+            if self.after_romanized() {
+                found.extend(self.lexicon.romanized_completions(&prefix, k));
+            }
+            found.retain(|w| *w != prefix);
+            found.iter().map(|w| match_case(typed, w)).collect()
+        };
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|w| seen.insert(w.clone()));
+        found.truncate(k);
+        found
+    }
+
+    /// Take suggestion `index`: the word being typed is replaced, or the word is added, with a
+    /// space after it.
+    pub fn accept(&mut self, index: usize, k: usize) -> Option<Fix> {
+        let chosen = self.suggestions(k).into_iter().nth(index)?;
+        let typed = self.typed_word().len();
+        let target = format!("{}{chosen} ", &self.line[..self.line.len() - typed]);
+        let fix = diff(&self.line, &target);
+        self.line = target;
+        self.undo = None;
+        Some(fix)
+    }
+
+    fn after_romanized(&self) -> bool {
+        let before = &self.line[..self.line.len() - self.typed_word().len()];
+        let prev = last_word(before.trim_end()).to_lowercase();
+        !prev.is_empty() && self.lexicon.romanized(&prev).is_some()
+    }
+
+    /// The line with the word or sentence that `c` just ended fixed, and the word the speller
+    /// changed, or `None` when nothing changes.
+    fn fixed_line(&mut self, c: char, options: Options) -> Option<(String, Option<String>)> {
+        let ends_sentence = SENTENCE_ENDS.contains(c);
+        if !SEPARATORS.contains(c) && !CLOSERS.contains(c) && !ends_sentence {
+            return None;
+        }
+        let before = &self.line[..self.line.len() - c.len_utf8()];
+        let typed = last_word(before);
+        let start = before.len() - typed.len();
+        let after_space = before[..start]
+            .chars()
+            .last()
+            .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
+        // "i.e." and "(i)" are not the pronoun.
+        let pronoun_letter = CLOSERS.contains(c) && typed.eq_ignore_ascii_case("i");
+
+        let mut line = self.line.clone();
+        let mut word = None;
+        if options.spelling
+            && !typed.is_empty()
+            && after_space
+            && !pronoun_letter
+            && !self.learned.knows(&typed.to_lowercase())
+            && let Some(fixed) = self.speller.fix(typed)
+        {
+            line = format!("{}{fixed}{c}", &before[..start]);
+            word = Some(typed.to_string());
+        }
+        if options.grammar && ends_sentence {
+            line = self.with_grammar(line);
+        }
+        (line != self.line).then_some((line, word))
+    }
+
+    /// `line` with grammar fixes in the sentence it ends with.
+    fn with_grammar(&mut self, line: String) -> String {
+        let body = &line[..line.len() - line.chars().last().map_or(0, char::len_utf8)];
+        let start = body
+            .rfind(|c| SENTENCE_ENDS.contains(c))
+            .map_or(0, |i| i + 1);
+        let sentence = &line[start..];
+        let fixes = self.grammar.check(sentence);
+        if fixes.is_empty() {
+            return line;
+        }
+        let mut fixed = sentence.to_string();
+        for fix in fixes.iter().rev() {
+            fixed.replace_range(fix.start..fix.end, &fix.replacement);
+        }
+        format!("{}{fixed}", &line[..start])
+    }
+}
+
+/// The trailing word of `text`: letters, digits and apostrophes.
+fn last_word(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_alphanumeric() || *c == '\'')
+        .last()
+        .map_or(text.len(), |(i, _)| i);
+    &text[start..]
+}
+
+/// The lowercase words of a line, letters only.
+fn words(line: &str) -> Vec<String> {
+    line.split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The keys that turn what is on screen, `from`, into `to`: erase back to where they differ.
+fn diff(from: &str, to: &str) -> Fix {
+    let same = from
+        .chars()
+        .zip(to.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    Fix {
+        erase: from.chars().count() - same,
+        text: to.chars().skip(same).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: Options = Options {
+        spelling: true,
+        grammar: true,
+    };
+
+    /// Types `text` and applies every fix, returning the screen.
+    fn typed(session: &mut Session, text: &str) -> String {
+        let mut screen: Vec<char> = Vec::new();
+        for c in text.chars() {
+            screen.push(c);
+            if let Some(fix) = session.push(c, ALL) {
+                screen.truncate(screen.len() - fix.erase);
+                screen.extend(fix.text.chars());
+                session.commit();
+            }
+        }
+        screen.into_iter().collect()
+    }
+
+    #[test]
+    fn fixes_spelling_as_words_end_and_grammar_as_sentences_end() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(typed(&mut session, "teh dog "), "the dog ");
+        session.reset();
+        assert_eq!(typed(&mut session, "I ate a apple."), "I ate an apple.");
+    }
+
+    #[test]
+    fn backspace_takes_a_fix_back_and_twice_makes_the_word_yours() {
+        let mut session = Session::new(Learned::default());
+        for _ in 0..2 {
+            session.reset();
+            assert_eq!(typed(&mut session, "teh "), "the ");
+            assert_eq!(session.last_fix(), Some("teh"));
+            assert_eq!(
+                session.backspace(),
+                Some(Fix {
+                    erase: 2,
+                    text: "eh".into()
+                })
+            );
+        }
+        session.reset();
+        assert_eq!(typed(&mut session, "teh "), "teh ");
+    }
+
+    #[test]
+    fn suggests_completions_and_next_words() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "th");
+        let done = session.suggestions(3);
+        assert!(
+            !done.is_empty() && done.iter().all(|w| w.starts_with("th")),
+            "{done:?}"
+        );
+        let fix = session.accept(0, 3).unwrap();
+        assert!(fix.erase <= 2 && fix.text.ends_with(' '), "{fix:?}");
+        assert_eq!(session.typed_word(), "");
+        session.reset();
+        typed(&mut session, "thank ");
+        assert!(!session.suggestions(3).is_empty());
+    }
+
+    #[test]
+    fn learns_your_pairs_first() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "thank goodness");
+        session.enter(true);
+        typed(&mut session, "thank ");
+        assert_eq!(
+            session.suggestions(3).first().map(String::as_str),
+            Some("goodness")
+        );
+    }
+
+    #[test]
+    fn diffs_from_where_the_text_differs() {
+        assert_eq!(
+            diff("a teh ", "a the "),
+            Fix {
+                erase: 3,
+                text: "he ".into()
+            }
+        );
+    }
+}

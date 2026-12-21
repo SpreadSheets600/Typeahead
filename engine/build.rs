@@ -1,6 +1,6 @@
-//! Compiles the word lists in `assets/` into fst maps (word -> count) and a SymSpell index in
-//! `OUT_DIR`. The engine includes them as read-only bytes, so a lookup reads the exe's own pages
-//! and costs no heap.
+//! Compiles the word lists in `assets/` into fst maps (word -> count, "word next" -> count) and
+//! a SymSpell index in `OUT_DIR`. The engine includes them as read-only bytes, so a lookup reads
+//! the exe's own pages and costs no heap.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 #[path = "src/deletes.rs"]
@@ -81,6 +81,27 @@ fn main() {
             }
         }
     }
+
+    let mut pairs = BTreeMap::new();
+    for file in ["base_2w.txt", "romanized_2w.txt"] {
+        println!("cargo:rerun-if-changed=assets/{file}");
+        let text = fs::read_to_string(format!("assets/{file}")).expect("read a bundled pair list");
+        for line in text.lines() {
+            let Some((pair, count)) = line.rsplit_once('\t') else {
+                continue;
+            };
+            let pair = pair.to_lowercase();
+            let words = pair.split(' ').collect::<Vec<_>>();
+            let plain = words.len() == 2
+                && words
+                    .iter()
+                    .all(|w| !w.is_empty() && w.chars().all(char::is_alphabetic));
+            if let (true, Ok(count)) = (plain, count.trim().parse::<f64>()) {
+                pairs.entry(pair).or_insert(count.round().max(1.0) as u64);
+            }
+        }
+    }
+    write("pairs.fst", pairs);
 
     write_index(english.keys());
     write("english.fst", english);
