@@ -216,6 +216,7 @@ pub struct Session {
     undo: Option<Undo>,
     erased: Option<(usize, String)>,
     shortcuts: HashMap<String, String>,
+    fixed_words: HashMap<String, String>,
 }
 
 impl Session {
@@ -233,6 +234,7 @@ impl Session {
             undo: None,
             erased: None,
             shortcuts: HashMap::new(),
+            fixed_words: HashMap::new(),
         }
     }
 
@@ -324,6 +326,7 @@ impl Session {
         self.proposed = None;
         self.undo = None;
         self.erased = None;
+        self.fixed_words.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -449,6 +452,7 @@ impl Session {
 
         let mut line = current.clone();
         let mut changed = None;
+        let apostrophe = typed.is_some();
         if options.spelling
             && !word.is_empty()
             && after_space
@@ -473,9 +477,23 @@ impl Session {
         {
             line = format!("{left}{fixed}{c}");
             changed = Some(word.to_string());
+            if !apostrophe && self.learned.fix_of(&word.to_lowercase()).is_none() {
+                self.fixed_words
+                    .insert(fixed.to_lowercase(), word.to_string());
+            }
         }
         if options.spelling
             && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
+        {
+            line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
+            changed = changed.or(Some(typo));
+        }
+        let before_prev = left.trim_end();
+        let before_prev = &before_prev[..before_prev.len() - last_word(before_prev).len()];
+        if options.spelling
+            && !before_prev.trim().is_empty()
+            && let Some((at, typo, meant)) =
+                self.real_word_fix(&line, before_prev, options.care)
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
             changed = changed.or(Some(typo));
@@ -596,15 +614,21 @@ impl Session {
             let prev = (!sentence_start)
                 .then(|| last_word(left.trim_end()).to_lowercase())
                 .filter(|p| !p.is_empty());
+            let typed = self
+                .fixed_words
+                .get(&word.to_lowercase())
+                .cloned()
+                .unwrap_or_else(|| word.clone());
             let typo = spell(
                 &self.speller,
                 &mut self.context,
                 &self.learned,
-                &word,
+                &typed,
                 prev.as_deref(),
                 sentence_start,
                 (left, &line[end..]),
-            );
+            )
+            .filter(|fixed| *fixed != word);
             if let Some(fixed) = typo {
                 line.replace_range(at..end, &fixed);
             } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end], care) {
@@ -738,6 +762,29 @@ mod tests {
         assert_eq!(typed(&mut session, "I am ;name "), "I am Suhamaiti ");
         session.reset();
         assert_eq!(typed(&mut session, "it;s ;other "), "it's ;other ");
+    }
+
+    #[test]
+    fn rethinks_a_fix_once_the_words_after_it_are_typed() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(
+            typed(&mut session, "a small neurtal network can help."),
+            "A small neural network can help."
+        );
+    }
+
+    #[test]
+    fn debug_rethink_scores() {
+        let mut session = Session::new(Learned::default());
+        let words = ["neutral", "neural"];
+        let ctx = session.context.as_mut().unwrap();
+        eprintln!("DEBUG left {:?}", ctx.score("A small ", &words, ""));
+        eprintln!("DEBUG full {:?}", ctx.score("A small ", &words, " network can help."));
+        let full = spell(&session.speller, &mut session.context, &session.learned, "neurtal", Some("small"), false, ("A small ", " network can help."));
+        eprintln!("DEBUG spell full {full:?}");
+        let mut s2 = Session::new(Learned::default());
+        eprintln!("DEBUG typed {:?}", typed(&mut s2, "a small neurtal "));
+        eprintln!("DEBUG fixed_words {:?}", s2.fixed_words);
     }
 
     #[test]
