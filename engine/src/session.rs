@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(
             diff("a teh ", "a the "),
             Fix {
-                erase: 4,
+                erase: 3,
                 text: "he ".into()
             }
         );

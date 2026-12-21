@@ -95,20 +95,18 @@ impl Grammar {
     }
 }
 
+/// Everything but spelling, which `Speller` owns, and advice that is not a mistake. Harper
+/// files some plain mistakes, like "a apple", as `Miscellaneous`, so those stay.
 fn is_mistake(kind: LintKind) -> bool {
-    matches!(
+    !matches!(
         kind,
-        LintKind::Agreement
-            | LintKind::BoundaryError
-            | LintKind::Capitalization
-            | LintKind::Eggcorn
-            | LintKind::Grammar
-            | LintKind::Malapropism
-            | LintKind::Repetition
-            | LintKind::Typo
-            | LintKind::Usage
-            | LintKind::WordChoice
-            | LintKind::WordOrder
+        LintKind::Spelling
+            | LintKind::Style
+            | LintKind::Enhancement
+            | LintKind::Readability
+            | LintKind::Redundancy
+            | LintKind::Regionalism
+            | LintKind::Formatting
     )
 }
 
