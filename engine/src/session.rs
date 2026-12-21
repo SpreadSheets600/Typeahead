@@ -37,7 +37,6 @@ const CONFUSABLE: &[&[&str]] = &[
     &["was", "were"],
     &["has", "have"],
     &["does", "do"],
-    &["doesn't", "don't"],
     &["advice", "advise"],
     &["passed", "past"],
     &["peace", "piece"],
@@ -334,7 +333,8 @@ impl Session {
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        if word.is_empty() || !after_space || self.learned.knows(&lower) {
+        // An apostrophe is typed on purpose, and the model misjudges words it splits ("it's").
+        if word.is_empty() || word.contains('\'') || !after_space || self.learned.knows(&lower) {
             return None;
         }
         let confusable: Vec<String> = CONFUSABLE

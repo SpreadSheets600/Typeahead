@@ -258,7 +258,10 @@ impl Speller {
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         // The sentence model only knows English, so with a Hindi or Bengali word in the running
         // the frequency ranking stands.
+        // In three letters too many words fit the sentence ("lik" to "lil"), so the frequency
+        // ranking stands there as well.
         if let Some(rescore) = rescore
+            && typed.len() > 3
             && near.len() > 1
             && near.iter().take(RESCORED).all(|c| c.english)
         {
@@ -286,43 +289,16 @@ impl Speller {
 }
 
 impl Speller {
-    /// English words one cheap slip from a known `word`: two letters swapped, or one letter
-    /// after the first for a neighbouring key. The candidates for a real word typed by mistake
-    /// ("three", "form"). British and American spellings ("practise", "realize") are both right,
-    /// so neither is offered for the other.
+    /// English words two swapped letters away from a known `word`: the candidates for a real
+    /// word typed by mistake ("three", "form"). A neighbouring key would reach too many right
+    /// words ("snows" to "shows"), so only swaps count.
     pub fn slips_of(&self, word: &str) -> Vec<String> {
         let typed: Vec<char> = word.chars().collect();
         edits1(word)
             .into_iter()
-            .filter(|c| self.lexicon.english(c).is_some())
-            .filter(|c| is_swap(&typed, c) || is_neighbour_swap(&typed, c))
-            .filter(|c| !is_spelling_variant(&typed, c))
+            .filter(|c| self.lexicon.english(c).is_some() && is_swap(&typed, c))
             .collect()
     }
-}
-
-/// True when `candidate` is `typed` with one letter replaced by a neighbouring key.
-fn is_neighbour_swap(typed: &[char], candidate: &str) -> bool {
-    let candidate: Vec<char> = candidate.chars().collect();
-    let differ: Vec<(char, char)> = typed
-        .iter()
-        .zip(&candidate)
-        .filter(|(a, b)| a != b)
-        .map(|(a, b)| (*a, *b))
-        .collect();
-    typed.len() == candidate.len()
-        && typed.first() == candidate.first()
-        && differ.len() == 1
-        && neighbouring_keys(differ[0].0, differ[0].1)
-}
-
-/// True when the words differ only by s for c or z, as British and American spellings do.
-fn is_spelling_variant(typed: &[char], candidate: &str) -> bool {
-    let candidate: Vec<char> = candidate.chars().collect();
-    typed.len() == candidate.len()
-        && typed.iter().zip(&candidate).all(|(a, b)| {
-            a == b || matches!((a, b), ('s', 'c') | ('c', 's') | ('s', 'z') | ('z', 's'))
-        })
 }
 
 fn slip(word: &str) -> Option<String> {
