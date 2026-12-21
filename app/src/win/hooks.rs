@@ -1,6 +1,6 @@
 use std::sync::{
     OnceLock,
-    atomic::{AtomicIsize, AtomicUsize, Ordering},
+    atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering},
     mpsc::Sender,
 };
 
@@ -17,8 +17,8 @@ use windows::Win32::{
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, KBDLLHOOKSTRUCT,
             LLKHF_INJECTED, MSLLHOOKSTRUCT, SetWindowsHookExW, WH_KEYBOARD_LL, WH_MOUSE_LL,
-            WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
-            WindowFromPoint,
+            WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+            WM_SYSKEYUP, WindowFromPoint,
         },
     },
 };
@@ -43,6 +43,9 @@ static TX: OnceLock<Sender<Event>> = OnceLock::new();
 pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
+
+/// The key held down now, so a shortcut fires once per press, not on every key repeat.
+static HELD: AtomicU32 = AtomicU32::new(0);
 
 /// Events sent to the worker so far. The worker compares it with how many it has handled to
 /// tell that the user kept typing while a fix was being worked out.
@@ -108,21 +111,34 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     if is_modifier(vk) {
         return false;
     }
-    let (ctrl, alt) = (is_down(VK_CONTROL), is_down(VK_MENU));
+    let (ctrl, alt, shift) = (is_down(VK_CONTROL), is_down(VK_MENU), is_down(VK_SHIFT));
+    let repeat = HELD.swap(kb.vkCode, Ordering::Relaxed) == kb.vkCode;
     let shown = SHOWN.load(Ordering::Relaxed);
     if vk == VK_SPACE && ctrl && alt {
-        send(Event::ToggleStrip);
+        if !repeat {
+            send(Event::ToggleStrip);
+        }
         return true;
     }
-    if vk == VK_TAB && !ctrl && !alt && shown > 0 {
-        send(Event::Pick(0));
+    // Shift+Tab moves focus back; only a plain Tab takes a suggestion.
+    if vk == VK_TAB && !ctrl && !alt && !shift && shown > 0 {
+        if !repeat {
+            send(Event::Pick(0));
+        }
         return true;
     }
 
     let digit = usize::from(vk.0).wrapping_sub(usize::from(b'0'));
     if ctrl && !alt && (1..=shown).contains(&digit) {
-        send(Event::Pick(digit - 1));
+        if !repeat {
+            send(Event::Pick(digit - 1));
+        }
         return true;
+    }
+    // Ctrl+Backspace deletes a whole word, so the copy of the line is no longer known.
+    if vk == VK_BACK && (ctrl || alt) {
+        send(Event::Reset);
+        return false;
     }
     if vk == VK_BACK {
         send(Event::Backspace);
@@ -141,8 +157,12 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let is_down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
 
-        if is_down && kb.flags.0 & LLKHF_INJECTED.0 == 0 && on_key_down(kb) {
+        let injected = kb.flags.0 & LLKHF_INJECTED.0 != 0;
+        if is_down && !injected && on_key_down(kb) {
             return LRESULT(1);
+        }
+        if matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP) && !injected {
+            let _ = HELD.compare_exchange(kb.vkCode, 0, Ordering::Relaxed, Ordering::Relaxed);
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

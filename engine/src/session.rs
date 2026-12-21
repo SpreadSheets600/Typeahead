@@ -207,31 +207,74 @@ impl Session {
             return None;
         }
         let before = &self.line[..self.line.len() - c.len_utf8()];
-        let typed = last_word(before);
-        let start = before.len() - typed.len();
-        let after_space = before[..start]
+        let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
+        // ";" sits next to "'": "it;s" is "it's" and "don;t" is "don't".
+        if let Some(head) = before[..start].strip_suffix(';')
+            && let Some(fixed) = self.apostrophe(last_word(head), &before[start..])
+        {
+            start = head.len() - last_word(head).len();
+            typed = Some(fixed);
+        }
+        let word = &before[start..];
+        let left = &before[..start];
+        let after_space = left
             .chars()
             .last()
             .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
         // "i.e." and "(i)" are not the pronoun.
-        let pronoun_letter = CLOSERS.contains(c) && typed.eq_ignore_ascii_case("i");
+        let pronoun_letter = CLOSERS.contains(c) && word.eq_ignore_ascii_case("i");
+        let sentence_start =
+            left.trim_end().is_empty() || left.trim_end().ends_with(['.', '!', '?']);
+        let prev = (!sentence_start)
+            .then(|| last_word(left.trim_end()).to_lowercase())
+            .filter(|p| !p.is_empty() && left.trim_end().ends_with(char::is_alphabetic));
 
         let mut line = self.line.clone();
-        let mut word = None;
+        let mut changed = None;
         if options.spelling
-            && !typed.is_empty()
+            && !word.is_empty()
             && after_space
             && !pronoun_letter
-            && !self.learned.knows(&typed.to_lowercase())
-            && let Some(fixed) = self.speller.fix(typed)
+            && !self.learned.knows(&word.to_lowercase())
+            && let Some(fixed) = typed.or_else(|| self.spell(word, prev.as_deref(), sentence_start))
         {
-            line = format!("{}{fixed}{c}", &before[..start]);
-            word = Some(typed.to_string());
+            line = format!("{left}{fixed}{c}");
+            changed = Some(word.to_string());
         }
         if options.grammar && ends_sentence {
             line = self.with_grammar(line);
         }
-        (line != self.line).then_some((line, word))
+        (line != self.line).then_some((line, changed))
+    }
+
+    /// The speller's fix for `word`. At the start of a sentence a capitalised word ("Apprently")
+    /// is checked as if lowercase; elsewhere a capital means a name, which is left alone.
+    fn spell(&self, word: &str, prev: Option<&str>, sentence_start: bool) -> Option<String> {
+        let mut chars = word.chars();
+        let capitalised =
+            chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
+        if !(sentence_start && capitalised && word.len() > 1) {
+            return self.speller.fix(word, prev);
+        }
+        let lower = word.to_lowercase();
+        let fixed = self.speller.fix(&lower, prev)?;
+        Some(match_case(word, &fixed))
+    }
+
+    /// `head;tail` as a contraction or possessive, when it reads as one.
+    fn apostrophe(&self, head: &str, tail: &str) -> Option<String> {
+        let lower = head.to_lowercase();
+        if head.is_empty() || !head.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        if tail == "s" && self.lexicon.english(&lower).is_some() {
+            return Some(format!("{head}'s"));
+        }
+        // "dont" and "im" are known slips that put the apostrophe back.
+        let joined = format!("{head}{tail}");
+        self.speller.fix(&joined, None).filter(|fixed| {
+            fixed.contains('\'') && fixed.eq_ignore_ascii_case(&format!("{head}'{tail}"))
+        })
     }
 
     /// `line` with grammar fixes in the sentence it ends with.
@@ -312,6 +355,13 @@ mod tests {
     fn fixes_spelling_as_words_end_and_grammar_as_sentences_end() {
         let mut session = Session::new(Learned::default());
         assert_eq!(typed(&mut session, "teh dog "), "the dog ");
+        session.reset();
+        assert_eq!(
+            typed(&mut session, "Apprently it;s fine. "),
+            "Apparently it's fine. "
+        );
+        session.reset();
+        assert_eq!(typed(&mut session, "I don;t know "), "I don't know ");
         session.reset();
         assert_eq!(typed(&mut session, "I ate a apple."), "I ate an apple.");
     }

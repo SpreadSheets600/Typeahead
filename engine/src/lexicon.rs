@@ -16,12 +16,23 @@ pub struct Lexicon {
     romanized: Map<&'static [u8]>,
     deletes: Map<&'static [u8]>,
     pairs: Map<&'static [u8]>,
+    /// Sum of all English counts, to turn a count into a probability.
+    total: u64,
 }
 
 impl Lexicon {
     pub fn bundled() -> Self {
+        let english = Map::new(ENGLISH).expect("build.rs writes a valid english.fst");
+        let total = {
+            let (mut total, mut stream) = (0, english.stream());
+            while let Some((_, count)) = stream.next() {
+                total += count;
+            }
+            total
+        };
         Self {
-            english: Map::new(ENGLISH).expect("build.rs writes a valid english.fst"),
+            english,
+            total,
             romanized: Map::new(ROMANIZED).expect("build.rs writes a valid romanized.fst"),
             deletes: Map::new(DELETES).expect("build.rs writes a valid deletes.fst"),
             pairs: Map::new(PAIRS).expect("build.rs writes a valid pairs.fst"),
@@ -61,6 +72,35 @@ impl Lexicon {
         found.sort_unstable();
         found.dedup();
         found
+    }
+
+    /// How likely `word` is, with `count` from `english` or `romanized`, given the word before
+    /// it when known: the bundled word pairs mixed half and half with the word's own frequency.
+    pub fn probability(&self, word: &str, count: u64, prev: Option<&str>) -> f64 {
+        let alone = count as f64 / self.total as f64;
+        let Some(prev) = prev else {
+            return alone;
+        };
+        let from = format!("{prev} ");
+        let mut upper = from.as_bytes().to_vec();
+        upper.push(0xFF);
+        let (mut after, mut this) = (0u64, 0u64);
+        let mut stream = self.pairs.range().ge(&from).lt(&upper).into_stream();
+        while let Some((key, n)) = stream.next() {
+            after += n;
+            if &key[from.len()..] == word.as_bytes() {
+                this = n;
+            }
+        }
+        if after == 0 {
+            return alone;
+        }
+        0.5 * this as f64 / after as f64 + 0.5 * alone
+    }
+
+    /// Whether the bundled pairs have `word` right after `prev`.
+    pub fn follows(&self, prev: &str, word: &str) -> bool {
+        self.pairs.get(format!("{prev} {word}")).is_some()
     }
 
     /// The `k` most common English words that start with `prefix`, most common first.

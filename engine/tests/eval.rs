@@ -9,6 +9,7 @@ const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 /// Each token of `text` with its word fixed the way the app would, plus every (typed, fixed).
 fn fix_line(speller: &Speller, text: &str) -> (Vec<String>, Vec<(String, String)>) {
     let mut fixes = Vec::new();
+    let mut prev: Option<String> = None;
     let tokens = text
         .split_whitespace()
         .map(|token| {
@@ -18,7 +19,12 @@ fn fix_line(speller: &Speller, text: &str) -> (Vec<String>, Vec<(String, String)
                 .map_or(start, |i| i + 1)
                 .max(start);
             let word = &token[start..end];
-            match speller.fix(word) {
+            let fixed = speller.fix(word, prev.as_deref());
+            // Context only runs within a sentence, as in the app.
+            let ends = token.ends_with(['.', '!', '?']);
+            prev = (!ends && word.chars().all(char::is_alphabetic))
+                .then(|| fixed.as_deref().unwrap_or(word).to_lowercase());
+            match fixed {
                 Some(fixed) => {
                     fixes.push((word.to_string(), fixed.clone()));
                     format!("{}{fixed}{}", &token[..start], &token[end..])
