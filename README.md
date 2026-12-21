@@ -25,10 +25,10 @@ Typeahead sits in the tray and works in whatever you type in:
 
 ## Get it
 
-Download `typeahead.exe` from the latest Windows build on the `v2` branch (Actions, artifact `typeahead-windows`) and run
+Download `typeahead.exe` and `typeahead-settings.exe` (keep them in one folder) from the latest Windows build on the `v2` branch (Actions, artifact `typeahead-windows`) and run
 it. Right-click the tray icon for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
 
-**Settings...** opens a settings window; saved changes apply within a second. Your data lives in
+**Settings...** opens the settings app: spelling and how careful it is, grammar, suggestions, your words, text shortcuts like `;name`, start with Windows and the apps to leave alone. Changes apply within a second. Your data lives in
 `%LOCALAPPDATA%\Typeahead\`: `settings.txt` and `learned.txt`.
 
 | Key | Action |

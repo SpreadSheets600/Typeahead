@@ -507,6 +507,20 @@ unsafe fn add_tray(hwnd: HWND) {
     }
 }
 
+/// Starts the settings app, which sits next to this exe, unless it is already open.
+fn open_settings() -> std::io::Result<()> {
+    static OPEN: Mutex<Option<std::process::Child>> = Mutex::new(None);
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(child) = open.as_mut()
+        && child.try_wait()?.is_none()
+    {
+        return Ok(());
+    }
+    let exe = std::env::current_exe()?.with_file_name("typeahead-settings.exe");
+    *open = Some(std::process::Command::new(exe).spawn()?);
+    Ok(())
+}
+
 unsafe fn tray_menu(hwnd: HWND) {
     unsafe {
         let menu = CreatePopupMenu().expect("popup menu");
@@ -557,7 +571,7 @@ unsafe fn tray_menu(hwnd: HWND) {
                 show(hwnd, None);
             }
             3 => {
-                if let Err(e) = super::settings_window::open() {
+                if let Err(e) = open_settings() {
                     super::message(&format!("Could not open the settings: {e}"));
                 }
             }
