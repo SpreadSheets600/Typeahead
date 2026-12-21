@@ -12,8 +12,40 @@ const OPENERS: &str = "(\"[{\u{201c}\u{2018}";
 const MIN_PREFIX: usize = 2;
 
 /// How many nats better a slip of a real word must fit the sentence before it replaces the word
-/// you typed ("three are" to "there are"): about 400 times as likely, so correct words stay.
-const REAL_WORD_GAIN: f32 = 6.0;
+/// you typed ("three are" to "there are"): about 3000 times as likely, so correct words stay.
+const REAL_WORD_GAIN: f32 = 8.0;
+
+/// How many nats better a commonly confused word must fit ("their going" to "they're going"):
+/// about 150 times as likely. Lower than for any slip, because these mix-ups are common.
+const CONFUSABLE_GAIN: f32 = 5.0;
+
+/// Words often typed for each other.
+const CONFUSABLE: &[&[&str]] = &[
+    &["their", "there", "they're"],
+    &["your", "you're"],
+    &["its", "it's"],
+    &["then", "than"],
+    &["to", "too"],
+    &["were", "where", "we're"],
+    &["whose", "who's"],
+    &["affect", "effect"],
+    &["lose", "loose"],
+    &["accept", "except"],
+    &["quiet", "quite"],
+    &["weather", "whether"],
+    &["is", "are"],
+    &["was", "were"],
+    &["has", "have"],
+    &["does", "do"],
+    &["doesn't", "don't"],
+    &["advice", "advise"],
+    &["passed", "past"],
+    &["peace", "piece"],
+    &["hear", "here"],
+    &["knew", "new"],
+    &["week", "weak"],
+    &["whole", "hole"],
+];
 
 /// Completions looked up before the sentence model ranks them.
 const COMPLETIONS: usize = 8;
@@ -301,17 +333,29 @@ impl Session {
         let word = last_word(trimmed);
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
+        let lower = word.to_lowercase();
+        if word.is_empty() || !after_space || self.learned.knows(&lower) {
+            return None;
+        }
+        let confusable: Vec<String> = CONFUSABLE
+            .iter()
+            .filter(|set| set.contains(&lower.as_str()))
+            .flat_map(|set| set.iter().filter(|w| **w != lower).map(|w| w.to_string()))
+            .collect();
         let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
-        if !plain || !after_space || self.learned.knows(word) {
+        let (alternatives, needed) = if !confusable.is_empty() {
+            (confusable, CONFUSABLE_GAIN)
+        } else if plain {
+            (self.speller.slips_of(word), REAL_WORD_GAIN)
+        } else {
+            return None;
+        };
+        if alternatives.is_empty() {
             return None;
         }
-        let slips = self.speller.slips_of(word);
         let context = self.context.as_mut()?;
-        if slips.is_empty() {
-            return None;
-        }
-        let mut words = vec![word];
-        words.extend(slips.iter().map(String::as_str));
+        let mut words = vec![lower.as_str()];
+        words.extend(alternatives.iter().map(String::as_str));
         let fit = context
             .score(&line[..at], &words, &line[at + word.len()..])
             .ok()?;
@@ -320,7 +364,7 @@ impl Session {
             .enumerate()
             .map(|(i, f)| (i, f - fit[0]))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (gain >= REAL_WORD_GAIN).then(|| (at, word.to_string(), slips[best].clone()))
+        (gain >= needed).then(|| (at, word.to_string(), match_case(word, &alternatives[best])))
     }
 
     /// `head;tail` as a contraction or possessive, when it reads as one.
