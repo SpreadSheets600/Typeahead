@@ -1,6 +1,10 @@
-//! Compiles the word lists in `assets/` into fst maps (word -> count) in `OUT_DIR`. The engine
-//! includes them as read-only bytes, so a lookup reads the exe's own pages and costs no heap.
+//! Compiles the word lists in `assets/` into fst maps (word -> count) and a SymSpell index in
+//! `OUT_DIR`. The engine includes them as read-only bytes, so a lookup reads the exe's own pages
+//! and costs no heap.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
+
+#[path = "src/deletes.rs"]
+mod deletes;
 
 /// `word<TAB>count` lines, lowercased, keeping only words made of letters.
 fn counts(file: &str) -> Vec<(String, f64)> {
@@ -16,10 +20,37 @@ fn counts(file: &str) -> Vec<(String, f64)> {
         .collect()
 }
 
+fn out(name: &str) -> PathBuf {
+    PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(name)
+}
+
 fn write(name: &str, words: BTreeMap<String, u64>) {
     let map = fst::Map::from_iter(words).expect("sorted, unique keys");
-    let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
-    fs::write(out.join(name), map.as_fst().as_bytes()).expect("write an fst");
+    fs::write(out(name), map.as_fst().as_bytes()).expect("write an fst");
+}
+
+/// SymSpell over the ASCII English words. `words.bin` holds each word followed by a newline,
+/// `postings.bin` the little-endian u32 offsets of words in `words.bin`, and `deletes.fst` maps
+/// each delete key to `start << 32 | count`, a run of postings.
+fn write_index<'a>(english: impl Iterator<Item = &'a String>) {
+    let (mut words, mut by_key) = (Vec::new(), BTreeMap::<String, Vec<u32>>::new());
+    for word in english.filter(|w| w.is_ascii()) {
+        let at = u32::try_from(words.len()).expect("word list under 4 GB");
+        words.extend(word.as_bytes());
+        words.push(b'\n');
+        for key in deletes::deletes(word) {
+            by_key.entry(key).or_default().push(at);
+        }
+    }
+    let (mut postings, mut keys, mut start) = (Vec::new(), BTreeMap::new(), 0u64);
+    for (key, ats) in by_key {
+        keys.insert(key, start << 32 | ats.len() as u64);
+        start += ats.len() as u64;
+        postings.extend(ats.iter().flat_map(|at| at.to_le_bytes()));
+    }
+    fs::write(out("words.bin"), words).expect("write words.bin");
+    fs::write(out("postings.bin"), postings).expect("write postings.bin");
+    write("deletes.fst", keys);
 }
 
 fn main() {
@@ -51,6 +82,7 @@ fn main() {
         }
     }
 
+    write_index(english.keys());
     write("english.fst", english);
     write("romanized.fst", romanized);
 }

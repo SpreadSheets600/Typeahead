@@ -77,6 +77,9 @@ const CLEAR_WINNER: f32 = 5.0;
 /// How many nats of likelihood one whole edit is worth when weighing candidates.
 const COST_WEIGHT: f32 = 1.5;
 
+/// Shortest word that may be fixed two edits away.
+const MIN_TWO_EDITS: usize = 5;
+
 /// Longest word considered; longer ones are never a typo fix.
 const MAX_CHARS: usize = 32;
 
@@ -201,24 +204,30 @@ impl Speller {
         })
     }
 
-    /// The one-edit English word that best explains `word`, if it clearly beats every other.
-    /// Romanized words compete too, so an ambiguous slip is left alone, but never win: a typo
-    /// is never turned into a Hindi or Bengali word.
+    /// The English word within two edits that best explains `word`, if it clearly beats every
+    /// other. Romanized words one edit away compete too, so an ambiguous slip is left alone, but
+    /// never win: a typo is never turned into a Hindi or Bengali word.
     fn nearest(&self, word: &str) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
-        let mut near: Vec<Candidate> = edits1(word)
+        let candidate = |c: String, count: u64, english: bool| Candidate {
+            score: (count as f32).ln() - COST_WEIGHT * typo_cost(&typed, &c),
+            swap: is_swap(&typed, &c),
+            english,
+            word: c,
+        };
+        // Two edits only for longer words: in short ones they reach too many words.
+        let reach = if typed.len() >= MIN_TWO_EDITS { 2 } else { 1 };
+        let english = self.lexicon.near(word).into_iter().filter_map(|c| {
+            if !(1..=reach).contains(&distance(word.as_bytes(), c.as_bytes())) {
+                return None;
+            }
+            Some(candidate(c.to_string(), self.lexicon.english(c)?, true))
+        });
+        let romanized = edits1(word)
             .into_iter()
-            .filter_map(|c| {
-                let english = self.lexicon.english(&c);
-                let count = english.or_else(|| self.lexicon.romanized(&c))?;
-                Some(Candidate {
-                    score: (count as f32).ln() - COST_WEIGHT * typo_cost(&typed, &c),
-                    swap: is_swap(&typed, &c),
-                    english: english.is_some(),
-                    word: c,
-                })
-            })
-            .collect();
+            .filter_map(|c| Some((self.lexicon.romanized(&c)?, c)))
+            .map(|(count, c)| candidate(c, count, false));
+        let mut near: Vec<Candidate> = english.chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let best = near.first()?;
         // A short word is only fixed when two letters were swapped ("hte"), and only if nothing
@@ -251,7 +260,8 @@ fn first_letter_plausible(typed: &[char], best: &Candidate) -> bool {
         || first.is_some_and(|f| neighbouring_keys(f, typed[0]))
 }
 
-/// Every lowercase ASCII string one delete, swap, replacement or insertion away from `word`.
+/// Every lowercase ASCII string one delete, swap, replacement or insertion away from `word`,
+/// for the romanized words, which are not in the SymSpell index.
 fn edits1(word: &str) -> Vec<String> {
     let w = word.as_bytes();
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -277,6 +287,30 @@ fn edits1(word: &str) -> Vec<String> {
     out.into_iter()
         .map(|e| String::from_utf8(e).expect("ASCII in, ASCII out"))
         .collect()
+}
+
+/// Edit distance counting a swap of two neighbouring letters as one edit.
+fn distance(a: &[u8], b: &[u8]) -> usize {
+    let w = b.len() + 1;
+    let mut rows = vec![0; 3 * w];
+    let (mut before_prev, rest) = rows.split_at_mut(w);
+    let (mut prev, mut cur) = rest.split_at_mut(w);
+    for (j, cell) in prev.iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut d = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d = d.min(before_prev[j - 2] + 1);
+            }
+            cur[j] = d;
+        }
+        (before_prev, prev, cur) = (prev, cur, before_prev);
+    }
+    prev[b.len()]
 }
 
 /// How unlikely a slip is, in whole edits: a neighbouring key, a swap or a doubled letter is
@@ -394,6 +428,28 @@ mod tests {
         ] {
             assert_eq!(speller.fix(typed).as_deref(), Some(fixed), "{typed}");
         }
+    }
+
+    #[test]
+    fn fixes_two_slips_in_a_long_word() {
+        let speller = speller();
+        for (typed, fixed) in [("acommodate", "accommodate"), ("neccesary", "necessary")] {
+            assert_eq!(speller.fix(typed).as_deref(), Some(fixed), "{typed}");
+        }
+    }
+
+    #[test]
+    fn finds_words_two_edits_away_in_the_index() {
+        let near = Lexicon::bundled().near("acommodate");
+        assert!(near.contains(&"accommodate"), "{near:?}");
+        assert!(!Lexicon::bundled().near("qqqqzzzz").contains(&"the"));
+    }
+
+    #[test]
+    fn measures_edits_with_a_swap_as_one() {
+        assert_eq!(distance(b"kitten", b"sitting"), 3);
+        assert_eq!(distance(b"teh", b"the"), 1);
+        assert_eq!(distance(b"", b"abc"), 3);
     }
 
     #[test]

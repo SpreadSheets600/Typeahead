@@ -1,3 +1,4 @@
+mod deletes;
 pub mod lexicon;
 pub mod spell;
 

@@ -20,8 +20,8 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 ```
 keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
   each key      prefix completion: fst lookup + your counts               (<1 ms)
-  word end      spelling: known slip, held letters, or the clear one-edit  (<5 ms)
-                fix (word frequency minus QWERTY slip cost); romanized
+  word end      spelling: known slip, held letters, or the clear fix up to  (<5 ms)
+                two edits away (SymSpell; word frequency minus QWERTY slip cost); romanized
                 words compete but never win
                 next-word suggestions: n-gram backoff + your n-grams
   sentence end  grammar rules (harper-core)                                (<10 ms)
@@ -41,6 +41,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | Step | What | Status |
 | :-- | :-- | :-- |
 | 1 | Engine on fst word lists: speller, romanized gate, eval harness in CI | in review |
+| 1b | SymSpell: candidates up to two edits away from an index built into the exe | in review |
 | 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI check on peak memory | |
 | 3 | Next-word suggestions from n-grams and your own counts | |
 | 4 | Learning: undo and accept counts feed your dictionary | |
