@@ -1,15 +1,8 @@
-//! The settings app, opened from the tray. A window of its own, in v1's look, that writes
-//! settings.txt (read again by the running app within a second) and asks the running app for
-//! word changes through requests.txt, since that app owns learned.txt.
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
 mod pages;
-#[path = "../settings.rs"]
-#[allow(dead_code)]
-mod settings;
 
 use std::{borrow::Cow, cell::Cell};
 
+use crate::settings::{self, Settings};
 use engine::Learned;
 use gpui::{
     App, AssetSource, Bounds, FocusHandle, Hsla, KeyDownEvent, Rgba, SharedString, TitlebarOptions,
@@ -17,7 +10,6 @@ use gpui::{
     rgb, size, svg,
 };
 use gpui_platform::application;
-use settings::Settings;
 
 const UI: &str = "Inter";
 const MONO: &str = "JetBrains Mono";
@@ -120,7 +112,6 @@ impl Theme {
     }
 }
 
-/// Light, dark, or as the system is.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     System,
@@ -174,11 +165,9 @@ pub struct SettingsApp {
     pub focus: FocusHandle,
     pub field: Option<Field>,
     pub inputs: Inputs,
-    /// Your words, as learned.txt last listed them, with the changes asked for here.
     pub words: Vec<String>,
     pub confirm_clear: bool,
     pub notice: Option<String>,
-    /// Greys out and disables the controls built while set.
     pub locked: Cell<bool>,
 }
 
@@ -351,7 +340,6 @@ impl SettingsApp {
         }
     }
 
-    /// Asks the running app to change what it learned.
     pub fn ask(&mut self, kind: &str, word: &str) {
         self.notice = Settings::request(kind, word)
             .err()
@@ -377,7 +365,6 @@ impl Render for SettingsApp {
     }
 }
 
-/// The words that count as yours in learned.txt.
 fn my_words() -> Vec<String> {
     settings::data_dir()
         .and_then(|dir| Learned::load(dir.join("learned.txt")))
@@ -385,7 +372,7 @@ fn my_words() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn main() {
+pub fn run() {
     let settings = Settings::load();
     application().with_assets(Assets).run(move |cx: &mut App| {
         let fonts = FONTS.iter().map(|f| Cow::Borrowed(*f)).collect();

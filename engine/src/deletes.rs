@@ -1,13 +1,6 @@
-//! The symmetric-delete keys behind SymSpell, shared by build.rs (which indexes every word) and
-//! the lexicon (which looks a typed word up). Two words within `MAX_EDITS` edits share a key.
-
-/// Only the first letters are indexed, which keeps the index small; candidates are checked
-/// against the whole word afterwards.
 pub const PREFIX: usize = 7;
 pub const MAX_EDITS: usize = 2;
 
-/// The first `PREFIX` bytes of an ASCII `word`, with up to `MAX_EDITS` of them deleted, itself
-/// included, sorted and unique.
 pub fn deletes(word: &str) -> Vec<String> {
     let prefix: Vec<u8> = word.bytes().take(PREFIX).collect();
     let mut out = vec![prefix.clone()];

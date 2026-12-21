@@ -7,4 +7,3 @@ fn main() {
             .expect("embed the app icon");
     }
 }
-

@@ -1,6 +1,3 @@
-//! The typing pipeline: it mirrors the line being typed, proposes fixes as words and sentences
-//! end, offers completions and next words, and learns from finished lines. The app sends it
-//! keys and applies the fixes; nothing here touches the screen.
 use std::collections::HashMap;
 
 use crate::{
@@ -14,22 +11,14 @@ const CLOSERS: &str = ".)";
 const SENTENCE_ENDS: &str = ".!?";
 const OPENERS: &str = "(\"[{\u{201c}\u{2018}";
 
-/// Letters typed before completions are offered.
 const MIN_PREFIX: usize = 2;
 
-/// How many nats better a slip of a real word must fit the sentence before it replaces the word
-/// you typed ("three are" to "there are"): about 3000 times as likely, so correct words stay.
 const REAL_WORD_GAIN: f32 = 8.0;
 
-/// How many nats better a commonly confused word must fit ("their going" to "they're going"):
-/// about 150 times as likely. Lower than for any slip, because these mix-ups are common.
 const CONFUSABLE_GAIN: f32 = 5.0;
 
-/// How much more common a word must be than the one you erased for it to be learned as that
-/// one's fix: "ot" to "to" is learned, a change of mind like "cat" to "car" is not.
 const HAND_FIX_RATIO: u64 = 1000;
 
-/// Words often typed for each other.
 const CONFUSABLE: &[&[&str]] = &[
     &["their", "there", "they're"],
     &["your", "you're"],
@@ -56,47 +45,36 @@ const CONFUSABLE: &[&[&str]] = &[
     &["whole", "hole"],
 ];
 
-/// How much your own use of a word counts when ranking spelling fixes.
 const PERSONAL_WEIGHT: f32 = 0.5;
 
-/// Completions looked up before the sentence model ranks them.
 const COMPLETIONS: usize = 8;
 
-/// Erase `erase` characters before the caret, then type `text`.
 #[derive(Debug, PartialEq)]
 pub struct Fix {
     pub erase: usize,
     pub text: String,
 }
 
-/// How readily real words are replaced.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Care {
-    /// Only typos: a real word you typed is never replaced.
     Careful,
     #[default]
     Balanced,
-    /// Also real words that fit the sentence somewhat less clearly.
     Eager,
 }
 
-/// How many nats lower Eager sets the bar for replacing a real word.
 const EAGER_EASING: f32 = 2.0;
 
-/// What to fix, from the settings.
 #[derive(Clone, Copy)]
 pub struct Options {
     pub spelling: bool,
     pub grammar: bool,
-    /// Learn the typos you fix by hand.
     pub learn: bool,
     pub care: Care,
 }
 
 struct Undo {
-    /// The line as typed, before the fix.
     before: String,
-    /// The word the speller changed, if it did.
     word: Option<String>,
 }
 
@@ -104,16 +82,12 @@ pub struct Session {
     speller: Speller,
     grammar: Grammar,
     lexicon: Lexicon,
-    /// The sentence model; without it the engine works from word frequencies alone.
     context: Option<Context>,
     learned: Learned,
     line: String,
     proposed: Option<(String, Option<String>)>,
     undo: Option<Undo>,
-    /// A finished word you backspaced into, and where it starts: what you type there instead
-    /// may be its fix.
     erased: Option<(usize, String)>,
-    /// Text shortcuts: ";name" and a space becomes the text.
     shortcuts: HashMap<String, String>,
 }
 
@@ -135,18 +109,14 @@ impl Session {
         }
     }
 
-    /// The text shortcuts, by lowercase name without the ";".
     pub fn set_shortcuts(&mut self, shortcuts: HashMap<String, String>) {
         self.shortcuts = shortcuts;
     }
 
-    /// What was learned, for changes made in the settings.
     pub fn learned(&mut self) -> &mut Learned {
         &mut self.learned
     }
 
-    /// A typed character. Returns a fix to apply now; follow it with `commit` once applied, or
-    /// `drop_fix` when it could not be.
     pub fn push(&mut self, c: char, options: Options) -> Option<Fix> {
         self.proposed = None;
         self.undo = None;
@@ -157,7 +127,6 @@ impl Session {
         Some(fix)
     }
 
-    /// The fix from the last `push` was applied on screen.
     pub fn commit(&mut self) {
         if let Some((target, word)) = self.proposed.take() {
             let before = std::mem::replace(&mut self.line, target);
@@ -165,17 +134,13 @@ impl Session {
         }
     }
 
-    /// The fix from the last `push` was not applied.
     pub fn drop_fix(&mut self) {
         self.proposed = None;
     }
 
-    /// Backspace, which the app has already applied. Right after a fix it returns the fix that
-    /// puts back what was typed; taking back the same word's fix twice makes the word yours.
     pub fn backspace(&mut self) -> Option<Fix> {
         self.proposed = None;
         let removed = self.line.pop();
-        // The backspace removed the fix's last character, so the typed one goes too.
         if let Some(fix) = self.take_back(true) {
             return Some(fix);
         }
@@ -196,7 +161,6 @@ impl Session {
         None
     }
 
-    /// Put back what was typed before the last fix, as when "keep" is clicked on the strip.
     pub fn undo_fix(&mut self) -> Option<Fix> {
         self.take_back(false)
     }
@@ -215,7 +179,6 @@ impl Session {
         Some(fix)
     }
 
-    /// The line is finished. With `learn`, its words and pairs are learned.
     pub fn enter(&mut self, learn: bool) {
         if learn {
             let words = words(&self.line);
@@ -229,7 +192,6 @@ impl Session {
         self.reset();
     }
 
-    /// The caret moved somewhere unknown: forget the line.
     pub fn reset(&mut self) {
         self.line.clear();
         self.proposed = None;
@@ -245,18 +207,14 @@ impl Session {
         self.learned.save()
     }
 
-    /// The word being typed, or "" between words.
     pub fn typed_word(&self) -> &str {
         last_word(&self.line)
     }
 
-    /// The word as typed before the last fix, while Backspace can still take the fix back.
     pub fn last_fix(&self) -> Option<&str> {
         self.undo.as_ref()?.word.as_deref()
     }
 
-    /// Up to `k` completions of the word being typed, or the next words after a finished one.
-    /// Your own words and pairs come first.
     pub fn suggestions(&mut self, k: usize) -> Vec<String> {
         let typed = self.typed_word().to_string();
         let mut found = if typed.is_empty() {
@@ -283,7 +241,6 @@ impl Session {
             let mut found = self.learned.completions(&prefix);
             let mut bundled = self.lexicon.completions(&prefix, COMPLETIONS);
             bundled.retain(|w| *w != prefix);
-            // The sentence picks among the common completions: "I would like to dr" -> "drink".
             let left = &self.line[..self.line.len() - typed.len()];
             if let Some(context) = &mut self.context
                 && bundled.len() > 1
@@ -308,8 +265,6 @@ impl Session {
         found
     }
 
-    /// Take suggestion `index`: the word being typed is replaced, or the word is added, with a
-    /// space after it.
     pub fn accept(&mut self, index: usize, k: usize) -> Option<Fix> {
         let chosen = self.suggestions(k).into_iter().nth(index)?;
         let typed = self.typed_word().len();
@@ -326,14 +281,11 @@ impl Session {
         !prev.is_empty() && self.lexicon.romanized(&prev).is_some()
     }
 
-    /// The line with the word or sentence that `c` just ended fixed, and the word the speller
-    /// changed, or `None` when nothing changes.
     fn fixed_line(&mut self, c: char, options: Options) -> Option<(String, Option<String>)> {
         let ends_sentence = SENTENCE_ENDS.contains(c);
         if !SEPARATORS.contains(c) && !CLOSERS.contains(c) && !ends_sentence {
             return None;
         }
-        // A copy, so the checks below can borrow the session mutably.
         let current = self.line.clone();
         let before = &current[..current.len() - c.len_utf8()];
         let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
@@ -343,7 +295,6 @@ impl Session {
         {
             return Some((format!("{head}{text}{c}"), None));
         }
-        // ";" sits next to "'": "it;s" is "it's" and "don;t" is "don't".
         if let Some(head) = before[..start].strip_suffix(';')
             && let Some(fixed) = self.apostrophe(last_word(head), &before[start..])
         {
@@ -362,7 +313,6 @@ impl Session {
             .chars()
             .last()
             .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
-        // "i.e." and "(i)" are not the pronoun.
         let pronoun_letter = CLOSERS.contains(c) && word.eq_ignore_ascii_case("i");
         let sentence_start =
             left.trim_end().is_empty() || left.trim_end().ends_with(['.', '!', '?']);
@@ -412,8 +362,6 @@ impl Session {
         (line != self.line).then_some((line, changed))
     }
 
-    /// You erased `old` and typed `new` in its place: a typo fixed by hand when `new` is a
-    /// known word close to it and far more common.
     fn learn_hand_fix(&mut self, old: &str, new: &str) {
         let (old, new) = (old.to_lowercase(), new.to_lowercase());
         let known = self.speller.knows(&new) || self.learned.knows(&new);
@@ -427,9 +375,6 @@ impl Session {
         }
     }
 
-    /// A real word typed by mistake just before the word that ended ("three are"): checked now
-    /// that the word after it is known, and fixed only when a slip of it fits far better.
-    /// Returns where it starts in `line`, the word, and its fix.
     fn real_word_fix(
         &mut self,
         line: &str,
@@ -444,7 +389,6 @@ impl Session {
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        // An apostrophe is typed on purpose, and the model misjudges words it splits ("it's").
         if word.is_empty() || word.contains('\'') || !after_space || self.learned.knows(&lower) {
             return None;
         }
@@ -484,7 +428,6 @@ impl Session {
         (gain >= needed).then(|| (at, word.to_string(), match_case(word, &alternatives[best])))
     }
 
-    /// `head;tail` as a contraction or possessive, when it reads as one.
     fn apostrophe(&self, head: &str, tail: &str) -> Option<String> {
         let lower = head.to_lowercase();
         if head.is_empty() || !head.chars().all(char::is_alphabetic) {
@@ -493,16 +436,12 @@ impl Session {
         if tail == "s" && self.lexicon.english(&lower).is_some() {
             return Some(format!("{head}'s"));
         }
-        // "dont" and "im" are known slips that put the apostrophe back.
         let joined = format!("{head}{tail}");
         self.speller.fix(&joined, None).filter(|fixed| {
             fixed.contains('\'') && fixed.eq_ignore_ascii_case(&format!("{head}'{tail}"))
         })
     }
 
-    /// `line` with each word of the sentence it ends with checked again, now with the words on
-    /// both sides: an unclear typo left alone at its word end, and a real word that a slip or a
-    /// commonly confused word fits far better ("I want to go their." to "there").
     fn second_pass(&mut self, mut line: String, care: Care) -> String {
         let body = line.len() - line.chars().last().map_or(0, char::len_utf8);
         let start = line[..body]
@@ -515,7 +454,6 @@ impl Session {
             ends.push(start + end);
             rest = &rest[..end - last_word(&rest[..end]).len()];
         }
-        // From the last word back, so a fix never moves a word still to be checked.
         for end in ends {
             let word = last_word(&line[..end]).to_string();
             let at = end - word.len();
@@ -549,7 +487,6 @@ impl Session {
         line
     }
 
-    /// `line` with grammar fixes in the sentence it ends with.
     fn with_grammar(&mut self, line: String) -> String {
         let body = &line[..line.len() - line.chars().last().map_or(0, char::len_utf8)];
         let start = body
@@ -568,10 +505,6 @@ impl Session {
     }
 }
 
-/// The speller's fix for `word`, with the text on its `sides` and how much you use each candidate
-/// to rank them. At the
-/// start of a sentence a capitalised word ("Apprently") is checked as if lowercase; elsewhere a
-/// capital means a name, which is left alone.
 fn spell(
     speller: &Speller,
     context: &mut Option<Context>,
@@ -581,7 +514,6 @@ fn spell(
     sentence_start: bool,
     (left, right): (&str, &str),
 ) -> Option<String> {
-    // Words you use often win close calls: e-fold more use is worth PERSONAL_WEIGHT nats.
     let mut rescore = |words: &[&str]| {
         let mut fit = context.as_mut()?.score(left, words, right).ok()?;
         for (f, w) in fit.iter_mut().zip(words) {
@@ -598,7 +530,6 @@ fn spell(
     Some(match_case(word, &fixed))
 }
 
-/// The trailing word of `text`: letters, digits and apostrophes.
 fn last_word(text: &str) -> &str {
     let start = text
         .char_indices()
@@ -609,7 +540,6 @@ fn last_word(text: &str) -> &str {
     &text[start..]
 }
 
-/// The lowercase words of a line, letters only.
 fn words(line: &str) -> Vec<String> {
     line.split(|c: char| !c.is_alphabetic())
         .filter(|w| !w.is_empty())
@@ -617,7 +547,6 @@ fn words(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// The keys that turn what is on screen, `from`, into `to`: erase back to where they differ.
 fn diff(from: &str, to: &str) -> Fix {
     let same = from
         .chars()
@@ -641,7 +570,6 @@ mod tests {
         care: Care::Balanced,
     };
 
-    /// Types `text` and applies every fix, returning the screen.
     fn typed(session: &mut Session, text: &str) -> String {
         let mut screen: Vec<char> = Vec::new();
         for c in text.chars() {
@@ -720,7 +648,6 @@ mod tests {
         }
         session.reset();
         assert_eq!(typed(&mut session, "ort "), "or ");
-        // A change of mind between common words is not a typo.
         for _ in 0..2 {
             session.reset();
             typed(&mut session, "cat ");

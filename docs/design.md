@@ -27,13 +27,21 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
                 next-word suggestions: n-gram backoff + your n-grams
   next word     a real word typed by mistake or a confused word, checked
                 once the word after it is typed (sentence model)            (~10 ms)
-  sentence end  grammar rules: a/an, repeated words, could of, capitals     (<1 ms)
+  sentence end  second pass: every word checked again with the words on    (~10 ms a word
+                both sides (typos left alone, real-word and confused-word    with candidates)
+                slips)
+                grammar rules: a/an, repeated words, could of, capitals     (<1 ms)
+  ;name + space a text shortcut from the settings
   pause         small neural grammar model (t5-tiny, int8, about 33 MB),
                 loaded lazily, unloaded when idle, only for sentences that
                 are mostly English and look wrong, offered and never applied
 learning        a text file of counts: your words, pairs and three-word runs (recent use
                 counts more), new words, taken-back fixes and hand fixes
 ```
+
+The settings window is `typeahead.exe --settings`, a GPUI window in v1's look, in a process of its own. It writes
+`settings.txt`, which the running app reads again every second, and sends word changes (add, forget, clear) through
+`requests.txt`, because the running app owns `learned.txt`.
 
 The word lists are compiled into fst maps at build time (`engine/build.rs`) and read straight from the exe's read-only
 data, so the OS pages in only the parts a lookup touches and they cost no heap.
@@ -52,8 +60,24 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 5 | Grammar rules (harper-core, then our own rules: harper's dictionary alone took 134 MB) | done |
 | 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
 | 7 | Sentence model: BERT-mini (int8 ONNX) ranks fixes and suggestions, and catches real-word and confused-word slips | done |
+| 8 | Bigger English dictionary: 82,000 words and 242,000 word pairs (SymSpell, MIT) | done |
+| 9 | Second pass at sentence end, with the words on both sides | done |
+| 10 | Text shortcuts (`;name`), how careful (careful, balanced, eager) | done |
+| 11 | Settings window in v1's look: your words, shortcuts, start with Windows | done |
 
-Not planned: the v1 writing editor, emoji, text shortcuts, the character model.
+Last CI eval: 0 of 864 correct words changed, 83% of typos repaired, 2% made worse, 85 MB after startup.
+
+## Next
+
+- Raise typo repair from 83% toward v1's 89%, without false fixes.
+- Custom hotkeys in the settings.
+- Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
+- Open review issues: fail closed when a password field can't be detected, and a partial insert when `SendInput` is
+  cut short.
+- Neural grammar suggestions (step 6).
+- Benchmark against v1 on the same text.
+
+Not planned: the v1 writing editor, emoji, the character model.
 
 ## Notes from research
 

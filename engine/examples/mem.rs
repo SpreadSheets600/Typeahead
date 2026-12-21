@@ -1,5 +1,3 @@
-//! Builds one part of the engine and stays alive, so CI can measure what that part costs in
-//! memory: `cargo run --release --example mem -- lexicon|context|grammar|session`.
 use std::{hint::black_box, thread, time::Duration};
 
 use engine::{Grammar, Learned, Lexicon, Options, Session, Speller};
@@ -34,6 +32,5 @@ fn main() {
             black_box(session.suggestions(3));
         }
     }
-    // Stay alive long enough to be measured.
     thread::sleep(Duration::from_secs(4));
 }

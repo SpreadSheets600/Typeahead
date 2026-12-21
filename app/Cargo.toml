@@ -3,15 +3,6 @@ name = "typeahead"
 version = "0.5.0"
 edition = "2024"
 
-[[bin]]
-name = "typeahead"
-path = "src/main.rs"
-
-# The settings window, a separate process so its UI toolkit never adds to the running app's memory.
-[[bin]]
-name = "typeahead-settings"
-path = "src/settings_app/main.rs"
-
 [dependencies]
 engine = { path = "../engine" }
 gpui = "0.3.0"

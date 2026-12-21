@@ -1,12 +1,8 @@
-//! Compiles the word lists in `assets/` into fst maps (word -> count, "word next" -> count) and
-//! a SymSpell index in `OUT_DIR`. The engine includes them as read-only bytes, so a lookup reads
-//! the exe's own pages and costs no heap.
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 #[path = "src/deletes.rs"]
 mod deletes;
 
-/// `word<TAB>count` lines, lowercased, keeping only words made of letters.
 fn counts(file: &str) -> Vec<(String, f64)> {
     println!("cargo:rerun-if-changed=assets/{file}");
     let text = fs::read_to_string(format!("assets/{file}")).expect("read a bundled word list");
@@ -29,9 +25,6 @@ fn write(name: &str, words: BTreeMap<String, u64>) {
     fs::write(out(name), map.as_fst().as_bytes()).expect("write an fst");
 }
 
-/// SymSpell over the ASCII English words. `words.bin` holds each word followed by a newline,
-/// `postings.bin` the little-endian u32 offsets of words in `words.bin`, and `deletes.fst` maps
-/// each delete key to `start << 32 | count`, a run of postings.
 fn write_index<'a>(english: impl Iterator<Item = &'a String>) {
     let (mut words, mut by_key) = (Vec::new(), BTreeMap::<String, Vec<u32>>::new());
     for word in english.filter(|w| w.is_ascii()) {
@@ -54,8 +47,6 @@ fn write_index<'a>(english: impl Iterator<Item = &'a String>) {
 }
 
 fn main() {
-    // Both lists count the same corpus, so their counts mix as they are; the 82k list adds the
-    // rarer words.
     let mut english = BTreeMap::new();
     for (word, count) in counts("base_1w.txt")
         .into_iter()

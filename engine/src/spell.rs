@@ -1,19 +1,12 @@
-//! Fixes a finished word only when one fix is clearly the most likely: a known slip, a run of
-//! repeated letters, or the one-edit neighbour that best explains the typo (noisy channel: how
-//! common the word is, minus how unlikely the slip is on a QWERTY keyboard).
 use crate::lexicon::Lexicon;
 
-/// Known misspellings, `typed<TAB>meant`: also the only way short words like "teh" are fixed.
 const SLIPS: &str = include_str!("../assets/slips.txt");
 
-/// Two-letter words that a swap of letters ("ot", "ti") turns back into: short enough that only
-/// these very common words are safe to restore.
 const SMALL_WORDS: &[&str] = &[
     "to", "it", "in", "of", "is", "an", "at", "my", "on", "or", "so", "we", "he", "be", "by", "do",
     "go", "if", "me", "no", "up", "us", "as", "am",
 ];
 
-/// Command words typed outside a terminal, which must never be "fixed".
 const COMMANDS: &[&str] = &[
     "cd",
     "ls",
@@ -71,16 +64,12 @@ const COMMANDS: &[&str] = &[
     "unzip",
 ];
 
-/// How many times likelier the best fix must be than the runner-up.
 const CLEAR_WINNER: f32 = 5.0;
 
-/// How many nats of likelihood one whole edit is worth when weighing candidates.
 const COST_WEIGHT: f32 = 1.5;
 
-/// Shortest word that may be fixed two edits away.
 const MIN_TWO_EDITS: usize = 5;
 
-/// Longest word considered; longer ones are never a typo fix.
 const MAX_CHARS: usize = 32;
 
 const KEY_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
@@ -89,10 +78,8 @@ pub struct Speller {
     lexicon: Lexicon,
 }
 
-/// Scores candidate words in their sentence, higher fitting better, or `None` when it cannot.
 pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
 
-/// Candidates, best by frequency first, that the sentence model re-ranks.
 const RESCORED: usize = 6;
 
 struct Candidate {
@@ -107,13 +94,10 @@ impl Speller {
         Self { lexicon }
     }
 
-    /// The fix for a finished word, or `None` to leave it as typed. `prev` is the lowercase
-    /// word before it in the same sentence, when there is one, to rank fixes by context.
     pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
         self.fix_in(word, prev, None)
     }
 
-    /// `fix`, with the closest candidates re-ranked by how well they fit the sentence.
     pub fn fix_in(
         &self,
         word: &str,
@@ -123,7 +107,6 @@ impl Speller {
         if let Some(meant) = slip(word) {
             return Some(meant);
         }
-        // Capitals, digits and apostrophes mean it was typed on purpose: "NASA", "mp3", "doesn't".
         if !word.bytes().all(|b| b.is_ascii_lowercase()) || COMMANDS.contains(&word) {
             return None;
         }
@@ -135,11 +118,9 @@ impl Speller {
         }
         self.squeeze(word, 3)
             .or_else(|| self.nearest(word, prev, rescore))
-            // Last, a doubled letter in a short word: "oon" for "on".
             .or_else(|| (word.len() <= 4).then(|| self.squeeze(word, 2)).flatten())
     }
 
-    /// A known English or romanized word, or a regular inflection of an English one.
     pub fn knows(&self, word: &str) -> bool {
         self.count(word).is_some() || self.has_known_stem(word)
     }
@@ -150,8 +131,6 @@ impl Speller {
             .or_else(|| self.lexicon.romanized(word))
     }
 
-    /// Junk like "ot" and "ti" sits in the word list, so a two-letter word only counts as typed
-    /// on purpose unless the swapped word is far more common.
     fn small_swap(&self, word: &str) -> Option<String> {
         let own = self.count(word).unwrap_or(0);
         let swapped: String = word.chars().rev().collect();
@@ -162,9 +141,7 @@ impl Speller {
         (SMALL_WORDS.contains(&swapped.as_str()) && common).then_some(swapped)
     }
 
-    /// True for a regular inflection of a known word: "taller", "snows", "running", "carried".
     fn has_known_stem(&self, word: &str) -> bool {
-        // (ending, text put back on the stem, what the stem must end with)
         const ENDINGS: [(&str, &str, &str); 17] = [
             ("s", "", ""),
             ("es", "", "sxzho"),
@@ -184,7 +161,6 @@ impl Speller {
             ("iest", "y", ""),
             ("ily", "y", ""),
         ];
-        // Short stems collide with typos: "woked" is not "wok" + "ed".
         let known = |stem: &str| stem.len() >= 4 && self.lexicon.english(stem).is_some();
         ENDINGS.iter().any(|(ending, restore, last)| {
             let Some(stem) = word.strip_suffix(ending) else {
@@ -200,8 +176,6 @@ impl Speller {
         })
     }
 
-    /// Letters held down too long: "sooo" becomes "so", "goood" becomes "good". Only when a
-    /// letter repeats `run` times or more.
     fn squeeze(&self, word: &str, run: usize) -> Option<String> {
         let held = word
             .as_bytes()
@@ -224,9 +198,6 @@ impl Speller {
         })
     }
 
-    /// The English word within two edits that best explains `word`, if it clearly beats every
-    /// other. Romanized words one edit away compete too, so an ambiguous slip is left alone, but
-    /// never win: a typo is never turned into a Hindi or Bengali word.
     fn nearest(&self, word: &str, prev: Option<&str>, rescore: Option<Rescore>) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
@@ -236,8 +207,6 @@ impl Speller {
             english,
             word: c,
         };
-        // One edit is far likelier than two, so two-edit words are only tried when nothing is
-        // one edit away, and only in longer words: in short ones they reach too many words.
         let near_words = self.lexicon.near(word);
         let within = |reach: usize| {
             near_words
@@ -256,10 +225,6 @@ impl Speller {
             .map(|(count, c)| candidate(c, count, false));
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
-        // The sentence model only knows English, so with a Hindi or Bengali word in the running
-        // the frequency ranking stands.
-        // In three letters too many words fit the sentence ("lik" to "lil"), so the frequency
-        // ranking stands there as well.
         if let Some(rescore) = rescore
             && typed.len() > 3
             && near.len() > 1
@@ -275,9 +240,6 @@ impl Speller {
             }
         }
         let best = near.first()?;
-        // A short word is only fixed when two letters were swapped ("hte") or the word before
-        // backs the fix ("to hbe"), and only if nothing more likely is one edit away ("ort" is
-        // more likely "or" than "rot").
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
         let allowed = typed.len() > 3 || best.swap || backed;
         let clear = near
@@ -289,9 +251,6 @@ impl Speller {
 }
 
 impl Speller {
-    /// English words two swapped letters away from a known `word`: the candidates for a real
-    /// word typed by mistake ("three", "form"). A neighbouring key would reach too many right
-    /// words ("snows" to "shows"), so only swaps count.
     pub fn slips_of(&self, word: &str) -> Vec<String> {
         let typed: Vec<char> = word.chars().collect();
         edits1(word)
@@ -311,8 +270,6 @@ fn slip(word: &str) -> Option<String> {
     (fixed != word).then_some(fixed)
 }
 
-/// A wrong first letter is rare, so it only counts as a slip when it is a neighbouring key or
-/// the first two letters were swapped.
 fn first_letter_plausible(typed: &[char], best: &Candidate) -> bool {
     let first = best.word.chars().next();
     best.swap
@@ -320,8 +277,6 @@ fn first_letter_plausible(typed: &[char], best: &Candidate) -> bool {
         || first.is_some_and(|f| neighbouring_keys(f, typed[0]))
 }
 
-/// Every lowercase ASCII string one delete, swap, replacement or insertion away from `word`,
-/// for the romanized words, which are not in the SymSpell index.
 fn edits1(word: &str) -> Vec<String> {
     let w = word.as_bytes();
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -349,7 +304,6 @@ fn edits1(word: &str) -> Vec<String> {
         .collect()
 }
 
-/// Edit distance counting a swap of two neighbouring letters as one edit.
 pub(crate) fn distance(a: &[u8], b: &[u8]) -> usize {
     let w = b.len() + 1;
     let mut rows = vec![0; 3 * w];
@@ -373,8 +327,6 @@ pub(crate) fn distance(a: &[u8], b: &[u8]) -> usize {
     prev[b.len()]
 }
 
-/// How unlikely a slip is, in whole edits: a neighbouring key, a swap or a doubled letter is
-/// cheaper than a random edit, and a wrong first letter costs extra because it is rare.
 fn typo_cost(typed: &[char], candidate: &str) -> f32 {
     const FIRST_LETTER: f32 = 0.8;
     let b: Vec<char> = candidate.chars().collect();
@@ -434,7 +386,6 @@ fn neighbouring_keys(a: char, b: char) -> bool {
     }
 }
 
-/// True when `candidate` is `typed` with two neighbouring letters exchanged.
 fn is_swap(typed: &[char], candidate: &str) -> bool {
     let candidate: Vec<char> = candidate.chars().collect();
     if typed.len() != candidate.len() {
@@ -449,7 +400,6 @@ fn is_swap(typed: &[char], candidate: &str) -> bool {
         && typed[i + 2..] == candidate[i + 2..]
 }
 
-/// `fixed` with the first letter capitalised when `original`'s was.
 pub fn match_case(original: &str, fixed: &str) -> String {
     if !original.starts_with(char::is_uppercase) {
         return fixed.to_string();

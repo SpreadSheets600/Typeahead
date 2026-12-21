@@ -1,28 +1,17 @@
-//! Grammar slips in a finished sentence that rules catch on their own: "a apple", "the the",
-//! "could of", and a lowercase first word. Words confused with each other (their/there,
-//! your/you're, is/are) need the whole sentence, so the session checks those with the sentence
-//! model as you type.
 use crate::{Lexicon, spell::match_case};
 
-/// From this share of Hindi or Bengali words up, a sentence is taken as Hinglish or Banglish and
-/// left alone, so it is never "corrected" into broken English. Unknown words, often typos, do not
-/// count against English.
 const MAX_ROMANIZED: f32 = 0.25;
 
-/// Words that are fine twice in a row: "that that", "had had".
 const REPEATS_OK: &[&str] = &["that", "had", "very", "so", "no", "ha", "bye"];
 
 const MODALS: &[&str] = &["could", "should", "would", "must", "might"];
 
-/// Words that start with a vowel letter but a consonant sound take "a": "a university".
 const CONSONANT_SOUND: &[&str] = &[
     "uni", "use", "usu", "usa", "ura", "ure", "uti", "eu", "one", "once", "ewe", "ubiq",
 ];
 
-/// Words that start with a silent h take "an": "an hour".
 const SILENT_H: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
 
-/// One fix: replace bytes `start..end` of the sentence with `replacement`.
 #[derive(Debug, PartialEq)]
 pub struct Fix {
     pub start: usize,
@@ -44,7 +33,6 @@ impl Default for Grammar {
 }
 
 impl Grammar {
-    /// The fixes for a finished sentence, in order and never overlapping.
     pub fn check(&mut self, sentence: &str) -> Vec<Fix> {
         if !self.mostly_english(sentence) {
             return Vec::new();
@@ -124,7 +112,6 @@ impl Grammar {
     }
 }
 
-/// "a" or "an" for the word after it, by its first sound.
 fn article_for(next: &str) -> &'static str {
     let lower = next.to_lowercase();
     let starts = |list: &[&str]| list.iter().any(|p| lower.starts_with(p));
@@ -139,7 +126,6 @@ fn article_for(next: &str) -> &'static str {
     }
 }
 
-/// Byte ranges of the words in `text`: letters, with apostrophes inside a word.
 fn spans(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = None;
@@ -177,7 +163,6 @@ mod tests {
             fixed("it was an university, not a hour."),
             "It was a university, not an hour."
         );
-        // Typos must not make a sentence look like Hinglish.
         assert_eq!(
             fixed("Apprently it was but but fine."),
             "Apprently it was but fine."
