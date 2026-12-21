@@ -545,7 +545,7 @@ impl Session {
         let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
         let (alternatives, needed) = if !confusable.is_empty() {
             (confusable, CONFUSABLE_GAIN)
-        } else if plain {
+        } else if plain && self.speller.knows(&lower) {
             (self.speller.slips_of(word), REAL_WORD_GAIN)
         } else {
             return None;
@@ -771,20 +771,6 @@ mod tests {
             typed(&mut session, "a small neurtal network can help."),
             "A small neural network can help."
         );
-    }
-
-    #[test]
-    fn debug_rethink_scores() {
-        let mut session = Session::new(Learned::default());
-        let words = ["neutral", "neural"];
-        let ctx = session.context.as_mut().unwrap();
-        eprintln!("DEBUG left {:?}", ctx.score("A small ", &words, ""));
-        eprintln!("DEBUG full {:?}", ctx.score("A small ", &words, " network can help."));
-        let full = spell(&session.speller, &mut session.context, &session.learned, "neurtal", Some("small"), false, ("A small ", " network can help."));
-        eprintln!("DEBUG spell full {full:?}");
-        let mut s2 = Session::new(Learned::default());
-        eprintln!("DEBUG typed {:?}", typed(&mut s2, "a small neurtal "));
-        eprintln!("DEBUG fixed_words {:?}", s2.fixed_words);
     }
 
     #[test]
