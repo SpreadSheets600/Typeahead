@@ -82,6 +82,13 @@ pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
 
 const RESCORED: usize = 6;
 
+const MIN_SPLIT_COUNT: u64 = 1_000_000;
+
+const SPLIT_SHORT: &[&str] = &[
+    "a", "i", "an", "to", "of", "in", "on", "is", "it", "be", "we", "me", "my", "go", "do", "no",
+    "so", "up", "at", "as", "by", "or", "if", "he", "us", "am",
+];
+
 #[derive(Clone)]
 struct Candidate {
     word: String,
@@ -220,8 +227,6 @@ impl Speller {
         let mut english = within(1);
         if english.is_empty() && typed.len() >= MIN_TWO_EDITS {
             english = within(2);
-        } else if typed.len() == 4 && rescore.is_some() {
-            english.extend(within(2));
         }
         let romanized = edits1(word)
             .into_iter()
@@ -268,7 +273,7 @@ impl Speller {
         let common = |w: &str| {
             self.lexicon
                 .english(w)
-                .filter(|_| w.len() > 1 || w == "a" || w == "i")
+                .filter(|&n| n >= MIN_SPLIT_COUNT && (w.len() >= 3 || SPLIT_SHORT.contains(&w)))
         };
         let mut splits: Vec<(f64, String)> = (1..word.len().saturating_sub(1))
             .filter_map(|at| {
