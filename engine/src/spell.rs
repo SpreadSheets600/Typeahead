@@ -239,7 +239,10 @@ impl Speller {
                     c.score = fit - COST_WEIGHT * typo_cost(&typed, &c.word);
                 }
                 ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
-                confirmed = ranked[0].word == near[0].word;
+                confirmed = ranked[0].word == near[0].word
+                    && ranked
+                        .get(1)
+                        .is_none_or(|next| ranked[0].score - next.score >= CLEAR_WINNER.ln());
                 if typed.len() > 3 {
                     near = ranked;
                 }
@@ -248,9 +251,10 @@ impl Speller {
         let best = near.first()?;
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
         let allowed = typed.len() > 3 || best.swap || backed || confirmed;
-        let clear = near
-            .get(1)
-            .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
+        let clear = confirmed
+            || near
+                .get(1)
+                .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
         (best.english && allowed && clear && first_letter_plausible(&typed, best))
             .then(|| best.word.clone())
     }
