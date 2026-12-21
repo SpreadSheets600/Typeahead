@@ -1,5 +1,7 @@
 //! The settings, a plain text file of `name = value` lines that the settings window writes.
-use std::{env, fs, io, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
+
+use engine::Care;
 
 /// Apps that are always left alone: commands typed there are not prose.
 const TERMINALS: &[&str] = &[
@@ -40,6 +42,9 @@ pub struct Settings {
     pub dark: bool,
     pub in_fullscreen: bool,
     pub excluded_apps: Vec<String>,
+    pub care: Care,
+    /// ";name" and a space becomes the text, by lowercase name.
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -56,6 +61,8 @@ impl Default for Settings {
             dark: true,
             in_fullscreen: false,
             excluded_apps: Vec::new(),
+            care: Care::Balanced,
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -92,7 +99,12 @@ impl Settings {
             let Some((name, value)) = line.split_once('=') else {
                 continue;
             };
-            let (name, value) = (name.trim(), value.trim().to_lowercase());
+            let (name, text) = (name.trim(), value.trim());
+            let value = text.to_lowercase();
+            if let Some(short) = name.strip_prefix("shortcut.") {
+                s.shortcuts.insert(short.to_lowercase(), text.to_string());
+                continue;
+            }
             match name {
                 "enabled" => s.enabled = flag(&value),
                 "spelling" => s.spelling = flag(&value),
@@ -110,6 +122,13 @@ impl Settings {
                 "text_size" => s.text_size = value.parse().unwrap_or(16u32).clamp(12, 32),
                 "dark" => s.dark = flag(&value),
                 "in_fullscreen" => s.in_fullscreen = flag(&value),
+                "care" => {
+                    s.care = match value.as_str() {
+                        "careful" => Care::Careful,
+                        "eager" => Care::Eager,
+                        _ => Care::Balanced,
+                    }
+                }
                 "excluded_apps" => {
                     s.excluded_apps = value
                         .split(',')
@@ -129,12 +148,24 @@ impl Settings {
             StripPlace::Below => "below",
             StripPlace::Bottom => "bottom",
         };
+        let care = match self.care {
+            Care::Careful => "careful",
+            Care::Balanced => "balanced",
+            Care::Eager => "eager",
+        };
+        let shortcuts: String = self
+            .shortcuts
+            .iter()
+            .map(|(name, text)| format!("shortcut.{name} = {text}\n"))
+            .collect();
         format!(
             "# Typeahead settings. Save this file and they apply within a second.\n\
              # Master switch: while off, nothing else runs.\n\
              enabled = {}\n\
              spelling = {}\n\
              grammar = {}\n\
+             # careful (only typos), balanced or eager (also real words that fit less clearly).\n\
+             care = {care}\n\
              # Learn your words and phrases from finished lines.\n\
              learn = {}\n\
              show_suggestions = {}\n\
@@ -146,7 +177,9 @@ impl Settings {
              dark = {}\n\
              in_fullscreen = {}\n\
              # Programs to leave alone, comma separated, like notepad.exe, code.exe\n\
-             excluded_apps = {}\n",
+             excluded_apps = {}\n\
+             # Text shortcuts: ;name and a space becomes the text.\n\
+             {shortcuts}",
             self.enabled,
             self.spelling,
             self.grammar,
@@ -162,6 +195,21 @@ impl Settings {
 
     pub fn save(&self) -> io::Result<()> {
         fs::write(Self::path()?, self.render())
+    }
+
+    /// Changes to what was learned, asked for in the settings app: `add`, `forget` or `clear`
+    /// lines that the running app applies and then deletes, since it owns learned.txt.
+    pub fn requests_path() -> io::Result<PathBuf> {
+        Ok(data_dir()?.join("requests.txt"))
+    }
+
+    pub fn request(kind: &str, word: &str) -> io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(Self::requests_path()?)?;
+        writeln!(file, "{kind}\t{word}")
     }
 
     pub fn is_excluded(&self, process: &str) -> bool {
@@ -191,6 +239,8 @@ mod tests {
             suggestions: 5,
             strip_place: StripPlace::Bottom,
             excluded_apps: vec!["code.exe".into(), "notepad.exe".into()],
+            care: Care::Eager,
+            shortcuts: BTreeMap::from([("name".into(), "Suhamaiti Das".into())]),
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&settings.render()), settings);

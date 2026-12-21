@@ -352,6 +352,7 @@ unsafe fn read(hwnd: HWND) -> Settings {
                 .map(|a| a.trim().to_lowercase())
                 .filter(|a| !a.is_empty())
                 .collect(),
+            ..Settings::load()
         }
     }
 }

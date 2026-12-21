@@ -1,6 +1,8 @@
 //! The typing pipeline: it mirrors the line being typed, proposes fixes as words and sentences
 //! end, offers completions and next words, and learns from finished lines. The app sends it
 //! keys and applies the fixes; nothing here touches the screen.
+use std::collections::HashMap;
+
 use crate::{
     Context, Grammar, Lexicon, Speller,
     learn::Learned,
@@ -67,6 +69,20 @@ pub struct Fix {
     pub text: String,
 }
 
+/// How readily real words are replaced.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Care {
+    /// Only typos: a real word you typed is never replaced.
+    Careful,
+    #[default]
+    Balanced,
+    /// Also real words that fit the sentence somewhat less clearly.
+    Eager,
+}
+
+/// How many nats lower Eager sets the bar for replacing a real word.
+const EAGER_EASING: f32 = 2.0;
+
 /// What to fix, from the settings.
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -74,6 +90,7 @@ pub struct Options {
     pub grammar: bool,
     /// Learn the typos you fix by hand.
     pub learn: bool,
+    pub care: Care,
 }
 
 struct Undo {
@@ -96,6 +113,8 @@ pub struct Session {
     /// A finished word you backspaced into, and where it starts: what you type there instead
     /// may be its fix.
     erased: Option<(usize, String)>,
+    /// Text shortcuts: ";name" and a space becomes the text.
+    shortcuts: HashMap<String, String>,
 }
 
 impl Session {
@@ -112,7 +131,18 @@ impl Session {
             proposed: None,
             undo: None,
             erased: None,
+            shortcuts: HashMap::new(),
         }
+    }
+
+    /// The text shortcuts, by lowercase name without the ";".
+    pub fn set_shortcuts(&mut self, shortcuts: HashMap<String, String>) {
+        self.shortcuts = shortcuts;
+    }
+
+    /// What was learned, for changes made in the settings.
+    pub fn learned(&mut self) -> &mut Learned {
+        &mut self.learned
     }
 
     /// A typed character. Returns a fix to apply now; follow it with `commit` once applied, or
@@ -307,6 +337,12 @@ impl Session {
         let current = self.line.clone();
         let before = &current[..current.len() - c.len_utf8()];
         let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
+        if let Some(head) = before[..start].strip_suffix(';')
+            && head.chars().last().is_none_or(char::is_whitespace)
+            && let Some(text) = self.shortcuts.get(&before[start..].to_lowercase())
+        {
+            return Some((format!("{head}{text}{c}"), None));
+        }
         // ";" sits next to "'": "it;s" is "it's" and "don;t" is "don't".
         if let Some(head) = before[..start].strip_suffix(';')
             && let Some(fixed) = self.apostrophe(last_word(head), &before[start..])
@@ -362,13 +398,13 @@ impl Session {
             changed = Some(word.to_string());
         }
         if options.spelling
-            && let Some((at, typo, meant)) = self.real_word_fix(&line, left)
+            && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
             changed = changed.or(Some(typo));
         }
         if options.spelling && ends_sentence {
-            line = self.second_pass(line);
+            line = self.second_pass(line, options.care);
         }
         if options.grammar && ends_sentence {
             line = self.with_grammar(line);
@@ -394,7 +430,15 @@ impl Session {
     /// A real word typed by mistake just before the word that ended ("three are"): checked now
     /// that the word after it is known, and fixed only when a slip of it fits far better.
     /// Returns where it starts in `line`, the word, and its fix.
-    fn real_word_fix(&mut self, line: &str, left: &str) -> Option<(usize, String, String)> {
+    fn real_word_fix(
+        &mut self,
+        line: &str,
+        left: &str,
+        care: Care,
+    ) -> Option<(usize, String, String)> {
+        if care == Care::Careful {
+            return None;
+        }
         let trimmed = left.trim_end();
         let word = last_word(trimmed);
         let at = trimmed.len() - word.len();
@@ -431,6 +475,12 @@ impl Session {
             .enumerate()
             .map(|(i, f)| (i, f - fit[0]))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let needed = needed
+            - if care == Care::Eager {
+                EAGER_EASING
+            } else {
+                0.0
+            };
         (gain >= needed).then(|| (at, word.to_string(), match_case(word, &alternatives[best])))
     }
 
@@ -453,7 +503,7 @@ impl Session {
     /// `line` with each word of the sentence it ends with checked again, now with the words on
     /// both sides: an unclear typo left alone at its word end, and a real word that a slip or a
     /// commonly confused word fits far better ("I want to go their." to "there").
-    fn second_pass(&mut self, mut line: String) -> String {
+    fn second_pass(&mut self, mut line: String, care: Care) -> String {
         let body = line.len() - line.chars().last().map_or(0, char::len_utf8);
         let start = line[..body]
             .rfind(|c| SENTENCE_ENDS.contains(c))
@@ -492,7 +542,7 @@ impl Session {
             );
             if let Some(fixed) = typo {
                 line.replace_range(at..end, &fixed);
-            } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end]) {
+            } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end], care) {
                 line.replace_range(at..at + typed.len(), &meant);
             }
         }
@@ -588,6 +638,7 @@ mod tests {
         spelling: true,
         grammar: true,
         learn: true,
+        care: Care::Balanced,
     };
 
     /// Types `text` and applies every fix, returning the screen.
@@ -617,6 +668,15 @@ mod tests {
         assert_eq!(typed(&mut session, "I don;t know "), "I don't know ");
         session.reset();
         assert_eq!(typed(&mut session, "I ate a apple."), "I ate an apple.");
+    }
+
+    #[test]
+    fn expands_text_shortcuts() {
+        let mut session = Session::new(Learned::default());
+        session.set_shortcuts(HashMap::from([("name".into(), "Suhamaiti".into())]));
+        assert_eq!(typed(&mut session, "I am ;name "), "I am Suhamaiti ");
+        session.reset();
+        assert_eq!(typed(&mut session, "it;s ;other "), "it's ;other ");
     }
 
     #[test]
