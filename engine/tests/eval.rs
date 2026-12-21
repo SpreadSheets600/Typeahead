@@ -9,6 +9,7 @@ const SPELLING: Options = Options {
     spelling: true,
     grammar: false,
     learn: false,
+    care: engine::Care::Balanced,
 };
 
 /// Types `text` through the session the way the keyboard hook would, applying every fix, and

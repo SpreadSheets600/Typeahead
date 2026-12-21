@@ -119,11 +119,33 @@ fn save(session: &Session) {
     }
 }
 
+/// Applies the word changes asked for in the settings app, if any.
+fn apply_requests(session: &mut Session) -> bool {
+    let Ok(path) = Settings::requests_path() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let _ = std::fs::remove_file(&path);
+    let learned = session.learned();
+    for line in text.lines() {
+        match line.split_once('\t') {
+            Some(("add", word)) => learned.add(word),
+            Some(("forget", word)) => learned.forget(word),
+            Some(("clear", _)) => learned.clear(),
+            _ => {}
+        }
+    }
+    true
+}
+
 pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let uia = Uia::new();
     // Built here, not on the UI thread: loading the grammar rules takes a moment.
     let mut session = Session::new(learned);
     let mut settings = Settings::load();
+    session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
 
@@ -148,6 +170,10 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         if reloaded {
             settings = Settings::load();
             settings_checked = Instant::now();
+            session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
+            if apply_requests(&mut session) {
+                save(&session);
+            }
         }
         if now != foreground || reloaded {
             if now != foreground {
@@ -163,6 +189,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             spelling: settings.spelling,
             grammar: settings.grammar,
             learn: settings.learns(),
+            care: settings.care,
         };
         match event {
             Event::Char(c) => {
