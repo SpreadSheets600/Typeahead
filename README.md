@@ -16,7 +16,8 @@ Typeahead sits in the tray and works in whatever you type in:
 | | What it does |
 | :-- | :-- |
 | **Spelling** | When you finish a word, a clear slip is fixed: swapped letters, a neighbouring key, a dropped, doubled or held letter, up to two edits in longer words. Known words, word forms like `taller`, contractions, command words and your own words are never touched. |
-| **Grammar** | When you finish a sentence, plain mistakes are fixed (`a apple`, repeated words, agreement, word choice), using harper-core's rules. Style advice is never applied. |
+| **Grammar** | When you finish a sentence, `a apple`, repeated words, `could of` and a lowercase first word are fixed. As you type, commonly confused words (`their`/`there`/`they're`, `your`/`you're`, `its`/`it's`, `then`/`than`, `is`/`are`) are fixed when the sentence clearly calls for the other one. |
+| **Context** | A small sentence model (BERT-mini, 19 MB) picks the spelling fix that fits the words around it, catches real words typed by mistake (`three are`), and ranks suggestions. |
 | **Suggestions** | A strip near the caret offers completions of the word you are typing, or the next word. <kbd>Tab</kbd> takes the first, <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> another. Your own words and phrases come first. |
 | **Hindi and Bengali** | Hindi and Bengali written in English letters are known words, never flagged, and a sentence that is mostly not English is left alone. |
 | **Learns you** | <kbd>Backspace</kbd> right after a fix takes it back; do that twice for the same word and it is yours. A new word you use five times becomes yours. Your word pairs rank first in suggestions. Password boxes are never read. |

@@ -24,7 +24,9 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
                 two edits away (SymSpell; word frequency minus QWERTY slip cost); romanized
                 words compete but never win
                 next-word suggestions: n-gram backoff + your n-grams
-  sentence end  grammar rules (harper-core)                                (<10 ms)
+  next word     a real word typed by mistake or a confused word, checked
+                once the word after it is typed (sentence model)            (~10 ms)
+  sentence end  grammar rules: a/an, repeated words, could of, capitals     (<1 ms)
   pause         small neural grammar model (t5-tiny, int8, about 33 MB),
                 loaded lazily, unloaded when idle, only for sentences that
                 are mostly English and look wrong, offered and never applied
@@ -45,9 +47,9 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI memory report | done |
 | 3 | Next-word suggestions and completions from word pairs and your own counts | done |
 | 4 | Learning: taken-back fixes, repeated new words and your word pairs, in `learned.txt` | done |
-| 5 | Grammar rules with harper-core | done |
+| 5 | Grammar rules (harper-core, then our own rules: harper's dictionary alone took 134 MB) | done |
 | 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
-| 7 | A trained word-level language model to rank suggestions and fixes by context | not started |
+| 7 | Sentence model: BERT-mini (int8 ONNX) ranks fixes and suggestions, and catches real-word and confused-word slips | done |
 
 Not planned: the v1 writing editor, emoji, text shortcuts, the character model. Settings are a text file for now.
 

@@ -32,6 +32,19 @@ jobs:
           Stop-Process $p
           "peak working set after startup: $mb MB"
           if ($mb -gt 200) { throw "over the 200 MB budget" }
+      # What each part of the engine costs, to see where the memory goes.
+      - name: Memory by part
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo build --release -p engine --example mem
+          foreach ($part in "lexicon", "context", "grammar", "session") {
+            $p = Start-Process target/release/examples/mem.exe -ArgumentList $part -PassThru
+            Start-Sleep -Seconds 3
+            $p.Refresh()
+            "peak working set, ${part}: $([math]::Round($p.PeakWorkingSet64 / 1MB)) MB"
+            $p.WaitForExit()
+          }
       # After the upload, so a failing test never withholds a build to try.
       # --nocapture prints the speller's and grammar's eval reports in the log.
       - run: cargo test -p engine -p typeahead -- --nocapture

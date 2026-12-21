@@ -1,7 +1,7 @@
 //! The typing pipeline: it mirrors the line being typed, proposes fixes as words and sentences
 //! end, offers completions and next words, and learns from finished lines. The app sends it
 //! keys and applies the fixes; nothing here touches the screen.
-use crate::{Grammar, Lexicon, Speller, learn::Learned, spell::match_case};
+use crate::{Context, Grammar, Lexicon, Speller, learn::Learned, spell::match_case};
 
 const SEPARATORS: &str = " ,!?;:";
 const CLOSERS: &str = ".)";
@@ -10,6 +10,44 @@ const OPENERS: &str = "(\"[{\u{201c}\u{2018}";
 
 /// Letters typed before completions are offered.
 const MIN_PREFIX: usize = 2;
+
+/// How many nats better a slip of a real word must fit the sentence before it replaces the word
+/// you typed ("three are" to "there are"): about 3000 times as likely, so correct words stay.
+const REAL_WORD_GAIN: f32 = 8.0;
+
+/// How many nats better a commonly confused word must fit ("their going" to "they're going"):
+/// about 150 times as likely. Lower than for any slip, because these mix-ups are common.
+const CONFUSABLE_GAIN: f32 = 5.0;
+
+/// Words often typed for each other.
+const CONFUSABLE: &[&[&str]] = &[
+    &["their", "there", "they're"],
+    &["your", "you're"],
+    &["its", "it's"],
+    &["then", "than"],
+    &["to", "too"],
+    &["were", "where", "we're"],
+    &["whose", "who's"],
+    &["affect", "effect"],
+    &["lose", "loose"],
+    &["accept", "except"],
+    &["quiet", "quite"],
+    &["weather", "whether"],
+    &["is", "are"],
+    &["was", "were"],
+    &["has", "have"],
+    &["does", "do"],
+    &["advice", "advise"],
+    &["passed", "past"],
+    &["peace", "piece"],
+    &["hear", "here"],
+    &["knew", "new"],
+    &["week", "weak"],
+    &["whole", "hole"],
+];
+
+/// Completions looked up before the sentence model ranks them.
+const COMPLETIONS: usize = 8;
 
 /// Erase `erase` characters before the caret, then type `text`.
 #[derive(Debug, PartialEq)]
@@ -36,6 +74,8 @@ pub struct Session {
     speller: Speller,
     grammar: Grammar,
     lexicon: Lexicon,
+    /// The sentence model; without it the engine works from word frequencies alone.
+    context: Option<Context>,
     learned: Learned,
     line: String,
     proposed: Option<(String, Option<String>)>,
@@ -48,6 +88,9 @@ impl Session {
             speller: Speller::new(Lexicon::bundled()),
             grammar: Grammar::default(),
             lexicon: Lexicon::bundled(),
+            context: Context::bundled()
+                .inspect_err(|e| eprintln!("no sentence model: {e}"))
+                .ok(),
             learned,
             line: String::new(),
             proposed: None,
@@ -151,8 +194,8 @@ impl Session {
 
     /// Up to `k` completions of the word being typed, or the next words after a finished one.
     /// Your own words and pairs come first.
-    pub fn suggestions(&self, k: usize) -> Vec<String> {
-        let typed = self.typed_word();
+    pub fn suggestions(&mut self, k: usize) -> Vec<String> {
+        let typed = self.typed_word().to_string();
         let mut found = if typed.is_empty() {
             let before = self.line.trim_end();
             if before.len() == self.line.len() || !before.ends_with(char::is_alphabetic) {
@@ -160,6 +203,9 @@ impl Session {
             }
             let prev = last_word(before).to_lowercase();
             let mut found = self.learned.next_words(&prev);
+            if let Some(context) = &mut self.context {
+                found.extend(context.next_words(&self.line, k).unwrap_or_default());
+            }
             found.extend(self.lexicon.next_words(&prev, k));
             found
         } else {
@@ -168,12 +214,26 @@ impl Session {
                 return Vec::new();
             }
             let mut found = self.learned.completions(&prefix);
-            found.extend(self.lexicon.completions(&prefix, k));
+            let mut bundled = self.lexicon.completions(&prefix, COMPLETIONS);
+            bundled.retain(|w| *w != prefix);
+            // The sentence picks among the common completions: "I would like to dr" -> "drink".
+            let left = &self.line[..self.line.len() - typed.len()];
+            if let Some(context) = &mut self.context
+                && bundled.len() > 1
+            {
+                let words: Vec<&str> = bundled.iter().map(String::as_str).collect();
+                if let Ok(fit) = context.score(left, &words, "") {
+                    let mut ranked: Vec<(f32, String)> = fit.into_iter().zip(bundled).collect();
+                    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    bundled = ranked.into_iter().map(|(_, w)| w).collect();
+                }
+            }
+            found.extend(bundled);
             if self.after_romanized() {
                 found.extend(self.lexicon.romanized_completions(&prefix, k));
             }
             found.retain(|w| *w != prefix);
-            found.iter().map(|w| match_case(typed, w)).collect()
+            found.iter().map(|w| match_case(&typed, w)).collect()
         };
         let mut seen = std::collections::HashSet::new();
         found.retain(|w| seen.insert(w.clone()));
@@ -206,7 +266,9 @@ impl Session {
         if !SEPARATORS.contains(c) && !CLOSERS.contains(c) && !ends_sentence {
             return None;
         }
-        let before = &self.line[..self.line.len() - c.len_utf8()];
+        // A copy, so the checks below can borrow the session mutably.
+        let current = self.line.clone();
+        let before = &current[..current.len() - c.len_utf8()];
         let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
         // ";" sits next to "'": "it;s" is "it's" and "don;t" is "don't".
         if let Some(head) = before[..start].strip_suffix(';')
@@ -229,17 +291,32 @@ impl Session {
             .then(|| last_word(left.trim_end()).to_lowercase())
             .filter(|p| !p.is_empty() && left.trim_end().ends_with(char::is_alphabetic));
 
-        let mut line = self.line.clone();
+        let mut line = current.clone();
         let mut changed = None;
         if options.spelling
             && !word.is_empty()
             && after_space
             && !pronoun_letter
             && !self.learned.knows(&word.to_lowercase())
-            && let Some(fixed) = typed.or_else(|| self.spell(word, prev.as_deref(), sentence_start))
+            && let Some(fixed) = typed.or_else(|| {
+                spell(
+                    &self.speller,
+                    &mut self.context,
+                    word,
+                    prev.as_deref(),
+                    sentence_start,
+                    left,
+                )
+            })
         {
             line = format!("{left}{fixed}{c}");
             changed = Some(word.to_string());
+        }
+        if options.spelling
+            && let Some((at, typo, meant)) = self.real_word_fix(&line, left)
+        {
+            line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
+            changed = changed.or(Some(typo));
         }
         if options.grammar && ends_sentence {
             line = self.with_grammar(line);
@@ -247,18 +324,47 @@ impl Session {
         (line != self.line).then_some((line, changed))
     }
 
-    /// The speller's fix for `word`. At the start of a sentence a capitalised word ("Apprently")
-    /// is checked as if lowercase; elsewhere a capital means a name, which is left alone.
-    fn spell(&self, word: &str, prev: Option<&str>, sentence_start: bool) -> Option<String> {
-        let mut chars = word.chars();
-        let capitalised =
-            chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
-        if !(sentence_start && capitalised && word.len() > 1) {
-            return self.speller.fix(word, prev);
-        }
+    /// A real word typed by mistake just before the word that ended ("three are"): checked now
+    /// that the word after it is known, and fixed only when a slip of it fits far better.
+    /// Returns where it starts in `line`, the word, and its fix.
+    fn real_word_fix(&mut self, line: &str, left: &str) -> Option<(usize, String, String)> {
+        let trimmed = left.trim_end();
+        let word = last_word(trimmed);
+        let at = trimmed.len() - word.len();
+        let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        let fixed = self.speller.fix(&lower, prev)?;
-        Some(match_case(word, &fixed))
+        // An apostrophe is typed on purpose, and the model misjudges words it splits ("it's").
+        if word.is_empty() || word.contains('\'') || !after_space || self.learned.knows(&lower) {
+            return None;
+        }
+        let confusable: Vec<String> = CONFUSABLE
+            .iter()
+            .filter(|set| set.contains(&lower.as_str()))
+            .flat_map(|set| set.iter().filter(|w| **w != lower).map(|w| w.to_string()))
+            .collect();
+        let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
+        let (alternatives, needed) = if !confusable.is_empty() {
+            (confusable, CONFUSABLE_GAIN)
+        } else if plain {
+            (self.speller.slips_of(word), REAL_WORD_GAIN)
+        } else {
+            return None;
+        };
+        if alternatives.is_empty() {
+            return None;
+        }
+        let context = self.context.as_mut()?;
+        let mut words = vec![lower.as_str()];
+        words.extend(alternatives.iter().map(String::as_str));
+        let fit = context
+            .score(&line[..at], &words, &line[at + word.len()..])
+            .ok()?;
+        let (best, gain) = fit[1..]
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (i, f - fit[0]))
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        (gain >= needed).then(|| (at, word.to_string(), match_case(word, &alternatives[best])))
     }
 
     /// `head;tail` as a contraction or possessive, when it reads as one.
@@ -294,6 +400,27 @@ impl Session {
         }
         format!("{}{fixed}", &line[..start])
     }
+}
+
+/// The speller's fix for `word`, with the sentence so far, `left`, to rank candidates. At the
+/// start of a sentence a capitalised word ("Apprently") is checked as if lowercase; elsewhere a
+/// capital means a name, which is left alone.
+fn spell(
+    speller: &Speller,
+    context: &mut Option<Context>,
+    word: &str,
+    prev: Option<&str>,
+    sentence_start: bool,
+    left: &str,
+) -> Option<String> {
+    let mut rescore = |words: &[&str]| context.as_mut()?.score(left, words, "").ok();
+    let mut chars = word.chars();
+    let capitalised = chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
+    if !(sentence_start && capitalised && word.len() > 1) {
+        return speller.fix_in(word, prev, Some(&mut rescore));
+    }
+    let fixed = speller.fix_in(&word.to_lowercase(), prev, Some(&mut rescore))?;
+    Some(match_case(word, &fixed))
 }
 
 /// The trailing word of `text`: letters, digits and apostrophes.

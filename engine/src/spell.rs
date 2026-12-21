@@ -89,6 +89,12 @@ pub struct Speller {
     lexicon: Lexicon,
 }
 
+/// Scores candidate words in their sentence, higher fitting better, or `None` when it cannot.
+pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
+
+/// Candidates, best by frequency first, that the sentence model re-ranks.
+const RESCORED: usize = 6;
+
 struct Candidate {
     word: String,
     score: f32,
@@ -104,6 +110,16 @@ impl Speller {
     /// The fix for a finished word, or `None` to leave it as typed. `prev` is the lowercase
     /// word before it in the same sentence, when there is one, to rank fixes by context.
     pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
+        self.fix_in(word, prev, None)
+    }
+
+    /// `fix`, with the closest candidates re-ranked by how well they fit the sentence.
+    pub fn fix_in(
+        &self,
+        word: &str,
+        prev: Option<&str>,
+        rescore: Option<Rescore>,
+    ) -> Option<String> {
         if let Some(meant) = slip(word) {
             return Some(meant);
         }
@@ -118,7 +134,7 @@ impl Speller {
             return None;
         }
         self.squeeze(word, 3)
-            .or_else(|| self.nearest(word, prev))
+            .or_else(|| self.nearest(word, prev, rescore))
             // Last, a doubled letter in a short word: "oon" for "on".
             .or_else(|| (word.len() <= 4).then(|| self.squeeze(word, 2)).flatten())
     }
@@ -211,7 +227,7 @@ impl Speller {
     /// The English word within two edits that best explains `word`, if it clearly beats every
     /// other. Romanized words one edit away compete too, so an ambiguous slip is left alone, but
     /// never win: a typo is never turned into a Hindi or Bengali word.
-    fn nearest(&self, word: &str, prev: Option<&str>) -> Option<String> {
+    fn nearest(&self, word: &str, prev: Option<&str>, rescore: Option<Rescore>) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
             score: self.lexicon.probability(&c, count, prev).ln() as f32
@@ -240,6 +256,24 @@ impl Speller {
             .map(|(count, c)| candidate(c, count, false));
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
+        // The sentence model only knows English, so with a Hindi or Bengali word in the running
+        // the frequency ranking stands.
+        // In three letters too many words fit the sentence ("lik" to "lil"), so the frequency
+        // ranking stands there as well.
+        if let Some(rescore) = rescore
+            && typed.len() > 3
+            && near.len() > 1
+            && near.iter().take(RESCORED).all(|c| c.english)
+        {
+            near.truncate(RESCORED);
+            let words: Vec<&str> = near.iter().map(|c| c.word.as_str()).collect();
+            if let Some(fit) = rescore(&words) {
+                for (c, fit) in near.iter_mut().zip(fit) {
+                    c.score = fit - COST_WEIGHT * typo_cost(&typed, &c.word);
+                }
+                near.sort_by(|a, b| b.score.total_cmp(&a.score));
+            }
+        }
         let best = near.first()?;
         // A short word is only fixed when two letters were swapped ("hte") or the word before
         // backs the fix ("to hbe"), and only if nothing more likely is one edit away ("ort" is
@@ -251,6 +285,19 @@ impl Speller {
             .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
         (best.english && allowed && clear && first_letter_plausible(&typed, best))
             .then(|| best.word.clone())
+    }
+}
+
+impl Speller {
+    /// English words two swapped letters away from a known `word`: the candidates for a real
+    /// word typed by mistake ("three", "form"). A neighbouring key would reach too many right
+    /// words ("snows" to "shows"), so only swaps count.
+    pub fn slips_of(&self, word: &str) -> Vec<String> {
+        let typed: Vec<char> = word.chars().collect();
+        edits1(word)
+            .into_iter()
+            .filter(|c| self.lexicon.english(c).is_some() && is_swap(&typed, c))
+            .collect()
     }
 }
 
