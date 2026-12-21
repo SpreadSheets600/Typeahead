@@ -17,7 +17,9 @@ const REAL_WORD_GAIN: f32 = 8.0;
 
 const CONFUSABLE_GAIN: f32 = 5.0;
 
-const FORM_GAIN: f32 = 5.0;
+const FORM_GAIN: f32 = 2.0;
+
+const ALTERNATIVE_MARGIN: f32 = 1.0;
 
 const HAND_FIX_RATIO: u64 = 1000;
 
@@ -568,7 +570,15 @@ impl Session {
             .zip(&fit[1..])
             .map(|((w, needed), f)| (w, f - fit[0] - (needed - easing)))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        (margin >= 0.0).then(|| (at, word.to_string(), match_case(word, best)))
+        let best_fit = alternatives
+            .iter()
+            .position(|(w, _)| w == best)
+            .map(|i| fit[i + 1])?;
+        let clear = alternatives
+            .iter()
+            .zip(&fit[1..])
+            .all(|((w, _), f)| w == best || best_fit - f >= ALTERNATIVE_MARGIN);
+        (margin >= 0.0 && clear).then(|| (at, word.to_string(), match_case(word, best)))
     }
 
     fn apostrophe(&self, head: &str, tail: &str) -> Option<String> {
