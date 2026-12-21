@@ -17,6 +17,8 @@ const REAL_WORD_GAIN: f32 = 8.0;
 
 const CONFUSABLE_GAIN: f32 = 5.0;
 
+const FORM_GAIN: f32 = 5.0;
+
 const HAND_FIX_RATIO: u64 = 1000;
 
 const CONFUSABLE: &[&[&str]] = &[
@@ -526,42 +528,47 @@ impl Session {
             .flat_map(|set| set.iter().filter(|w| **w != lower).map(|w| w.to_string()))
             .collect();
         let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
-        let (alternatives, needed) = if !confusable.is_empty() {
-            (confusable, CONFUSABLE_GAIN)
+        let mut alternatives: Vec<(String, f32)> = if !confusable.is_empty() {
+            confusable
+                .into_iter()
+                .map(|w| (w, CONFUSABLE_GAIN))
+                .collect()
         } else if plain {
-            let mut alternatives = self.speller.slips_of(word);
-            if whole_sentence {
-                for form in crate::forms::forms_of(&self.lexicon, &lower) {
-                    if !alternatives.contains(&form) {
-                        alternatives.push(form);
-                    }
-                }
-            }
-            (alternatives, REAL_WORD_GAIN)
+            self.speller
+                .slips_of(word)
+                .into_iter()
+                .map(|w| (w, REAL_WORD_GAIN))
+                .collect()
         } else {
             return None;
         };
+        if whole_sentence && plain {
+            for form in crate::forms::forms_of(&self.lexicon, &lower) {
+                if !alternatives.iter().any(|(w, _)| *w == form) {
+                    alternatives.push((form, FORM_GAIN));
+                }
+            }
+        }
         if alternatives.is_empty() {
             return None;
         }
         let context = self.context.as_mut()?;
         let mut words = vec![lower.as_str()];
-        words.extend(alternatives.iter().map(String::as_str));
+        words.extend(alternatives.iter().map(|(w, _)| w.as_str()));
         let fit = context
             .score(&line[..at], &words, &line[at + word.len()..])
             .ok()?;
-        let (best, gain) = fit[1..]
+        let easing = if care == Care::Eager {
+            EAGER_EASING
+        } else {
+            0.0
+        };
+        let (best, margin) = alternatives
             .iter()
-            .enumerate()
-            .map(|(i, f)| (i, f - fit[0]))
+            .zip(&fit[1..])
+            .map(|((w, needed), f)| (w, f - fit[0] - (needed - easing)))
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
-        let needed = needed
-            - if care == Care::Eager {
-                EAGER_EASING
-            } else {
-                0.0
-            };
-        (gain >= needed).then(|| (at, word.to_string(), match_case(word, &alternatives[best])))
+        (margin >= 0.0).then(|| (at, word.to_string(), match_case(word, best)))
     }
 
     fn apostrophe(&self, head: &str, tail: &str) -> Option<String> {

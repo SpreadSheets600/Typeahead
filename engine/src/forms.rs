@@ -1,9 +1,6 @@
 use crate::Lexicon;
 
 const IRREGULAR: &[&[&str]] = &[
-    &["be", "am", "is", "are", "was", "were", "been", "being"],
-    &["have", "has", "had", "having"],
-    &["do", "does", "did", "done", "doing"],
     &["go", "goes", "went", "gone", "going"],
     &["say", "says", "said", "saying"],
     &["make", "makes", "made", "making"],
