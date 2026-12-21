@@ -11,7 +11,8 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 1. Fix spelling slips when you finish a word, only when one fix is clearly right.
 2. Fix common grammar slips at the end of a sentence.
 3. Suggest the next word, ranked by your own writing first.
-4. Learn you: a word you keep putting back becomes yours, and phrases you use rise in the suggestions.
+4. Learn you: a word you keep putting back becomes yours, a typo you fix by hand twice is fixed for you, and
+   phrases you use rise in the suggestions.
 5. Romanized Hindi and Bengali are known words: never flagged, and a typo is never turned into one.
 6. Under 200 MB while running, everything on your computer.
 
@@ -30,7 +31,7 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
   pause         small neural grammar model (t5-tiny, int8, about 33 MB),
                 loaded lazily, unloaded when idle, only for sentences that
                 are mostly English and look wrong, offered and never applied
-learning        a text file: taken-back fixes, new words and your word pairs
+learning        a text file: taken-back fixes, hand fixes, new words and your word pairs
 ```
 
 The word lists are compiled into fst maps at build time (`engine/build.rs`) and read straight from the exe's read-only
@@ -46,7 +47,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 1b | SymSpell: candidates up to two edits away from an index built into the exe | done |
 | 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI memory report | done |
 | 3 | Next-word suggestions and completions from word pairs and your own counts | done |
-| 4 | Learning: taken-back fixes, repeated new words and your word pairs, in `learned.txt` | done |
+| 4 | Learning: taken-back fixes, typos fixed by hand, repeated new words and your word pairs, in `learned.txt` | done |
 | 5 | Grammar rules (harper-core, then our own rules: harper's dictionary alone took 134 MB) | done |
 | 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
 | 7 | Sentence model: BERT-mini (int8 ONNX) ranks fixes and suggestions, and catches real-word and confused-word slips | done |

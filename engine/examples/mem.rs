@@ -23,6 +23,7 @@ fn main() {
             let options = Options {
                 spelling: true,
                 grammar: true,
+                learn: false,
             };
             for c in "Apprently I ate a apple and teh dog ran. ".chars() {
                 if session.push(c, options).is_some() {
