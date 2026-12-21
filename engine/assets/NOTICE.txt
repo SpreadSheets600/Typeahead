@@ -1,2 +1,2 @@
 english_82k.txt, english_2w.txt: English words and word pairs with their counts (frequency dictionaries from the SymSpell project, MIT licence, derived from Google Books n-grams and SCOWL).
-context.onnx, vocab.txt: Google's BERT-medium (google/bert_uncased_L-8_H-512_A-8, Apache License 2.0), exported to int8 ONNX by train/export_context.py.
+context.onnx, vocab.txt: Google's BERT-small (google/bert_uncased_L-4_H-512_A-8, Apache License 2.0), exported to int8 ONNX by train/export_context.py.
