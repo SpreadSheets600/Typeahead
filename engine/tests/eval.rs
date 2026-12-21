@@ -1,6 +1,7 @@
 use engine::{Grammar, Learned, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
+const MINE: &str = include_str!("../eval/mine.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
     spelling: true,
@@ -209,4 +210,23 @@ fn grammar_leaves_clean_text_alone() {
     }
     println!("grammar: {flagged} flags on clean text");
     assert_eq!(flagged, 0, "correct sentences were flagged");
+}
+
+#[test]
+fn my_typos_report() {
+    let mut session = Session::new(Learned::default());
+    let (mut right, mut total) = (0, 0);
+    for line in MINE.lines().filter(|l| !l.is_empty()) {
+        let Some((typed, wanted)) = line.split_once('\t') else {
+            continue;
+        };
+        total += 1;
+        let got = type_line(&mut session, typed).join(" ");
+        if got == wanted {
+            right += 1;
+        } else {
+            println!("  {typed:?} became {got:?}, wanted {wanted:?}");
+        }
+    }
+    println!("my typos: {right} of {total} lines right");
 }
