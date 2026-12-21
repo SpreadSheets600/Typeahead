@@ -45,7 +45,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 2 | Windows app: hook, caret, strip and tray, ported from v1, with a CI check on peak memory | |
 | 3 | Next-word suggestions from n-grams and your own counts | |
 | 4 | Learning: undo and accept counts feed your dictionary | |
-| 5 | Grammar rules with harper-core | |
+| 5 | Grammar rules with harper-core (moved ahead of 2) | in review |
 | 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | |
 
 Not planned: the v1 writing editor, emoji, the character model.

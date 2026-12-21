@@ -1,7 +1,7 @@
 //! Measures the speller on text instead of by feel: how often it changes correct words (must
 //! stay at zero) and how often it repairs injected typos. `--nocapture` prints the report; set
 //! `TYPEAHEAD_EVAL_TEXT` to a file of clean prose (one sentence per line) to measure on more.
-use engine::{Lexicon, Speller};
+use engine::{Grammar, Lexicon, Speller};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
@@ -156,4 +156,23 @@ fn eval_report() {
     assert!(false_fixes.is_empty(), "correct words were changed");
     assert!(pct(wrong.len()) <= 3.0, "too many typos made worse");
     assert!(pct(repaired) >= 70.0, "too few typos repaired");
+}
+
+#[test]
+fn grammar_leaves_clean_text_alone() {
+    let mut grammar = Grammar::default();
+    let mut flagged = 0;
+    for line in lines() {
+        for fix in grammar.check(&line) {
+            flagged += 1;
+            println!(
+                "  flagged {:?} -> {:?} in {line:?}: {}",
+                &line[fix.start..fix.end],
+                fix.replacement,
+                fix.message
+            );
+        }
+    }
+    println!("grammar: {flagged} flags on clean text");
+    assert_eq!(flagged, 0, "correct sentences were flagged");
 }
