@@ -82,6 +82,13 @@ pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
 
 const RESCORED: usize = 6;
 
+const MIN_SPLIT_COUNT: u64 = 1_000_000;
+
+const SPLIT_SHORT: &[&str] = &[
+    "a", "i", "an", "to", "of", "in", "on", "is", "it", "be", "we", "me", "my", "go", "do", "no",
+    "so", "up", "at", "as", "by", "or", "if", "he", "us", "am",
+];
+
 #[derive(Clone)]
 struct Candidate {
     word: String,
@@ -120,6 +127,7 @@ impl Speller {
         self.squeeze(word, 3)
             .or_else(|| self.nearest(word, prev, rescore))
             .or_else(|| (word.len() <= 4).then(|| self.squeeze(word, 2)).flatten())
+            .or_else(|| self.split(word))
     }
 
     pub fn knows(&self, word: &str) -> bool {
@@ -261,6 +269,36 @@ impl Speller {
 }
 
 impl Speller {
+    fn split(&self, word: &str) -> Option<String> {
+        let common = |w: &str| {
+            self.lexicon
+                .english(w)
+                .filter(|&n| n >= MIN_SPLIT_COUNT && (w.len() >= 3 || SPLIT_SHORT.contains(&w)))
+        };
+        let mut splits: Vec<(f64, String)> = (1..word.len().saturating_sub(1))
+            .filter_map(|at| {
+                let (head, tail) = word.split_at(at);
+                let head_count = common(head)?;
+                let tail = match common(tail) {
+                    Some(_) => tail.to_string(),
+                    None if tail.len() >= 5 => self.nearest(tail, Some(head), None)?,
+                    None => return None,
+                };
+                let tail_count = common(&tail)?;
+                Some((
+                    head_count as f64 * tail_count as f64,
+                    format!("{head} {tail}"),
+                ))
+            })
+            .collect();
+        splits.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let best = splits.first()?;
+        let clear = splits
+            .get(1)
+            .is_none_or(|next| best.0 >= next.0 * f64::from(CLEAR_WINNER));
+        clear.then(|| best.1.clone())
+    }
+
     pub fn slips_of(&self, word: &str) -> Vec<String> {
         let typed: Vec<char> = word.chars().collect();
         edits1(word)
@@ -471,6 +509,16 @@ mod tests {
         for (typed, fixed) in [("acommodate", "accommodate"), ("neccesary", "necessary")] {
             assert_eq!(speller.fix(typed, None).as_deref(), Some(fixed), "{typed}");
         }
+    }
+
+    #[test]
+    fn splits_glued_words() {
+        let speller = speller();
+        assert_eq!(
+            speller.fix("canundertsstand", None).as_deref(),
+            Some("can understand")
+        );
+        assert_eq!(speller.fix("ofthe", None).as_deref(), Some("of the"));
     }
 
     #[test]
