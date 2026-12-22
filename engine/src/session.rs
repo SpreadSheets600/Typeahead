@@ -978,10 +978,10 @@ mod tests {
     #[test]
     fn a_fix_taken_back_stays_that_way() {
         let mut session = Session::new(Learned::default());
-        typed(&mut session, "a small neurtal network can ");
-        assert_eq!(pause(&mut session), "a small neural network can ");
+        assert_eq!(typed(&mut session, "teh "), "the ");
         assert!(session.undo_fix().is_some());
-        assert_eq!(pause(&mut session), "a small neurtal network can ");
+        typed(&mut session, "dog ran ");
+        assert_eq!(pause(&mut session), "teh dog ran ");
     }
 
     #[test]
