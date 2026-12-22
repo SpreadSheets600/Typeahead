@@ -1,9 +1,11 @@
-use engine::{Grammar, Learned, Options, Session};
+use engine::{Grammar, Learned, Lexicon, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
 const CHAT: &str = include_str!("../eval/chat.txt");
 const UNKNOWN: &str = include_str!("../eval/unknown.txt");
 const MINE: &str = include_str!("../eval/mine.txt");
+const GRAMMAR: &str = include_str!("../eval/grammar.txt");
+const CASUAL: &str = include_str!("../eval/casual.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
     spelling: true,
@@ -12,18 +14,27 @@ const SPELLING: Options = Options {
     care: engine::Care::Balanced,
 };
 
+const ALL: Options = Options {
+    grammar: true,
+    ..SPELLING
+};
+
 fn type_line(session: &mut Session, text: &str) -> Vec<String> {
+    type_with(session, text, SPELLING)
+}
+
+fn type_with(session: &mut Session, text: &str, options: Options) -> Vec<String> {
     session.reset();
     let mut screen: Vec<char> = Vec::new();
     for c in text.chars().chain([' ']) {
         screen.push(c);
-        if let Some(fix) = session.push(c, SPELLING) {
+        if let Some(fix) = session.push(c, options) {
             screen.truncate(screen.len() - fix.erase);
             screen.extend(fix.text.chars());
             session.commit();
         }
     }
-    if let Some(fix) = session.settle(SPELLING) {
+    if let Some(fix) = session.settle(options) {
         screen.truncate(screen.len() - fix.erase);
         screen.extend(fix.text.chars());
         session.commit();
@@ -379,6 +390,73 @@ fn grammar_leaves_clean_text_alone() {
     }
     println!("grammar: {flagged} flags on clean text");
     assert_eq!(flagged, 0, "correct sentences were flagged");
+}
+
+#[test]
+fn grammar_report() {
+    let mut session = Session::new(Learned::default());
+    let (mut total, mut right, mut wrong) = (0, 0, 0);
+    for (typed, wanted) in GRAMMAR.lines().filter_map(|l| l.split_once('\t')) {
+        total += 1;
+        let got = type_with(&mut session, typed, ALL).join(" ");
+        if got.eq_ignore_ascii_case(wanted) {
+            right += 1;
+            continue;
+        }
+        let changed = !got.eq_ignore_ascii_case(typed);
+        wrong += usize::from(changed);
+        let label = if changed { "became" } else { "left" };
+        println!("  grammar {label} {got:?}, wanted {wanted:?}");
+    }
+    println!("grammar mistakes: {total}, right {right}, changed but not right {wrong}");
+}
+
+#[test]
+fn clean_text_report() {
+    let mut session = Session::new(Learned::default());
+    for (label, text) in [("formal", CLEAN), ("chat", CHAT), ("casual", CASUAL)] {
+        let (mut total, mut changed) = (0, 0);
+        for line in text.lines().filter(|l| !l.is_empty()) {
+            total += 1;
+            let got = type_with(&mut session, line, ALL).join(" ");
+            if !got.eq_ignore_ascii_case(line) {
+                changed += 1;
+                println!("  {label} {line:?} became {got:?}");
+            }
+        }
+        println!("clean {label} lines with grammar on: {total}, changed {changed}");
+    }
+}
+
+#[test]
+fn real_word_slips_report() {
+    let lexicon = Lexicon::bundled();
+    let mut session = Session::new(Learned::default());
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let (mut total, mut repaired, mut wrong) = (0, 0, 0);
+    for line in chat_lines() {
+        let mut words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+        let slip = (0..60).find_map(|_| {
+            let at = rng.next(words.len());
+            let word = &words[at];
+            let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
+            let slip = plain.then(|| typo(word, &mut rng))?;
+            let common = lexicon.english(&slip).unwrap_or(0) > 5_000_000;
+            (slip != *word && common).then_some((at, slip))
+        });
+        let Some((at, slip)) = slip else { continue };
+        let clean = std::mem::replace(&mut words[at], slip.clone());
+        total += 1;
+        let out = type_with(&mut session, &words.join(" "), ALL);
+        let got = out.get(at).map_or("", String::as_str);
+        if got == clean {
+            repaired += 1;
+        } else if got != slip {
+            wrong += 1;
+            println!("  real {slip:?} became {got:?}, wanted {clean:?} in {line:?}");
+        }
+    }
+    println!("slips that make another word: {total}, repaired {repaired}, made worse {wrong}");
 }
 
 #[test]
