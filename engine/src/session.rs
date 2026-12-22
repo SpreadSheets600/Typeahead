@@ -666,7 +666,7 @@ impl Session {
         }
         let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
         if words.len() == slots {
-            for (typed, fixed) in pieces.zip(words) {
+            for (typed, fixed) in pieces.zip(words.iter()) {
                 if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
                 {
                     self.fixed_words.insert(fixed.to_string(), typed.clone());
