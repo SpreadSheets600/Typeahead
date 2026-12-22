@@ -42,4 +42,5 @@ jobs:
             "peak working set, ${part}: $([math]::Round($p.PeakWorkingSet64 / 1MB)) MB"
             $p.WaitForExit()
           }
+          target/release/examples/mem.exe enter
       - run: cargo test -p engine -p typeahead -- --nocapture
