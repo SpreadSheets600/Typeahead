@@ -20,6 +20,11 @@ const AGREEMENT: &[(&[&str], &str, &str)] = &[
     (&["i"], "has", "have"),
     (&["i"], "does", "do"),
     (&["i"], "doesn't", "don't"),
+    (&["these", "those"], "is", "are"),
+    (&["these", "those"], "was", "were"),
+    (&["these", "those"], "has", "have"),
+    (&["these", "those"], "doesn't", "don't"),
+    (&["this"], "are", "is"),
     (&["you", "we", "they"], "is", "are"),
     (&["you", "we", "they"], "was", "were"),
     (&["you", "we", "they"], "has", "have"),
@@ -27,9 +32,88 @@ const AGREEMENT: &[(&[&str], &str, &str)] = &[
     (&["you", "we", "they"], "doesn't", "don't"),
 ];
 
+struct Verb {
+    base: &'static str,
+    present: &'static str,
+    past: &'static str,
+    done: &'static str,
+}
+
+const fn verb(
+    base: &'static str,
+    present: &'static str,
+    past: &'static str,
+    done: &'static str,
+) -> Verb {
+    Verb {
+        base,
+        present,
+        past,
+        done,
+    }
+}
+
+const VERBS: &[Verb] = &[
+    verb("go", "goes", "went", "gone"),
+    verb("come", "comes", "came", "come"),
+    verb("see", "sees", "saw", "seen"),
+    verb("eat", "eats", "ate", "eaten"),
+    verb("take", "takes", "took", "taken"),
+    verb("give", "gives", "gave", "given"),
+    verb("write", "writes", "wrote", "written"),
+    verb("speak", "speaks", "spoke", "spoken"),
+    verb("know", "knows", "knew", "known"),
+    verb("begin", "begins", "began", "begun"),
+    verb("drive", "drives", "drove", "driven"),
+    verb("break", "breaks", "broke", "broken"),
+    verb("choose", "chooses", "chose", "chosen"),
+    verb("run", "runs", "ran", "run"),
+    verb("do", "does", "did", "done"),
+    verb("have", "has", "had", "had"),
+    verb("get", "gets", "got", "got"),
+    verb("buy", "buys", "bought", "bought"),
+    verb("bring", "brings", "brought", "brought"),
+    verb("think", "thinks", "thought", "thought"),
+    verb("tell", "tells", "told", "told"),
+    verb("say", "says", "said", "said"),
+    verb("make", "makes", "made", "made"),
+    verb("understand", "understands", "understood", "understood"),
+    verb("lose", "loses", "lost", "lost"),
+    verb("meet", "meets", "met", "met"),
+    verb("want", "wants", "wanted", "wanted"),
+    verb("need", "needs", "needed", "needed"),
+    verb("look", "looks", "looked", "looked"),
+    verb("work", "works", "worked", "worked"),
+    verb("seem", "seems", "seemed", "seemed"),
+    verb("play", "plays", "played", "played"),
+    verb("ask", "asks", "asked", "asked"),
+    verb("live", "lives", "lived", "lived"),
+    verb("love", "loves", "loved", "loved"),
+    verb("try", "tries", "tried", "tried"),
+    verb("call", "calls", "called", "called"),
+    verb("start", "starts", "started", "started"),
+    verb("talk", "talks", "talked", "talked"),
+];
+
+const PLURAL_COUNTS: &[&str] = &[
+    "many", "several", "few", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    "ten",
+];
+
+const PLAIN_COMPARATIVES: &[&str] = &["better", "worse", "easier", "faster", "cheaper", "quicker"];
+
+const BEFORE_MORE: &[&str] = &[
+    "is", "are", "was", "were", "be", "it's", "much", "even", "way", "get", "gets", "got", "feels",
+    "works", "looks",
+];
+
 const CLAUSE_OPENERS: &[&str] = &[
     "and", "but", "so", "because", "that", "when", "if", "then", "while", "since", "though",
 ];
+
+const PRONOUNS: &[&str] = &["i", "you", "we", "they", "he", "she", "it"];
+
+const QUESTION_WORDS: &[&str] = &["what", "when", "where", "why", "how", "who"];
 
 const SILENT_H: &[&str] = &["hour", "honest", "honor", "honour", "heir"];
 
@@ -106,6 +190,29 @@ impl Grammar {
                 continue;
             }
 
+            if let Some(right) = verb_form(sentence, &words, i) {
+                fixes.push(Fix {
+                    start,
+                    end,
+                    replacement: match_case(word, right),
+                    message: format!("\"{word}\" is \"{right}\" here"),
+                });
+                continue;
+            }
+            if lower == "more"
+                && let Some(next) = next
+                && PLAIN_COMPARATIVES.contains(&next.to_lowercase().as_str())
+                && prev.is_some_and(|(_, p)| BEFORE_MORE.contains(&p.to_lowercase().as_str()))
+            {
+                fixes.push(Fix {
+                    start,
+                    end: words[i + 1].0,
+                    replacement: String::new(),
+                    message: format!("\"more {next}\" is \"{next}\""),
+                });
+                continue;
+            }
+
             let mut fixed = word.to_string();
             if matches!(lower.as_str(), "a" | "an")
                 && let Some(next) = next
@@ -157,8 +264,70 @@ fn opens_clause(sentence: &str, words: &[(usize, usize)], at: usize, start: usiz
     let Some(&(before_start, before_end)) = at.checked_sub(1).and_then(|b| words.get(b)) else {
         return true;
     };
-    sentence[before_end..start].contains([',', ';', ':', '.', '!', '?'])
-        || CLAUSE_OPENERS.contains(&sentence[before_start..before_end].to_lowercase().as_str())
+    if sentence[before_end..start].contains([',', ';', ':', '.', '!', '?']) {
+        return true;
+    }
+    let opener = sentence[before_start..before_end].to_lowercase();
+    let joins_two_people = opener == "and"
+        && at.checked_sub(2).is_some_and(|b| {
+            let word = &sentence[words[b].0..words[b].1];
+            word.starts_with(char::is_uppercase) || PRONOUNS.contains(&word.to_lowercase().as_str())
+        });
+    CLAUSE_OPENERS.contains(&opener.as_str()) && !joins_two_people
+}
+
+fn verb_form(sentence: &str, words: &[(usize, usize)], i: usize) -> Option<&'static str> {
+    let word = |at: usize| {
+        words
+            .get(at)
+            .map_or_else(String::new, |&(s, e)| sentence[s..e].to_lowercase())
+    };
+    let back = |n: usize| i.checked_sub(n).map_or_else(String::new, word);
+    let (lower, prev, before) = (word(i), back(1), back(2));
+    if prev == "there" && PLURAL_COUNTS.contains(&word(i + 1).as_str()) {
+        return match lower.as_str() {
+            "is" => Some("are"),
+            "was" => Some("were"),
+            _ => None,
+        };
+    }
+    let verb = VERBS
+        .iter()
+        .find(|v| [v.base, v.present, v.past].contains(&lower.as_str()))?;
+    let subject = PRONOUNS.contains(&prev.as_str());
+    let asked =
+        subject && before == "did" && (i == 2 || QUESTION_WORDS.contains(&back(3).as_str()));
+    let not = ["didn't", "don't", "doesn't"].contains(&prev.as_str())
+        || prev == "not" && ["did", "do", "does"].contains(&before.as_str());
+    if (asked || not) && lower != verb.base {
+        return Some(verb.base);
+    }
+    if ["have", "has", "had", "i've", "we've", "they've", "you've"].contains(&prev.as_str())
+        && lower == verb.past
+        && verb.past != verb.done
+    {
+        return Some(verb.done);
+    }
+    let subject_at = i.checked_sub(1).filter(|_| subject)?;
+    let time_first = match before.as_str() {
+        "yesterday" => i == 2,
+        "night" | "week" | "month" | "year" => i == 3 && back(3) == "last",
+        _ => false,
+    };
+    if time_first && lower != verb.past {
+        return Some(verb.past);
+    }
+    if before == "that" || !opens_clause(sentence, words, subject_at, words[subject_at].0) {
+        return None;
+    }
+    let one = ["he", "she", "it"].contains(&prev.as_str());
+    if one && lower == verb.base {
+        Some(verb.present)
+    } else if !one && lower == verb.present {
+        Some(verb.base)
+    } else {
+        None
+    }
 }
 
 fn article_for(next: &str) -> &'static str {
@@ -232,8 +401,41 @@ mod tests {
     }
 
     #[test]
+    fn fixes_tense_and_verb_forms() {
+        for (typed, wanted) in [
+            ("He go to school every day.", "He goes to school every day."),
+            ("They wants a new one.", "They want a new one."),
+            ("I didn't went there.", "I didn't go there."),
+            ("She doesn't knows him.", "She doesn't know him."),
+            ("What did you said?", "What did you say?"),
+            ("Did you saw it?", "Did you see it?"),
+            ("I have went there twice.", "I have gone there twice."),
+            (
+                "Yesterday I go to the market.",
+                "Yesterday I went to the market.",
+            ),
+            ("Last night we eat pizza.", "Last night we ate pizza."),
+            ("There is many slips.", "There are many slips."),
+            ("These is mine.", "These are mine."),
+            ("It is more better now.", "It is better now."),
+        ] {
+            assert_eq!(fixed(typed), wanted);
+        }
+    }
+
+    #[test]
     fn leaves_questions_and_objects_alone() {
         for ok in [
+            "Can you and he go now?",
+            "You and he have a plan.",
+            "What he did made me happy.",
+            "One of these is mine.",
+            "I insist that he go now.",
+            "Did he go home?",
+            "I have more better options than you.",
+            "She had thought about it.",
+            "There is a few minutes left.",
+            "Does she know what they want?",
             "Does he have a car?",
             "Let it have a rest.",
             "What do they do?",
