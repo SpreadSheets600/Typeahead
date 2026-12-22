@@ -21,22 +21,19 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 ```
 keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
   each key      prefix completion: fst lookup + your counts               (<1 ms)
-  word end      spelling: known slip, held letters, or the clear fix up to  (<5 ms)
-                two edits away (SymSpell; word frequency minus QWERTY slip cost); romanized
-                words compete but never win
+  word end      spelling: a known slip or held letters, else up to 12       (~5 to 20 ms
+                readings of this word and the one before (fix, split, join,  for a typo)
+                move the space), scored by the sentence model minus the
+                cost of the slip; fixed only on a clear win
                 next-word suggestions: n-gram backoff + your n-grams
   next word     a real word typed by mistake or a confused word, checked
                 once the word after it is typed (sentence model)            (~10 ms)
-  sentence end  second pass: every word checked again with the words on    (~10 ms a word
-                both sides (typos left alone, real-word and confused-word    with candidates)
-                slips)
-                grammar rules: a/an, repeated words, could of, capitals     (<1 ms)
+  0.7 s pause   the same check for every word of the sentence, with the
+  or sentence   words on both sides, from what was typed, not from the fix;
+  end           then grammar rules (no capitals on a pause)
   ;name + space a text shortcut from the settings
-  pause         small neural grammar model (t5-tiny, int8, about 33 MB),
-                loaded lazily, unloaded when idle, only for sentences that
-                are mostly English and look wrong, offered and never applied
 learning        a text file of counts: your words, pairs and three-word runs (recent use
-                counts more), new words, taken-back fixes and hand fixes
+                counts more), new words, taken-back fixes, hand fixes and which slips you make
 ```
 
 The settings window is `typeahead.exe --settings`, a GPUI window in v1's look, in a process of its own. It writes
@@ -71,9 +68,28 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 16 | Pronoun agreement for be, have and do as rules | done |
 | 17 | Quirks from testing: `nt`, `ll`, `ve` out of the dictionary, missing middle letters in tiny words, a first-letter change when the sentence is sure | done |
 | 18 | A space typed one letter early, Shift slips, two-letter slips in four-letter words, no `typeing` as a word form | done |
+| 19 | A bigger test: 400 chat lines with one slip, two slips and misplaced spaces, plus 120 lines with words the dictionary doesn't know | done |
+| 20 | Tense and verb forms, `there are`, `these are`, `more better`, as rules | done |
+| 21 | 1,398 more English words | done |
+| 22 | The whole-sentence check on a 0.7 second pause | done |
+| 23 | One decision over fixing, splitting, joining and moving a space (`engine/src/phrases.rs`) | done |
+| 24 | Personal slip habits | done |
+| 25 | Sentence model tuned on chat text with typos (`train/tune_context.py`), and an export that takes half the time | done |
 
-Last CI eval: 0 of 864 correct words changed, 89% of typos repaired, 1% made worse; hard typos (two slips in a
-long word) 84% repaired, 7% made worse; 14 of 21 of the owner's own typo lines right; 87 MB after startup.
+Last CI eval, against v2.0.0 on the same tests:
+
+| Test | v2.0.0 | Now |
+| :-- | :-- | :-- |
+| Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
+| 393 chat lines, one slip | 339 repaired, 5 made worse | 334 repaired, 5 made worse |
+| 375 chat lines, two slips | 275 repaired, 47 made worse | 310 repaired, 22 made worse |
+| 395 chat lines, a misplaced space | 133 repaired, 203 changed but not right | 331 repaired, 15 changed but not right |
+| 120 lines with an unknown name, tool or Hinglish word | 23 changed | 14 changed |
+| 96 formal typos | 85 repaired, 1 made worse | 83 repaired, 2 made worse |
+| The owner's own typo lines | 14 of 21 | 16 of 21 |
+| Memory after startup | 87 MB | 87 MB |
+
+With 75 examples of a person's slips learned, 256 of 304 such typos are repaired, up from 245.
 
 Tried and dropped:
 
@@ -85,8 +101,11 @@ Tried and dropped:
 
 ## Next
 
-- The owner's typos still missed: `thesere`, `metn`, `ti's`, `aals`, `three are` and `neurtal` when the line has no full stop, and `a dmake` when the words before it leave the sentence model unsure.
-- More agreement rules: a noun subject (`the dogs runs`), `there is` with a plural, and `a` or `this` with a plural.
+- The owner's typos still missed: `thesere`, `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
+- Names and tools the dictionary doesn't know can still be changed (`ankita` to `anita`) until the fix is taken back
+  twice. A list of names would help.
+- Enter right after the last word sends the message before the pause check can run.
+- A noun subject (`the dogs runs`).
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
 - Open review issues: fail closed when a password field can't be detected, and a partial insert when `SendInput` is
