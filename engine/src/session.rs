@@ -483,6 +483,14 @@ impl Session {
             }
         }
         if options.spelling
+            && changed.is_none()
+            && prev.is_some()
+            && let Some((at, phrase)) = self.respace(left, word)
+        {
+            line = format!("{}{phrase}{c}", &left[..at]);
+            changed = Some(word.to_string());
+        }
+        if options.spelling
             && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
@@ -504,6 +512,25 @@ impl Session {
             line = self.with_grammar(line);
         }
         (line != self.line).then_some((line, changed))
+    }
+
+    fn respace(&mut self, left: &str, word: &str) -> Option<(usize, String)> {
+        let lower = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase());
+        let before = left.strip_suffix(' ')?;
+        let prev = last_word(before);
+        if !lower(word)
+            || !lower(prev)
+            || self.speller.knows(word)
+            || self.lexicon.romanized(word).is_some()
+            || self.learned.knows(word)
+        {
+            return None;
+        }
+        let at = before.len() - prev.len();
+        let context = &mut self.context;
+        let mut rescore = |words: &[&str]| context.as_mut()?.score(&before[..at], words, "").ok();
+        let phrase = self.speller.respace(prev, word, &mut rescore)?;
+        Some((at, phrase))
     }
 
     fn learn_hand_fix(&mut self, old: &str, new: &str) {
@@ -680,9 +707,14 @@ fn spell(
         return Some(lower);
     }
     if !(sentence_start && capitalised && word.len() > 1) {
-        return speller.fix_in(word, prev, Some(&mut rescore));
+        return speller.fix_in(word, prev, Some(&mut rescore), !right.is_empty());
     }
-    let fixed = speller.fix_in(&word.to_lowercase(), prev, Some(&mut rescore))?;
+    let fixed = speller.fix_in(
+        &word.to_lowercase(),
+        prev,
+        Some(&mut rescore),
+        !right.is_empty(),
+    )?;
     Some(match_case(word, &fixed))
 }
 
@@ -778,6 +810,15 @@ mod tests {
         assert_eq!(
             typed(&mut session, "I got it brom the shop and it is nt bad."),
             "I got it from the shop and it is not bad."
+        );
+    }
+
+    #[test]
+    fn moves_a_space_typed_one_letter_early() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(
+            typed(&mut session, "we can merge it into main a dmake a release "),
+            "we can merge it into main and make a release "
         );
     }
 
