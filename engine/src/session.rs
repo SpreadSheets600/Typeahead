@@ -1193,6 +1193,31 @@ mod tests {
     }
 
     #[test]
+    fn does_what_the_readme_says() {
+        let mut wrong = Vec::new();
+        for (slipped, wanted) in [
+            (
+                "i wsa thinkin gwe shuold of went their yesterday ",
+                "I was thinking we should have gone there yesterday ",
+            ),
+            ("i lik eit a lot ", "I like it a lot "),
+            ("we ate diner at nine ", "we ate dinner at nine "),
+            (
+                "she have two brother and want to be doctor ",
+                "she has two brothers and wants to be a doctor ",
+            ),
+        ] {
+            let mut session = Session::new(Learned::default());
+            typed(&mut session, slipped);
+            let got = pause(&mut session);
+            if got != wanted {
+                wrong.push(got);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn a_fix_taken_back_stays_that_way() {
         let mut session = Session::new(Learned::default());
         assert_eq!(typed(&mut session, "teh "), "the ");
