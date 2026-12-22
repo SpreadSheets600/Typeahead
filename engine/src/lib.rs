@@ -3,6 +3,7 @@ mod deletes;
 pub mod grammar;
 pub mod learn;
 pub mod lexicon;
+mod phrases;
 pub mod session;
 pub mod spell;
 

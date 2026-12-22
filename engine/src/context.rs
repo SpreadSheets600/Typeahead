@@ -93,6 +93,46 @@ impl Context {
         Ok(scores)
     }
 
+    pub fn score_phrases(
+        &mut self,
+        before: &str,
+        phrases: &[Vec<&str>],
+        after: &str,
+    ) -> Result<Vec<f32>, String> {
+        let left = self.pieces(before);
+        let right = self.pieces(after);
+        let right = &right[..right.len().min(MAX_AFTER)];
+        let size = self.tokens.len();
+        let mut runs: HashMap<(Vec<i64>, usize), Vec<f32>> = HashMap::new();
+        let mut scores = Vec::with_capacity(phrases.len());
+        for phrase in phrases {
+            let words: Vec<Vec<i64>> = phrase.iter().map(|w| self.pieces(w)).collect();
+            let mut masked: usize = words.iter().map(Vec::len).sum();
+            let (mut left, mut total) = (left.clone(), 0.0);
+            for word in &words {
+                let seen = left[left.len().saturating_sub(MAX_BEFORE)..].to_vec();
+                let at = 1 + seen.len();
+                let key = (seen, masked);
+                if !runs.contains_key(&key) {
+                    let ids = self.input(&key.0, masked, right);
+                    let logits = self.logits(&ids)?;
+                    runs.insert(
+                        key.clone(),
+                        logits[at * size..(at + masked) * size].to_vec(),
+                    );
+                }
+                let logits = &runs[&key];
+                for (row, &piece) in logits.chunks_exact(size).zip(word) {
+                    total += log_softmax(row, piece);
+                }
+                masked -= word.len();
+                left.extend(word);
+            }
+            scores.push(total);
+        }
+        Ok(scores)
+    }
+
     pub fn next_words(&mut self, before: &str, k: usize) -> Result<Vec<String>, String> {
         let left = self.pieces(before);
         let left = &left[left.len().saturating_sub(MAX_BEFORE)..];

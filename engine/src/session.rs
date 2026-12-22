@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     Context, Grammar, Lexicon, Speller,
     learn::Learned,
+    phrases::Before,
     spell::{distance, match_case},
 };
 
@@ -191,6 +192,26 @@ pub enum Care {
 }
 
 const EAGER_EASING: f32 = 2.0;
+
+const TYPO_WEIGHT: f32 = 4.5;
+
+const WORD_BONUS: f32 = 3.0;
+
+struct Decision {
+    from: usize,
+    text: String,
+    typed: String,
+}
+
+impl Care {
+    fn bar(self) -> (f32, f32) {
+        match self {
+            Care::Careful => (3.5, -10.0),
+            Care::Balanced => (2.5, -12.5),
+            Care::Eager => (1.5, -16.0),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -475,51 +496,29 @@ impl Session {
             .last()
             .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
         let pronoun_letter = CLOSERS.contains(c) && word.eq_ignore_ascii_case("i");
-        let sentence_start =
-            left.trim_end().is_empty() || left.trim_end().ends_with(['.', '!', '?']);
-        let prev = (!sentence_start)
-            .then(|| last_word(left.trim_end()).to_lowercase())
-            .filter(|p| !p.is_empty() && left.trim_end().ends_with(char::is_alphabetic));
-
+        let sentence_start = starts_sentence(left);
         let mut line = current.clone();
         let mut changed = None;
-        let apostrophe = typed.is_some();
         if options.spelling
             && !word.is_empty()
             && after_space
             && !pronoun_letter
             && !self.keeps(&word.to_lowercase())
-            && let Some(fixed) = typed
+        {
+            let sure = typed
                 .or_else(|| {
                     let fix = self.learned.fix_of(&word.to_lowercase())?;
                     Some(match_case(word, fix))
                 })
-                .or_else(|| {
-                    spell(
-                        &self.speller,
-                        &mut self.context,
-                        &self.learned,
-                        word,
-                        prev.as_deref(),
-                        sentence_start,
-                        (left, ""),
-                    )
-                })
-        {
-            line = format!("{left}{fixed}{c}");
-            changed = Some(word.to_string());
-            if !apostrophe && self.learned.fix_of(&word.to_lowercase()).is_none() {
-                self.fixed_words
-                    .insert(fixed.to_lowercase(), word.to_string());
+                .or_else(|| self.stray_capital(left, word, sentence_start))
+                .or_else(|| self.sure_fix(word, sentence_start));
+            if let Some(fixed) = sure {
+                line = format!("{left}{fixed}{c}");
+                changed = Some(word.to_string());
+            } else if let Some(decision) = self.decide(left, word, word, "", options.care) {
+                line = format!("{}{}{c}", &left[..decision.from], decision.text);
+                changed = Some(decision.typed);
             }
-        }
-        if options.spelling
-            && changed.is_none()
-            && prev.is_some()
-            && let Some((at, phrase)) = self.respace(left, word)
-        {
-            line = format!("{}{phrase}{c}", &left[..at]);
-            changed = Some(word.to_string());
         }
         if options.spelling
             && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
@@ -545,23 +544,143 @@ impl Session {
         (line != self.line).then_some((line, changed))
     }
 
-    fn respace(&mut self, left: &str, word: &str) -> Option<(usize, String)> {
-        let lower = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase());
-        let before = left.strip_suffix(' ')?;
-        let prev = last_word(before);
-        if !lower(word)
-            || !lower(prev)
-            || self.speller.knows(word)
-            || self.lexicon.romanized(word).is_some()
-            || self.keeps(word)
-        {
+    fn stray_capital(&self, left: &str, word: &str, sentence_start: bool) -> Option<String> {
+        let lower = word.to_lowercase();
+        let stray = capitalised(word)
+            && !sentence_start
+            && last_word(left.trim_end()).starts_with(char::is_lowercase)
+            && STRAY_CAPITALS.contains(&lower.as_str());
+        stray.then_some(lower)
+    }
+
+    fn sure_fix(&self, word: &str, sentence_start: bool) -> Option<String> {
+        if sentence_start && capitalised(word) && word.len() > 1 {
+            let fixed = self.speller.sure(&word.to_lowercase())?;
+            return Some(match_case(word, &fixed));
+        }
+        self.speller.sure(word)
+    }
+
+    fn decide(
+        &mut self,
+        left: &str,
+        typed: &str,
+        now: &str,
+        right: &str,
+        care: Care,
+    ) -> Option<Decision> {
+        let plain = |word: &str, left: &str| {
+            let word = if capitalised(word) && starts_sentence(left) {
+                word.to_lowercase()
+            } else {
+                word.to_string()
+            };
+            (!word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase())).then_some(word)
+        };
+        let word = plain(typed, left)?;
+        let head = left.strip_suffix(' ').unwrap_or_default();
+        let prev = last_word(head);
+        let prev_at = head.len() - prev.len();
+        let apart = head[..prev_at]
+            .chars()
+            .last()
+            .is_none_or(|c| c.is_whitespace() || OPENERS.contains(c));
+        let prev_typed = self
+            .fixed_words
+            .get(&prev.to_lowercase())
+            .map_or(prev, String::as_str);
+        let before = plain(prev_typed, &head[..prev_at])
+            .filter(|p| apart && !self.keeps(p))
+            .map(|p| (p, prev.to_lowercase()));
+
+        let foreign =
+            |w: &str| self.lexicon.english(w).is_none() && self.lexicon.romanized(w).is_some();
+        let next = words(right).into_iter().next().unwrap_or_default();
+        if foreign(&next) || foreign(&prev.to_lowercase()) {
             return None;
         }
-        let at = before.len() - prev.len();
-        let context = &mut self.context;
-        let mut rescore = |words: &[&str]| context.as_mut()?.score(&before[..at], words, "").ok();
-        let phrase = self.speller.respace(prev, word, &mut rescore)?;
-        Some((at, phrase))
+        let word_unknown = self.speller.fixable(&word) && (word.len() > 1 || before.is_none());
+        let before_unknown = before
+            .as_ref()
+            .is_some_and(|(typed, _)| self.speller.fixable(typed));
+        if !word_unknown && !before_unknown {
+            return None;
+        }
+
+        let around = before.as_ref().map(|(typed, now)| Before {
+            typed,
+            now: self.speller.knows(now).then_some(now.as_str()),
+        });
+        let phrases = self.speller.phrases(around, &word);
+        let from = if before.is_some() {
+            prev_at
+        } else {
+            left.len()
+        };
+        let options: Vec<Vec<&str>> = phrases
+            .iter()
+            .map(|p| p.words.iter().map(String::as_str).collect())
+            .collect();
+        let Some(context) = &mut self.context else {
+            let prev = before.as_ref().map(|(_, now)| now.as_str());
+            let fixed = self.speller.fix(&word, prev)?;
+            return Some(Decision {
+                from: left.len(),
+                text: match_case(typed, &fixed),
+                typed: typed.to_string(),
+            });
+        };
+        let fit = context.score_phrases(&left[..from], &options, right).ok()?;
+        let slots = 1 + usize::from(before.is_some());
+        let mut ranked: Vec<(f32, &Vec<&str>)> = fit
+            .into_iter()
+            .zip(&phrases)
+            .zip(&options)
+            .map(|((fit, phrase), words)| {
+                let personal: f32 = words
+                    .iter()
+                    .map(|w| (1.0 + self.learned.usage(w) as f32).ln())
+                    .sum();
+                let more_words = words.len() as f32 - slots as f32;
+                let score = fit - TYPO_WEIGHT * phrase.cost
+                    + WORD_BONUS * more_words
+                    + PERSONAL_WEIGHT * personal;
+                (score, words)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (score, words) = ranked.first()?;
+        let (margin, floor) = care.bar();
+        let clear = ranked.get(1).is_none_or(|(next, _)| score - next >= margin);
+        if !clear || *score < floor * slots as f32 {
+            return None;
+        }
+
+        let first = left[from..].chars().chain(now.chars()).next();
+        let text = match_case(
+            &first.map(String::from).unwrap_or_default(),
+            &words.join(" "),
+        );
+        if text == format!("{}{now}", &left[from..]) {
+            return None;
+        }
+        let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
+        if words.len() == slots {
+            for (typed, fixed) in pieces.zip(words) {
+                if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
+                {
+                    self.fixed_words.insert(fixed.to_string(), typed.clone());
+                }
+            }
+        }
+        Some(Decision {
+            from,
+            text,
+            typed: match before {
+                Some((prev, _)) if !word_unknown => prev,
+                _ => typed.to_string(),
+            },
+        })
     }
 
     fn learn_hand_fix(&mut self, old: &str, new: &str) {
@@ -650,21 +769,14 @@ impl Session {
 
     fn second_pass(&mut self, mut line: String, care: Care) -> (String, Vec<String>) {
         let mut changed = Vec::new();
-        let body = line.len() - line.chars().last().map_or(0, char::len_utf8);
-        let start = line[..body]
+        let mut body = line.len() - line.chars().last().map_or(0, char::len_utf8);
+        let mut at = line[..body]
             .rfind(|c| SENTENCE_ENDS.contains(c))
             .map_or(0, |i| i + 1);
-        let mut ends = Vec::new();
-        let mut rest = &line[start..body];
-        while let Some(at) = rest.rfind(|c: char| c.is_alphanumeric() || c == '\'') {
-            let end = at + rest[at..].chars().next().map_or(1, char::len_utf8);
-            ends.push(start + end);
-            rest = &rest[..end - last_word(&rest[..end]).len()];
-        }
-        for end in ends {
-            let word = last_word(&line[..end]).to_string();
-            let at = end - word.len();
-            let left = &line[..at];
+        while let Some((start, end)) = next_word(&line[..body], at) {
+            at = end;
+            let word = line[start..end].to_string();
+            let left = &line[..start];
             let after_space = left
                 .chars()
                 .last()
@@ -672,32 +784,25 @@ impl Session {
             if !after_space || self.keeps(&word.to_lowercase()) {
                 continue;
             }
-            let sentence_start = at == start || left[start..].trim().is_empty();
-            let prev = (!sentence_start)
-                .then(|| last_word(left.trim_end()).to_lowercase())
-                .filter(|p| !p.is_empty());
             let typed = self
                 .fixed_words
                 .get(&word.to_lowercase())
                 .cloned()
                 .unwrap_or_else(|| word.clone());
-            let typo = spell(
-                &self.speller,
-                &mut self.context,
-                &self.learned,
-                &typed,
-                prev.as_deref(),
-                sentence_start,
-                (left, &line[end..]),
-            )
-            .filter(|fixed| *fixed != word);
-            if let Some(fixed) = typo {
-                line.replace_range(at..end, &fixed);
-                changed.push(typed);
-            } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end], care) {
-                line.replace_range(at..at + typed.len(), &meant);
-                changed.push(typed);
-            }
+            let (from, text, typed) = if let Some(d) =
+                self.decide(left, &typed, &word, &line[end..], care)
+            {
+                (d.from, d.text, d.typed)
+            } else if let Some((from, typed, meant)) = self.real_word_fix(&line, &line[..end], care)
+            {
+                (from, meant, typed)
+            } else {
+                continue;
+            };
+            line.replace_range(from..end, &text);
+            at = from + text.len();
+            body = body + at - end;
+            changed.push(typed);
         }
         (line, changed)
     }
@@ -726,40 +831,22 @@ impl Session {
     }
 }
 
-fn spell(
-    speller: &Speller,
-    context: &mut Option<Context>,
-    learned: &Learned,
-    word: &str,
-    prev: Option<&str>,
-    sentence_start: bool,
-    (left, right): (&str, &str),
-) -> Option<String> {
-    let mut rescore = |words: &[&str]| {
-        let mut fit = context.as_mut()?.score(left, words, right).ok()?;
-        for (f, w) in fit.iter_mut().zip(words) {
-            *f += PERSONAL_WEIGHT * (1.0 + learned.usage(w) as f32).ln();
-        }
-        Some(fit)
-    };
+fn capitalised(word: &str) -> bool {
     let mut chars = word.chars();
-    let capitalised = chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase);
-    let lower = word.to_lowercase();
-    let after_lowercase = last_word(left.trim_end()).starts_with(char::is_lowercase);
-    if capitalised && !sentence_start && after_lowercase && STRAY_CAPITALS.contains(&lower.as_str())
-    {
-        return Some(lower);
-    }
-    if !(sentence_start && capitalised && word.len() > 1) {
-        return speller.fix_in(word, prev, Some(&mut rescore), !right.is_empty());
-    }
-    let fixed = speller.fix_in(
-        &word.to_lowercase(),
-        prev,
-        Some(&mut rescore),
-        !right.is_empty(),
-    )?;
-    Some(match_case(word, &fixed))
+    chars.next().is_some_and(char::is_uppercase) && chars.all(char::is_lowercase)
+}
+
+fn starts_sentence(left: &str) -> bool {
+    left.trim_end().is_empty() || left.trim_end().ends_with(['.', '!', '?'])
+}
+
+fn next_word(text: &str, from: usize) -> Option<(usize, usize)> {
+    let part = |c: char| c.is_alphanumeric() || c == '\'';
+    let start = from + text[from..].find(part)?;
+    let end = text[start..]
+        .find(|c| !part(c))
+        .map_or(text.len(), |len| start + len);
+    Some((start, end))
 }
 
 fn last_word(text: &str) -> &str {
