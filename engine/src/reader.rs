@@ -177,8 +177,11 @@ fn edit(sentence: &str, marks: &[Mark], i: usize, mark: &Mark) -> Option<Edit> {
             String::new()
         }
         Tag::Swap => {
-            let next = marks.get(i + 1)?;
+            let next = marks.get(i + 1).filter(|next| next.best == Tag::Keep)?;
             let after = &sentence[next.start..next.end];
+            if !after.starts_with(char::is_alphabetic) {
+                return None;
+            }
             end = next.end;
             format!("{} {}", match_case(word, after), plain(word))
         }
