@@ -44,16 +44,19 @@ pub struct Before<'a> {
 pub struct Phrase {
     pub words: Vec<String>,
     pub cost: f32,
+    pub moved: bool,
 }
 
 type Priced = Vec<(String, f32)>;
 
 impl Speller {
     pub fn phrases(&self, before: Option<Before>, word: &str) -> Vec<Phrase> {
-        let mut best: HashMap<Vec<String>, f32> = HashMap::new();
-        let mut add = |words: Vec<String>, cost: f32| {
-            let known = best.entry(words).or_insert(cost);
-            *known = known.min(cost);
+        let mut best: HashMap<Vec<String>, (f32, bool)> = HashMap::new();
+        let mut add = |words: Vec<String>, cost: f32, moved: bool| {
+            let known = best.entry(words).or_insert((cost, moved));
+            if cost < known.0 {
+                *known = (cost, moved);
+            }
         };
 
         let kept: Vec<(Vec<String>, f32)> = match before {
@@ -77,7 +80,7 @@ impl Speller {
         };
         for (start, cost) in &kept {
             for (w, c) in &here {
-                add([start.as_slice(), &[w.clone()]].concat(), cost + c);
+                add([start.as_slice(), &[w.clone()]].concat(), cost + c, false);
             }
         }
         for at in (1..word.len()).filter(|_| !known) {
@@ -85,20 +88,20 @@ impl Speller {
             for (h, t, cost) in pairs(&self.half(head, 4), &self.half(tail, 4)) {
                 for (start, before) in &kept {
                     let words = [start.as_slice(), &[h.clone(), t.clone()]].concat();
-                    add(words, before + MOVED_SPACE + cost);
+                    add(words, before + MOVED_SPACE + cost, true);
                 }
             }
         }
         if let Some(Before { typed, .. }) = before {
             let joined = format!("{typed}{word}");
             if self.count(&joined).is_some_and(|n| n >= JOINED_COUNT) {
-                add(vec![joined.clone()], MOVED_SPACE);
+                add(vec![joined.clone()], MOVED_SPACE, true);
             }
             if joined.len() >= 5 {
                 for w in edits1(&joined) {
                     if self.common(&w, FIXED_JOINED_COUNT) {
                         let cost = MOVED_SPACE + self.cost(&joined, &w);
-                        add(vec![w], cost);
+                        add(vec![w], cost, true);
                     }
                 }
             }
@@ -109,7 +112,7 @@ impl Speller {
                 }
                 let (head, tail) = joined.split_at(at);
                 for (h, t, cost) in pairs(&self.half(head, 2), &self.half(tail, 3)) {
-                    add(vec![h, t], MOVED_SPACE * far as f32 + cost);
+                    add(vec![h, t], MOVED_SPACE * far as f32 + cost, true);
                 }
             }
         }
@@ -117,10 +120,10 @@ impl Speller {
         let mut ranked: Vec<(f32, Phrase)> = best
             .into_iter()
             .filter(|(words, _)| !words.iter().any(|w| RUDE.contains(&w.as_str())))
-            .map(|(words, cost)| {
+            .map(|(words, (cost, moved))| {
                 let count: f32 = words.iter().map(|w| self.log_count(w)).sum();
                 let prior = PRIOR_COST * cost - PRIOR_COUNT * count / words.len() as f32;
-                (prior, Phrase { words, cost })
+                (prior, Phrase { words, cost, moved })
             })
             .collect();
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.words.cmp(&b.1.words)));
