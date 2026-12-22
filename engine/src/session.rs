@@ -513,6 +513,10 @@ impl Session {
                 .or_else(|| self.stray_capital(left, word, sentence_start))
                 .or_else(|| self.sure_fix(word, sentence_start));
             if let Some(fixed) = sure {
+                if self.speller.fixable(word) {
+                    self.fixed_words
+                        .insert(fixed.to_lowercase(), word.to_string());
+                }
                 line = format!("{left}{fixed}{c}");
                 changed = Some(word.to_string());
             } else if let Some(decision) = self.decide(left, word, word, "", options.care) {
@@ -721,7 +725,7 @@ impl Session {
         let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
         let (alternatives, needed) = if !confusable.is_empty() {
             (confusable, CONFUSABLE_GAIN)
-        } else if plain && self.speller.knows(&lower) {
+        } else if plain && self.lexicon.english(&lower).is_some() {
             (self.speller.slips_of(word), REAL_WORD_GAIN)
         } else {
             return None;
