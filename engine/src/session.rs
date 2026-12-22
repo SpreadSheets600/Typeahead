@@ -16,6 +16,8 @@ const MIN_PREFIX: usize = 2;
 
 const REAL_WORD_GAIN: f32 = 8.0;
 
+const ENTER_WORDS: usize = 3;
+
 const CONFUSABLE_GAIN: f32 = 5.0;
 
 const HAND_FIX_RATIO: u64 = 1000;
@@ -305,6 +307,24 @@ impl Session {
         self.erased = None;
         self.proposed = Some((target, words));
         Some(fix)
+    }
+
+    pub fn finish(&mut self, options: Options) -> Option<Fix> {
+        if words(&self.line).len() < ENTER_WORDS {
+            return None;
+        }
+        let typed = self.line.clone();
+        let unfinished = !self.typed_word().is_empty();
+        if unfinished && self.push(' ', options).is_some() {
+            self.commit();
+        }
+        if self.settle(options).is_some() {
+            self.commit();
+        }
+        if unfinished {
+            self.line.pop();
+        }
+        (self.line != typed).then(|| diff(&typed, &self.line))
     }
 
     pub fn commit(&mut self) {
@@ -1019,6 +1039,30 @@ mod tests {
         typed(&mut session, "a small neurtal network can hel");
         assert_eq!(pause(&mut session), "a small neural network can hel");
         assert_eq!(session.settle(ALL), None);
+    }
+
+    #[test]
+    fn checks_the_last_word_and_the_sentence_on_enter() {
+        for (line, wanted) in [
+            ("he have a crazy idae", "he has a crazy idea"),
+            ("we should go home", "we should go home"),
+        ] {
+            let mut session = Session::new(Learned::default());
+            let mut screen: Vec<char> = typed(&mut session, line).chars().collect();
+            if let Some(fix) = session.finish(ALL) {
+                screen.truncate(screen.len() - fix.erase);
+                screen.extend(fix.text.chars());
+            }
+            assert_eq!(screen.into_iter().collect::<String>(), session.line);
+            assert_eq!(session.line, wanted);
+        }
+    }
+
+    #[test]
+    fn leaves_a_search_box_alone_on_enter() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "githb");
+        assert_eq!(session.finish(ALL), None);
     }
 
     #[test]

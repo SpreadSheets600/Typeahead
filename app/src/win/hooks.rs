@@ -1,9 +1,11 @@
 use std::sync::{
     OnceLock,
     atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering},
-    mpsc::Sender,
+    mpsc::{Sender, SyncSender, sync_channel},
 };
+use std::time::Duration;
 
+use engine::Fix;
 use windows::Win32::{
     Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
@@ -23,10 +25,12 @@ use windows::Win32::{
     },
 };
 
+use super::keys::replace_text;
+
 pub enum Event {
     Char(char),
     Backspace,
-    Enter,
+    Enter(Option<SyncSender<Option<Fix>>>),
 
     Reset,
 
@@ -39,6 +43,8 @@ pub enum Event {
     Pause,
     Quit,
 }
+
+const ENTER_WAIT: Duration = Duration::from_millis(200);
 
 static TX: OnceLock<Sender<Event>> = OnceLock::new();
 
@@ -55,6 +61,15 @@ pub(super) fn send(event: Event) {
         SENT.fetch_add(1, Ordering::SeqCst);
         let _ = tx.send(event);
     }
+}
+
+fn checked_enter() -> bool {
+    let (reply, answer) = sync_channel(1);
+    send(Event::Enter(Some(reply)));
+    let Ok(Some(fix)) = answer.recv_timeout(ENTER_WAIT) else {
+        return false;
+    };
+    replace_text(fix.erase, &fix.text, true)
 }
 
 fn is_down(vk: VIRTUAL_KEY) -> bool {
@@ -140,7 +155,10 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     if vk == VK_BACK {
         send(Event::Backspace);
     } else if vk == VK_RETURN {
-        send(Event::Enter);
+        if !ctrl && !alt {
+            return checked_enter();
+        }
+        send(Event::Enter(None));
     } else if ctrl != alt || is_down(VK_LWIN) || is_down(VK_RWIN) {
         send(Event::Reset);
     } else {

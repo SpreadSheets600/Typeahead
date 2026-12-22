@@ -1,5 +1,6 @@
 mod anchor;
 mod hooks;
+mod keys;
 mod overlay;
 mod uia;
 mod worker;
