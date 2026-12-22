@@ -108,7 +108,7 @@ impl Speller {
     }
 
     pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
-        self.fix_in(word, prev, None)
+        self.fix_in(word, prev, None, false)
     }
 
     pub fn fix_in(
@@ -116,13 +116,14 @@ impl Speller {
         word: &str,
         prev: Option<&str>,
         rescore: Option<Rescore>,
+        whole_sentence: bool,
     ) -> Option<String> {
         if let Some(meant) = slip(word) {
             return Some(meant);
         }
         if let Some(rest) = shift_slip(word) {
             return self
-                .fix_in(&rest, prev, rescore)
+                .fix_in(&rest, prev, rescore, whole_sentence)
                 .or_else(|| self.knows(&rest).then_some(rest));
         }
         if !word.bytes().all(|b| b.is_ascii_lowercase()) || COMMANDS.contains(&word) {
@@ -135,7 +136,7 @@ impl Speller {
             return None;
         }
         self.squeeze(word, 3)
-            .or_else(|| self.nearest(word, prev, rescore))
+            .or_else(|| self.nearest(word, prev, rescore, whole_sentence))
             .or_else(|| (word.len() <= 4).then(|| self.squeeze(word, 2)).flatten())
             .or_else(|| self.split(word))
     }
@@ -233,7 +234,13 @@ impl Speller {
         })
     }
 
-    fn nearest(&self, word: &str, prev: Option<&str>, rescore: Option<Rescore>) -> Option<String> {
+    fn nearest(
+        &self,
+        word: &str,
+        prev: Option<&str>,
+        rescore: Option<Rescore>,
+        whole_sentence: bool,
+    ) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
             score: self.lexicon.probability(&c, count, prev).ln() as f32
@@ -252,7 +259,8 @@ impl Speller {
         };
         let mut english = within(1);
         let one_edit_found = !english.is_empty();
-        if rescore.is_some() && typed.len() >= 4 || !one_edit_found && typed.len() >= MIN_TWO_EDITS
+        if whole_sentence && rescore.is_some() && typed.len() >= 4
+            || !one_edit_found && typed.len() >= MIN_TWO_EDITS
         {
             english.extend(within(2));
         }
@@ -348,7 +356,7 @@ impl Speller {
                 let head_count = common(head)?;
                 let tail = match common(tail) {
                     Some(_) => tail.to_string(),
-                    None if tail.len() >= 5 => self.nearest(tail, Some(head), None)?,
+                    None if tail.len() >= 5 => self.nearest(tail, Some(head), None, false)?,
                     None => return None,
                 };
                 let tail_count = common(&tail)?;

@@ -707,9 +707,14 @@ fn spell(
         return Some(lower);
     }
     if !(sentence_start && capitalised && word.len() > 1) {
-        return speller.fix_in(word, prev, Some(&mut rescore));
+        return speller.fix_in(word, prev, Some(&mut rescore), !right.is_empty());
     }
-    let fixed = speller.fix_in(&word.to_lowercase(), prev, Some(&mut rescore))?;
+    let fixed = speller.fix_in(
+        &word.to_lowercase(),
+        prev,
+        Some(&mut rescore),
+        !right.is_empty(),
+    )?;
     Some(match_case(word, &fixed))
 }
 
