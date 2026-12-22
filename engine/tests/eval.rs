@@ -1,0 +1,232 @@
+use engine::{Grammar, Learned, Options, Session};
+
+const CLEAN: &str = include_str!("../eval/clean.txt");
+const MINE: &str = include_str!("../eval/mine.txt");
+const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+const SPELLING: Options = Options {
+    spelling: true,
+    grammar: false,
+    learn: false,
+    care: engine::Care::Balanced,
+};
+
+fn type_line(session: &mut Session, text: &str) -> Vec<String> {
+    session.reset();
+    let mut screen: Vec<char> = Vec::new();
+    for c in text.chars().chain([' ']) {
+        screen.push(c);
+        if let Some(fix) = session.push(c, SPELLING) {
+            screen.truncate(screen.len() - fix.erase);
+            screen.extend(fix.text.chars());
+            session.commit();
+        }
+    }
+    let screen: String = screen.into_iter().collect();
+    screen.split_whitespace().map(str::to_string).collect()
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % below as u64) as usize
+    }
+}
+
+fn neighbour(c: char, rng: &mut Rng) -> char {
+    let Some((r, col)) = KEYS
+        .iter()
+        .enumerate()
+        .find_map(|(r, row)| Some((r, row.find(c)?)))
+    else {
+        return c;
+    };
+    let mut near = Vec::new();
+    for (rr, row) in KEYS
+        .iter()
+        .enumerate()
+        .filter(|(rr, _)| rr.abs_diff(r) <= 1)
+    {
+        near.extend(
+            row.chars()
+                .enumerate()
+                .filter(|(cc, k)| cc.abs_diff(col) <= 1 && *k != c && (rr, *cc) != (r, col))
+                .map(|(_, k)| k),
+        );
+    }
+    near[rng.next(near.len())]
+}
+
+fn typo(word: &str, rng: &mut Rng) -> String {
+    let mut chars: Vec<char> = word.chars().collect();
+    let at = if rng.next(8) == 0 {
+        0
+    } else {
+        1 + rng.next(chars.len() - 1)
+    };
+    match rng.next(5) {
+        0 if at + 1 < chars.len() => chars.swap(at, at + 1),
+        1 => chars[at] = neighbour(chars[at], rng),
+        2 => {
+            chars.remove(at);
+        }
+        3 => chars.insert(at, chars[at]),
+        _ => {
+            let extra = neighbour(chars[at], rng);
+            chars.insert(at, extra);
+        }
+    }
+    chars.into_iter().collect()
+}
+
+fn lines() -> Vec<String> {
+    let text = std::env::var("TYPEAHEAD_EVAL_TEXT")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_else(|| CLEAN.to_string());
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn eval_report() {
+    let mut session = Session::new(Learned::default());
+    let lines = lines();
+
+    let (mut words, mut false_fixes) = (0, Vec::new());
+    for line in &lines {
+        let clean: Vec<&str> = line.split_whitespace().collect();
+        words += clean.len();
+        let out = type_line(&mut session, line);
+        for (want, got) in clean.iter().zip(&out) {
+            if want != got {
+                false_fixes.push((want.to_string(), got.clone()));
+            }
+        }
+    }
+
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let (mut typos, mut repaired, mut wrong, mut missed) = (0, 0, Vec::new(), Vec::new());
+    for line in &lines {
+        let clean: Vec<&str> = line.split_whitespace().collect();
+        let mut broken: Vec<String> = clean.iter().map(|w| w.to_string()).collect();
+        let mut spots = Vec::new();
+        for (i, w) in clean.iter().enumerate() {
+            if w.len() >= 4 && w.chars().all(|c| c.is_ascii_lowercase()) && rng.next(4) == 0 {
+                broken[i] = typo(w, &mut rng);
+                spots.push(i);
+            }
+        }
+        let out = type_line(&mut session, &broken.join(" "));
+        for i in spots {
+            typos += 1;
+            let got = out.get(i).map_or("", String::as_str);
+            if got == clean[i] {
+                repaired += 1;
+            } else if got == broken[i] {
+                missed.push((broken[i].clone(), clean[i]));
+            } else {
+                wrong.push((broken[i].clone(), got.to_string(), clean[i]));
+            }
+        }
+    }
+
+    println!("clean words: {words}, changed: {}", false_fixes.len());
+    for (from, to) in &false_fixes {
+        println!("  changed {from:?} -> {to:?}");
+    }
+    let pct = |n: usize| n as f64 * 100.0 / typos as f64;
+    println!(
+        "typos: {typos}, repaired: {repaired} ({:.0}%), made worse: {} ({:.0}%)",
+        pct(repaired),
+        wrong.len(),
+        pct(wrong.len())
+    );
+    for (typed, want) in &missed {
+        println!("  left {typed:?}, wanted {want:?}");
+    }
+    for (typed, got, want) in &wrong {
+        println!("  {typed:?} became {got:?}, wanted {want:?}");
+    }
+
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut hard, mut hard_repaired, mut hard_wrong) = (0, 0, 0);
+    for line in &lines {
+        let clean: Vec<&str> = line.split_whitespace().collect();
+        let mut broken: Vec<String> = clean.iter().map(|w| w.to_string()).collect();
+        let mut spots = Vec::new();
+        for (i, w) in clean.iter().enumerate() {
+            if w.len() >= 7 && w.chars().all(|c| c.is_ascii_lowercase()) && rng.next(2) == 0 {
+                broken[i] = typo(&typo(w, &mut rng), &mut rng);
+                spots.push(i);
+            }
+        }
+        let out = type_line(&mut session, &broken.join(" "));
+        for i in spots {
+            hard += 1;
+            let got = out.get(i).map_or("", String::as_str);
+            if got == clean[i] {
+                hard_repaired += 1;
+            } else if got != broken[i] {
+                hard_wrong += 1;
+                println!(
+                    "  hard {:?} became {got:?}, wanted {:?}",
+                    broken[i], clean[i]
+                );
+            }
+        }
+    }
+    let of_hard = |n: usize| n as f64 * 100.0 / hard.max(1) as f64;
+    println!(
+        "hard typos (two slips in a long word): {hard}, repaired: {hard_repaired} ({:.0}%), made worse: {hard_wrong} ({:.0}%)",
+        of_hard(hard_repaired),
+        of_hard(hard_wrong)
+    );
+
+    assert!(false_fixes.is_empty(), "correct words were changed");
+    assert!(pct(wrong.len()) <= 3.0, "too many typos made worse");
+    assert!(pct(repaired) >= 70.0, "too few typos repaired");
+}
+
+#[test]
+fn grammar_leaves_clean_text_alone() {
+    let mut grammar = Grammar::default();
+    let mut flagged = 0;
+    for line in lines() {
+        for fix in grammar.check(&line) {
+            flagged += 1;
+            println!(
+                "  flagged {:?} -> {:?} in {line:?}: {}",
+                &line[fix.start..fix.end],
+                fix.replacement,
+                fix.message
+            );
+        }
+    }
+    println!("grammar: {flagged} flags on clean text");
+    assert_eq!(flagged, 0, "correct sentences were flagged");
+}
+
+#[test]
+fn my_typos_report() {
+    let mut session = Session::new(Learned::default());
+    let (mut right, mut total) = (0, 0);
+    for line in MINE.lines().filter(|l| !l.is_empty()) {
+        let Some((typed, wanted)) = line.split_once('\t') else {
+            continue;
+        };
+        total += 1;
+        let got = type_line(&mut session, typed).join(" ");
+        if got == wanted {
+            right += 1;
+        } else {
+            println!("  {typed:?} became {got:?}, wanted {wanted:?}");
+        }
+    }
+    println!("my typos: {right} of {total} lines right");
+}

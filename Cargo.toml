@@ -1,3 +1,7 @@
 [workspace]
-members = ["engine", "cli", "desktop", "ghost"]
+members = ["engine", "app"]
 resolver = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1

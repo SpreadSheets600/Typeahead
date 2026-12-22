@@ -1,27 +1,36 @@
-use engine::{Speller, Store, charlm::CharLm};
+use std::{hint::black_box, thread, time::Duration};
 
-fn rss_mb() -> f64 {
-    let status = std::fs::read_to_string("/proc/self/status").expect("Linux only");
-    let kb: f64 = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))
-        .and_then(|v| v.trim().trim_end_matches(" kB").parse().ok())
-        .expect("VmRSS");
-    kb / 1024.0
-}
+use engine::{Grammar, Learned, Lexicon, Options, Session, Speller};
 
 fn main() {
-    let start = rss_mb();
-    println!("process start      {start:6.1} MB");
-    let lm = CharLm::bundled();
-    let after_lm = rss_mb();
-    println!("+ char model       {:6.1} MB", after_lm - start);
-    let store = Store::open(&Store::default_path().unwrap()).unwrap();
-    let model = store.load().unwrap();
-    let after_model = rss_mb();
-    println!("+ n-gram model     {:6.1} MB", after_model - after_lm);
-    let speller = Speller::new(model.vocab());
-    println!("+ speller          {:6.1} MB", rss_mb() - after_model);
-    println!("total              {:6.1} MB", rss_mb());
-    std::hint::black_box((&lm, &model, &speller));
+    match std::env::args().nth(1).as_deref() {
+        Some("lexicon") => {
+            let speller = Speller::new(Lexicon::bundled());
+            black_box(speller.fix("teh", None));
+        }
+        Some("context") => {
+            let mut context = engine::Context::bundled().expect("the bundled model loads");
+            black_box(context.score("do you have any", &["idea", "die"], "").ok());
+        }
+        Some("grammar") => {
+            let mut grammar = Grammar::default();
+            black_box(grammar.check("I ate a apple and the the dog."));
+        }
+        _ => {
+            let mut session = Session::new(Learned::default());
+            let options = Options {
+                spelling: true,
+                grammar: true,
+                learn: false,
+                care: engine::Care::Balanced,
+            };
+            for c in "Apprently I ate a apple and teh dog ran. ".chars() {
+                if session.push(c, options).is_some() {
+                    session.commit();
+                }
+            }
+            black_box(session.suggestions(3));
+        }
+    }
+    thread::sleep(Duration::from_secs(4));
 }
