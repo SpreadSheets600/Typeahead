@@ -818,12 +818,7 @@ impl Session {
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        if word.is_empty()
-            || word.contains('\'')
-            || !after_space
-            || self.keeps(&lower)
-            || do_be(&lower, &line[at + word.len()..])
-        {
+        if word.is_empty() || word.contains('\'') || !after_space || self.keeps(&lower) {
             return None;
         }
         let confusable: Vec<String> = CONFUSABLE
@@ -991,10 +986,7 @@ impl Session {
                 let name = old != "I"
                     && old.starts_with(char::is_uppercase)
                     && !sentence[..edit.start].trim().is_empty();
-                edit.sure >= care.grammar_bar()
-                    && !name
-                    && !self.keeps(&old.to_lowercase())
-                    && !do_be(old, &sentence[edit.end..])
+                edit.sure >= care.grammar_bar() && !name && !self.keeps(&old.to_lowercase())
             })
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect()
@@ -1005,10 +997,6 @@ fn slang(word: &str) -> bool {
     include_str!("../assets/slang.txt")
         .lines()
         .any(|line| line.split('\t').next() == Some(word))
-}
-
-fn do_be(word: &str, right: &str) -> bool {
-    word == "do" && right.starts_with(" be ")
 }
 
 fn sentence_start(text: &str) -> usize {
@@ -1233,11 +1221,7 @@ mod tests {
 
     #[test]
     fn leaves_slang_alone() {
-        for line in [
-            "gg well played ",
-            "ima head out now ",
-            "it do be like that ",
-        ] {
+        for line in ["gg well played ", "ima head out now "] {
             let mut session = Session::new(Learned::default());
             typed(&mut session, line);
             assert_eq!(pause(&mut session), line);
