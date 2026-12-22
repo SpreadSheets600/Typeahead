@@ -16,6 +16,9 @@ const PRIOR_COUNT: f32 = 0.4;
 
 const HALF_COUNT: u64 = 2_000_000;
 
+const LONG_HALF: usize = 6;
+const LONG_HALF_COUNT: u64 = 200_000;
+
 const FIXED_HALF_COUNT: u64 = 20_000_000;
 
 const JOINED_COUNT: u64 = 100_000;
@@ -145,7 +148,12 @@ impl Speller {
 
     fn half(&self, word: &str, fix_from: usize) -> Priced {
         let mut found = Vec::new();
-        if self.common(word, HALF_COUNT) {
+        let least = if word.len() >= LONG_HALF {
+            LONG_HALF_COUNT
+        } else {
+            HALF_COUNT
+        };
+        if self.common(word, least) {
             found.push((word.to_string(), 0.0));
         }
         if word.len() >= fix_from {
