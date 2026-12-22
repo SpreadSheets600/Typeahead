@@ -511,7 +511,12 @@ impl Session {
                     Some(match_case(word, fix))
                 })
                 .or_else(|| self.stray_capital(left, word, sentence_start))
-                .or_else(|| self.sure_fix(word, sentence_start));
+                .or_else(|| {
+                    let half = word.len() <= 2 && self.after_a_typo(left);
+                    (!half)
+                        .then(|| self.sure_fix(word, sentence_start))
+                        .flatten()
+                });
             if let Some(fixed) = sure {
                 if self.speller.fixable(word) {
                     self.fixed_words
@@ -557,6 +562,12 @@ impl Session {
         stray.then_some(lower)
     }
 
+    fn after_a_typo(&self, left: &str) -> bool {
+        let prev = last_word(left.trim_end()).to_lowercase();
+        let typed = self.fixed_words.get(&prev).unwrap_or(&prev);
+        self.speller.fixable(typed)
+    }
+
     fn sure_fix(&self, word: &str, sentence_start: bool) -> Option<String> {
         if sentence_start && capitalised(word) && word.len() > 1 {
             let fixed = self.speller.sure(&word.to_lowercase())?;
@@ -574,7 +585,7 @@ impl Session {
         care: Care,
     ) -> Option<Decision> {
         let plain = |word: &str, left: &str| {
-            let word = if capitalised(word) && starts_sentence(left) {
+            let word = if word == "I" || capitalised(word) && starts_sentence(left) {
                 word.to_lowercase()
             } else {
                 word.to_string()
@@ -636,7 +647,7 @@ impl Session {
         };
         let fit = context.score_phrases(&left[..from], &options, right).ok()?;
         let slots = 1 + usize::from(before.is_some());
-        let mut ranked: Vec<(f32, &Vec<&str>)> = fit
+        let mut ranked: Vec<(f32, &Vec<&str>, bool)> = fit
             .into_iter()
             .zip(&phrases)
             .zip(&options)
@@ -649,26 +660,33 @@ impl Session {
                 let score = fit - TYPO_WEIGHT * phrase.cost
                     + WORD_BONUS * more_words
                     + PERSONAL_WEIGHT * personal;
-                (score, words)
+                (score, words, phrase.moved)
             })
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (score, words) = ranked.first()?;
+        let (score, words, moved) = ranked.first()?;
         let (margin, floor) = care.bar();
-        let clear = ranked.get(1).is_none_or(|(next, _)| score - next >= margin);
+        let clear = ranked
+            .get(1)
+            .is_none_or(|(next, ..)| score - next >= margin);
         if !clear || *score < floor * slots as f32 {
             return None;
         }
 
         let first = left[from..].chars().chain(now.chars()).next();
+        let capital = first.filter(|c| *c != 'I' || starts_sentence(&left[..from]));
+        let spoken: Vec<&str> = words
+            .iter()
+            .map(|w| if *w == "i" { "I" } else { w })
+            .collect();
         let text = match_case(
-            &first.map(String::from).unwrap_or_default(),
-            &words.join(" "),
+            &capital.map(String::from).unwrap_or_default(),
+            &spoken.join(" "),
         );
         if text == format!("{}{now}", &left[from..]) {
             return None;
         }
-        if words.len() == slots {
+        if words.len() == slots && !moved {
             let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
             for (typed, fixed) in pieces.zip(words.iter()) {
                 if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
@@ -962,6 +980,28 @@ mod tests {
             session.commit();
         }
         session.line.clone()
+    }
+
+    #[test]
+    fn puts_a_slipped_space_back_and_keeps_it_there() {
+        for (slipped, wanted) in [
+            (
+                "are there any food sources fort hese vitamins ",
+                "are there any food sources for these vitamins ",
+            ),
+            (
+                "i am looking forn ew sunglasses ",
+                "I am looking for new sunglasses ",
+            ),
+            (
+                "what i sthe largest mountain in the world ",
+                "what is the largest mountain in the world ",
+            ),
+        ] {
+            let mut session = Session::new(Learned::default());
+            typed(&mut session, slipped);
+            assert_eq!(pause(&mut session), wanted);
+        }
     }
 
     #[test]
