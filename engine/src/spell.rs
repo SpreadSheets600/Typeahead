@@ -324,6 +324,13 @@ impl Speller {
                 .filter(|(h, _)| self.common(h).is_some());
             phrases.extend(heads.map(|(h, edits)| (format!("{h} {tail}"), edits)));
         }
+        let kept = format!("{prev} ");
+        phrases.extend(
+            edits1(word)
+                .into_iter()
+                .filter(|w| self.lexicon.english(w).is_some())
+                .map(|w| (format!("{kept}{w}"), 1.0)),
+        );
         phrases.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         phrases.dedup_by(|a, b| a.0 == b.0);
         let words: Vec<&str> = phrases.iter().map(|(p, _)| p.as_str()).collect();
@@ -335,10 +342,10 @@ impl Speller {
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (best, phrase) = *ranked.first()?;
-        ranked
+        let clear = ranked
             .get(1)
-            .is_none_or(|next| best - next.0 >= CLEAR_WINNER.ln())
-            .then(|| phrase.to_string())
+            .is_none_or(|next| best - next.0 >= CLEAR_WINNER.ln());
+        (clear && !phrase.starts_with(&kept)).then(|| phrase.to_string())
     }
 
     fn common(&self, w: &str) -> Option<u64> {
