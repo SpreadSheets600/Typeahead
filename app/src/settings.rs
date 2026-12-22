@@ -32,6 +32,7 @@ pub struct Settings {
     pub enabled: bool,
     pub spelling: bool,
     pub grammar: bool,
+    pub check_on_enter: bool,
     pub learn: bool,
     pub show_strip: bool,
     pub suggestions: usize,
@@ -50,6 +51,7 @@ impl Default for Settings {
             enabled: true,
             spelling: true,
             grammar: true,
+            check_on_enter: true,
             learn: true,
             show_strip: true,
             suggestions: 3,
@@ -104,6 +106,7 @@ impl Settings {
                 "enabled" => s.enabled = flag(&value),
                 "spelling" => s.spelling = flag(&value),
                 "grammar" => s.grammar = flag(&value),
+                "check_on_enter" => s.check_on_enter = flag(&value),
                 "learn" => s.learn = flag(&value),
                 "show_suggestions" => s.show_strip = flag(&value),
                 "suggestions" => s.suggestions = value.parse().unwrap_or(3usize).clamp(1, 5),
@@ -159,6 +162,8 @@ impl Settings {
              enabled = {}\n\
              spelling = {}\n\
              grammar = {}\n\
+             # Check the last sentence when you press Enter, before the message goes.\n\
+             check_on_enter = {}\n\
              # careful (only typos), balanced or eager (also real words that fit less clearly).\n\
              care = {care}\n\
              # Learn your words and phrases from finished lines.\n\
@@ -178,6 +183,7 @@ impl Settings {
             self.enabled,
             self.spelling,
             self.grammar,
+            self.check_on_enter,
             self.learn,
             self.show_strip,
             self.suggestions,
@@ -228,6 +234,7 @@ mod tests {
     fn reads_back_what_it_writes() {
         let settings = Settings {
             grammar: false,
+            check_on_enter: false,
             suggestions: 5,
             strip_place: StripPlace::Bottom,
             excluded_apps: vec!["code.exe".into(), "notepad.exe".into()],

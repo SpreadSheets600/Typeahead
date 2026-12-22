@@ -450,6 +450,19 @@ impl SettingsApp {
                 cx,
             ),
         );
+        self.lock(!self.settings.spelling && !self.settings.grammar);
+        let on_enter = row(
+            theme,
+            "Check when I press Enter",
+            "Fixes the last sentence before the message goes. Lines of one or two words, like a search, are left alone.",
+            self.switch(
+                theme,
+                "check-on-enter",
+                self.settings.check_on_enter,
+                |e| e.settings.check_on_enter = !e.settings.check_on_enter,
+                cx,
+            ),
+        );
         let note = div()
             .pt_4()
             .text_size(px(12.0))
@@ -461,6 +474,7 @@ impl SettingsApp {
             .child(spelling)
             .child(careful)
             .child(grammar)
+            .child(on_enter)
             .child(note)
     }
 

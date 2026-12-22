@@ -1,12 +1,11 @@
 use std::{
-    mem::size_of,
     path::Path,
     sync::atomic::Ordering,
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
-use engine::{Learned, Options, Session};
+use engine::{Fix, Learned, Options, Session};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND},
@@ -15,10 +14,6 @@ use windows::{
             QueryFullProcessImageNameW,
         },
         UI::{
-            Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-                SendInput, VIRTUAL_KEY, VK_BACK,
-            },
             Shell::{
                 QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
                 SHQueryUserNotificationState,
@@ -32,6 +27,7 @@ use windows::{
 use super::{
     anchor,
     hooks::{Event, SENT, SHOWN},
+    keys::replace_text,
     overlay::{self, Strip},
     uia::Uia,
 };
@@ -77,41 +73,11 @@ fn process_name(window: HWND) -> Option<String> {
     }
 }
 
-fn key(
-    vk: VIRTUAL_KEY,
-    scan: u16,
-    flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS,
-) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan,
-                dwFlags: flags,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-fn replace_text(erase: usize, text: &str) {
-    let mut inputs = Vec::new();
-    for _ in 0..erase {
-        inputs.push(key(VK_BACK, 0, Default::default()));
-        inputs.push(key(VK_BACK, 0, KEYEVENTF_KEYUP));
-    }
-    for unit in text.encode_utf16() {
-        inputs.push(key(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE));
-        inputs.push(key(
-            VIRTUAL_KEY(0),
-            unit,
-            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-        ));
-    }
-    unsafe {
-        SendInput(&inputs, size_of::<INPUT>() as i32);
+fn apply(session: &mut Session, fix: &Fix) {
+    if replace_text(fix.erase, &fix.text, false) {
+        session.commit();
+    } else {
+        session.reset();
     }
 }
 
@@ -217,20 +183,24 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                         if typed_since(handled) {
                             session.drop_fix();
                         } else {
-                            replace_text(fix.erase, &fix.text);
-                            session.commit();
+                            apply(&mut session, &fix);
                         }
                     }
                 }
             }
             Event::Backspace => {
                 if let Some(undo) = session.backspace() {
-                    replace_text(undo.erase, &undo.text);
+                    apply(&mut session, &undo);
                 }
             }
-            Event::Enter => {
+            Event::Enter(reply) => {
                 let learn = learn_ok && !suppressed && !idle && settings.learns();
-                session.enter(learn);
+                let check = settings.check_on_enter && !suppressed && !idle;
+                let sent = reply.is_none_or(|reply| {
+                    let fix = check.then(|| session.finish(options)).flatten();
+                    reply.send(fix).is_ok()
+                });
+                session.enter(learn && sent);
                 unsaved += u32::from(learn);
                 if unsaved >= SAVE_EVERY {
                     save(&session);
@@ -244,12 +214,12 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             }
             Event::Pick(index) => {
                 if let Some(fix) = session.accept(index, settings.suggestions) {
-                    replace_text(fix.erase, &fix.text);
+                    apply(&mut session, &fix);
                 }
             }
             Event::UndoFix => {
                 if let Some(fix) = session.undo_fix() {
-                    replace_text(fix.erase, &fix.text);
+                    apply(&mut session, &fix);
                 }
             }
             Event::ToggleStrip => {
@@ -266,8 +236,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                     if typed_since(handled) {
                         session.drop_fix();
                     } else {
-                        replace_text(fix.erase, &fix.text);
-                        session.commit();
+                        apply(&mut session, &fix);
                     }
                 }
             }
