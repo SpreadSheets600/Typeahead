@@ -2,7 +2,7 @@ use std::{
     mem::size_of,
     path::Path,
     sync::atomic::Ordering,
-    sync::mpsc::Receiver,
+    sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 
@@ -38,6 +38,8 @@ use super::{
 use crate::settings::Settings;
 
 const SAVE_EVERY: u32 = 10;
+
+const PAUSE: Duration = Duration::from_millis(700);
 
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
@@ -156,11 +158,23 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let mut handled = 0;
     let typed_since = |handled: usize| SENT.load(Ordering::SeqCst) != handled;
 
-    for event in events {
+    let mut unsettled = false;
+
+    loop {
+        let event = if unsettled {
+            events.recv_timeout(PAUSE).or_else(|e| match e {
+                RecvTimeoutError::Timeout => Ok(Event::Pause),
+                RecvTimeoutError::Disconnected => Err(e),
+            })
+        } else {
+            events.recv().map_err(RecvTimeoutError::from)
+        };
+        let Ok(event) = event else { break };
         if matches!(event, Event::Quit) {
             break;
         }
-        handled += 1;
+        unsettled = matches!(event, Event::Char(_));
+        handled += usize::from(!matches!(event, Event::Pause));
         let now = unsafe { GetForegroundWindow() };
         let reloaded = settings_checked.elapsed() >= SETTINGS_POLL;
         if reloaded {
@@ -242,6 +256,19 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                 settings.show_strip = !settings.show_strip;
                 if let Err(e) = settings.save() {
                     eprintln!("could not save settings: {e}");
+                }
+            }
+            Event::Pause => {
+                if !suppressed
+                    && !idle
+                    && let Some(fix) = session.settle(options)
+                {
+                    if typed_since(handled) {
+                        session.drop_fix();
+                    } else {
+                        replace_text(fix.erase, &fix.text);
+                        session.commit();
+                    }
                 }
             }
             Event::Quit => {}

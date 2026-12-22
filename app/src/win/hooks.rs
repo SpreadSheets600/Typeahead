@@ -35,6 +35,8 @@ pub enum Event {
     UndoFix,
 
     ToggleStrip,
+
+    Pause,
     Quit,
 }
 

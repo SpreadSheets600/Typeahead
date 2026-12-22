@@ -23,6 +23,11 @@ fn type_line(session: &mut Session, text: &str) -> Vec<String> {
             session.commit();
         }
     }
+    if let Some(fix) = session.settle(SPELLING) {
+        screen.truncate(screen.len() - fix.erase);
+        screen.extend(fix.text.chars());
+        session.commit();
+    }
     let screen: String = screen.into_iter().collect();
     screen.split_whitespace().map(str::to_string).collect()
 }
