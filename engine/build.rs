@@ -52,6 +52,7 @@ fn main() {
         .into_iter()
         .chain(counts("slang.txt"))
         .chain(counts("english_82k.txt"))
+        .chain(counts("english_extra.txt"))
     {
         english.entry(word).or_insert(count.round().max(1.0) as u64);
     }
