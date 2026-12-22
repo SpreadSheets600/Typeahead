@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::lexicon::Lexicon;
 
 const SLIPS: &str = include_str!("../assets/slips.txt");
@@ -81,6 +83,7 @@ const KEY_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 pub struct Speller {
     lexicon: Lexicon,
+    pub habits: HashMap<String, f32>,
 }
 
 const MIN_SPLIT_COUNT: u64 = 5_000_000;
@@ -100,7 +103,10 @@ struct Candidate {
 
 impl Speller {
     pub fn new(lexicon: Lexicon) -> Self {
-        Self { lexicon }
+        Self {
+            lexicon,
+            habits: HashMap::new(),
+        }
     }
 
     pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
