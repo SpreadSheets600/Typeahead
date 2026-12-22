@@ -49,16 +49,30 @@ SETS = [s.split() for s in SWAPS.split("|") if s.strip()]
 WORDS = sorted({w for s in SETS for w in s})
 MISSING = """a an the to of in on at for with by from about is are was were am be been has have had do
 does did will would not it that i you we they he she and as so my your""".split()
-TAGS = ["keep", "typo", "drop", *FORMS, *(f"={w}" for w in WORDS), *(f"+{w}" for w in MISSING)]
+TAGS = ["keep", "typo", "drop", "swap", *FORMS, *(f"={w}" for w in WORDS), *(f"+{w}" for w in MISSING)]
 TAG = {t: i for i, t in enumerate(TAGS)}
-KEEP, TYPO, DROP, SKIP = 0, 1, 2, 255
+KEEP, TYPO, DROP, SWAP, SKIP = 0, 1, 2, 3, 255
 OTHERS = {w: sorted({x for s in SETS if w in s for x in s} - {w}) for w in WORDS}
+
+PREPOSITIONS = "to in on at for of with from by about into".split()
+LOOSE = ["the", "a", "to", "of", "in", "for", "is", "are", "more", "about", "on", "at"]
+ASKING = {"what", "when", "where", "why", "how", "who", "which"}
+HELPERS = set("is are was were do does did can could will would should have has am".split())
+SUBJECTS = {"i", "you", "he", "she", "it", "we", "they"}
+CLAUSES = {",", "and", "but", "because", "so", "while", "although", "that", ":"}
+OPENING_DROPS = [("i",), ("it", "'s"), ("it's",), ("i'm",), ("i've",), ("it", "is"), ("i", "am"), ("do", "you"), ("are", "you")]
 
 ROWS = [line.split("\t") for line in (ENGINE / "assets/forms.txt").read_text(encoding="utf-8").splitlines()]
 ROWS_OF: dict[str, list[list[str]]] = {}
 for row in ROWS:
     for form in set(row) - {"-"}:
         ROWS_OF.setdefault(form, []).append(row)
+
+COUNTS = {}
+for file in ("base_1w.txt", "english_82k.txt"):
+    for line in (ENGINE / "assets" / file).read_text(encoding="utf-8").splitlines():
+        COUNTS.setdefault(line.split("\t")[0].lower(), float(line.split("\t")[1]))
+COMMON = {word for word, count in COUNTS.items() if count > 5_000_000 and len(word) > 1}
 
 SLANG = {
     ("going", "to"): ["gonna"],
@@ -101,7 +115,7 @@ def change(wrong: str, right: str) -> int:
 
 
 def tags(wrong: list[str], right: list[str]) -> list[int] | None:
-    out, bad = [KEEP] * len(wrong), 0
+    out, bad, moved = [KEEP] * len(wrong), 0, -1
     for op, a, b, c, d in difflib.SequenceMatcher(None, wrong, right, autojunk=False).get_opcodes():
         if op == "equal":
             continue
@@ -111,6 +125,10 @@ def tags(wrong: list[str], right: list[str]) -> list[int] | None:
         if op == "replace" and b - a == d - c:
             for i, j in zip(range(a, b), range(c, d)):
                 out[i] = change(wrong[i], right[j])
+        elif op == "insert" and d - c == 1 and a + 1 < len(wrong) and wrong[a + 1] == right[c] and out[a] == KEEP:
+            out[a], moved = SWAP, a + 1
+        elif op == "delete" and b - a == 1 and a == moved:
+            continue
         elif op == "delete" and b - a == 1:
             out[a] = DROP
         elif op == "insert" and d - c == 1 and f"+{right[c]}" in TAG and a < len(wrong):
@@ -128,15 +146,26 @@ def tags(wrong: list[str], right: list[str]) -> list[int] | None:
 def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[str], list[int]]:
     words, labels = casual(words, rng, odd)
     for _ in range(rng.choices((0, 1, 2, 3), (35, 35, 20, 10))[0]):
-        kind = rng.choices(("typo", "form", "swap", "miss", "extra", "space", "twice"), (28, 30, 16, 14, 7, 7, 2))[0]
+        kind = rng.choices(
+            ("typo", "slip", "form", "swap", "place", "miss", "extra", "space", "order", "twice"),
+            (22, 14, 28, 12, 7, 14, 6, 9, 12, 1),
+        )[0]
         spots = [i for i, t in enumerate(labels) if t == KEEP and words[i][0].isalnum()]
         if kind == "form":
             spots = [i for i in spots if words[i] in ROWS_OF]
+            spots += 2 * [i for i in spots if ROWS_OF[words[i]][0][0] != words[i]]
         elif kind == "swap":
             spots = [i for i in spots if words[i] in OTHERS]
+        elif kind == "place":
+            spots = [i for i in spots if words[i] in PREPOSITIONS]
+        elif kind == "order":
+            spots = [
+                i for i in spots if words[i] in HELPERS and i + 1 < len(words) and words[i + 1] in SUBJECTS
+                and labels[i + 1] == KEEP and i and words[i - 1] in ASKING
+            ]
         elif kind == "miss":
             spots = [i for i in spots if words[i] in MISSING and i + 1 < len(words) and labels[i + 1] == KEEP]
-        elif kind == "typo":
+        elif kind in ("typo", "slip"):
             spots = [i for i in spots if len(words[i]) > 2 and words[i].isascii() and words[i].isalpha()]
         elif kind == "space":
             spots = [
@@ -153,6 +182,17 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
                 wrong = typo(wrong, rng)
             if wrong != word:
                 words[i], labels[i] = wrong, change(wrong, word) if f"={word}" in TAG else TYPO
+        elif kind == "slip":
+            wrong = next((w for w in (typo(word, rng) for _ in range(40)) if w != word and w in COMMON), None)
+            if wrong:
+                words[i] = wrong
+                labels[i] = change(wrong, word) if f"={word}" in TAG or change(wrong, word) != SKIP else TYPO
+        elif kind == "place":
+            words[i] = rng.choice([p for p in PREPOSITIONS if p != word])
+            labels[i] = TAG[f"={word}"]
+        elif kind == "order":
+            words[i], words[i + 1] = words[i + 1], word
+            labels[i] = SWAP
         elif kind == "form":
             wrong = rng.choice([f for r in ROWS_OF[word] for f in r if f not in ("-", word)] or [word])
             label = change(wrong, word)
@@ -165,7 +205,7 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
                 labels[i + 1] = TAG[f"+{word}"]
                 del words[i], labels[i]
         elif kind == "extra":
-            words.insert(i, rng.choice(("the", "a", "to", "of", "in", "for", "is", "are", "more", "about")))
+            words.insert(i, rng.choice(LOOSE))
             labels.insert(i, DROP)
             if words[i + 1] == words[i]:
                 del words[i], labels[i]
@@ -189,6 +229,11 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
 
 def casual(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[str], list[int]]:
     words = list(words)
+    if len(words) > 12 and rng.random() < 0.4:
+        cuts = [0, *(i for i, w in enumerate(words) if w in CLAUSES), len(words)]
+        parts = [words[a:b] for a, b in zip(cuts, cuts[1:]) if b - a > 5]
+        words = rng.choice(parts) if parts else words
+        words = words[1:] if words[0] in CLAUSES else words
     if rng.random() < 0.35:
         words = [w for w in words if w != ","]
     if rng.random() < 0.5 and words and words[-1] in ".!?":
@@ -201,6 +246,10 @@ def casual(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[s
                 if instead and rng.random() < 0.6:
                     words[i : i + size] = [rng.choice(instead)]
             i += 1
+        for drop in OPENING_DROPS:
+            if tuple(words[: len(drop)]) == drop and len(words) > len(drop) + 3 and rng.random() < 0.4:
+                del words[: len(drop)]
+                break
         if rng.random() < 0.4:
             words.insert(0, rng.choice(OPENERS))
         if rng.random() < 0.3:

@@ -198,7 +198,7 @@ mod tests {
 
     fn offers(before: Option<Before>, word: &str, wanted: &str) -> bool {
         Speller::new(Lexicon::bundled())
-            .phrases(before, word)
+            .phrases(before, word, false)
             .iter()
             .any(|p| p.words.join(" ") == wanted)
     }
