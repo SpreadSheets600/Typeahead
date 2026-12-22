@@ -1,6 +1,7 @@
 use engine::{Grammar, Learned, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
+const CHAT: &str = include_str!("../eval/chat.txt");
 const MINE: &str = include_str!("../eval/mine.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
@@ -191,6 +192,112 @@ fn eval_report() {
     assert!(false_fixes.is_empty(), "correct words were changed");
     assert!(pct(wrong.len()) <= 3.0, "too many typos made worse");
     assert!(pct(repaired) >= 70.0, "too few typos repaired");
+}
+
+fn chat_lines() -> Vec<String> {
+    CHAT.lines()
+        .enumerate()
+        .map(|(i, line)| match i % 2 {
+            0 => line.to_string(),
+            _ => line.trim_end_matches(['.', '?', '!']).to_lowercase(),
+        })
+        .collect()
+}
+
+fn slip_a_space(line: &str, rng: &mut Rng) -> Option<String> {
+    let mut words: Vec<String> = line.split(' ').map(str::to_string).collect();
+    let plain = |w: &str| w.len() >= 2 && w.bytes().all(|b| b.is_ascii_lowercase());
+    let spots: Vec<usize> = (0..words.len() - 1)
+        .filter(|&i| plain(&words[i]) && plain(&words[i + 1]))
+        .collect();
+    if spots.is_empty() {
+        return None;
+    }
+    let at = spots[rng.next(spots.len())];
+    match rng.next(3) {
+        0 => {
+            let next = words.remove(at + 1);
+            words[at].push_str(&next);
+        }
+        1 => {
+            let moved = words[at].pop()?;
+            words[at + 1].insert(0, moved);
+        }
+        _ => {
+            let moved = words[at + 1].remove(0);
+            words[at].push(moved);
+        }
+    }
+    Some(words.join(" "))
+}
+
+#[test]
+fn chat_report() {
+    let mut session = Session::new(Learned::default());
+    let lines = chat_lines();
+    let (mut words, mut changed) = (0, 0);
+    for line in &lines {
+        let out = type_line(&mut session, line);
+        words += out.len();
+        for (want, got) in line.split_whitespace().zip(&out) {
+            if want != got {
+                changed += 1;
+                println!("  chat changed {want:?} -> {got:?} in {line:?}");
+            }
+        }
+    }
+    println!("chat clean words: {words}, changed: {changed}");
+
+    for (label, slips, least) in [("one slip", 1, 4), ("two slips", 2, 5)] {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut total, mut repaired, mut wrong) = (0, 0, 0);
+        for line in &lines {
+            let mut broken: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+            let spots: Vec<usize> = (0..broken.len())
+                .filter(|&i| {
+                    broken[i].len() >= least && broken[i].bytes().all(|b| b.is_ascii_lowercase())
+                })
+                .collect();
+            if spots.is_empty() {
+                continue;
+            }
+            let at = spots[rng.next(spots.len())];
+            let clean = broken[at].clone();
+            for _ in 0..slips {
+                broken[at] = typo(&broken[at], &mut rng);
+            }
+            if broken[at] == clean {
+                continue;
+            }
+            total += 1;
+            let out = type_line(&mut session, &broken.join(" "));
+            let got = out.get(at).map_or("", String::as_str);
+            if got == clean {
+                repaired += 1;
+            } else if got != broken[at] {
+                wrong += 1;
+                println!("  chat {:?} became {got:?}, wanted {clean:?}", broken[at]);
+            }
+        }
+        println!("chat {label}: {total}, repaired {repaired}, made worse {wrong}");
+    }
+
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut total, mut repaired, mut wrong) = (0, 0, 0);
+    for line in &lines {
+        let Some(broken) = slip_a_space(line, &mut rng) else {
+            continue;
+        };
+        total += 1;
+        let got = type_line(&mut session, &broken).join(" ");
+        if got == *line {
+            repaired += 1;
+        } else if got != broken {
+            wrong += 1;
+            println!("  chat {broken:?} became {got:?}");
+        }
+    }
+    println!("chat space slips: {total}, repaired {repaired}, changed but not right {wrong}");
 }
 
 #[test]
