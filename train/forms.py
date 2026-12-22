@@ -13,6 +13,9 @@ ASSETS = Path(__file__).parent.parent / "engine/assets"
 COMMON = 60_000
 NOT_BASES = {"good", "be", "am", "is", "are", "was", "were", "been", "being", "i", "a", "an", "us", "as", "his", "this", "the"}
 
+UNCOUNTED = """information advice furniture homework equipment luggage baggage knowledge research software hardware
+feedback evidence traffic progress weather music luck stuff vocabulary scenery jewelry machinery""".split()
+
 
 def counts() -> dict[str, int]:
     found = {}
@@ -63,6 +66,8 @@ def main() -> None:
         ]
         if any(f != "-" for f in row[1:]):
             rows.append("\t".join(row))
+    have = {row.split("\t")[0] for row in rows}
+    rows += [f"{word}\t{word}s\t-\t-\t-\t-" for word in UNCOUNTED if word not in have]
     (ASSETS / "forms.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print(len(rows), "rows")
 

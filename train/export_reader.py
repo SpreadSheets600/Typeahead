@@ -39,7 +39,8 @@ def main(model_dir: str, out_dir: str) -> None:
         opset_version=17,
         dynamo=False,
     )
-    quantize_dynamic(fp32, out / "reader.onnx", weight_type=QuantType.QInt8, per_channel=True)
+    # Without reduce_range the weights overflow on CPUs that lack VNNI, and every word reads as fine.
+    quantize_dynamic(fp32, out / "reader.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
     (out / "tags.txt").write_text("\n".join(TAGS) + "\n", encoding="utf-8")
     fp32.unlink()
     print(f"reader.onnx: {(out / 'reader.onnx').stat().st_size / 1e6:.1f} MB")
