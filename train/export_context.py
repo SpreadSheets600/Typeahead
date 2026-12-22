@@ -37,7 +37,8 @@ def main(model_dir: str, out_dir: str) -> None:
         opset_version=17,
         dynamo=False,
     )
-    quantize_dynamic(fp32, out / "context.onnx", weight_type=QuantType.QInt8)
+    # Without reduce_range the weights overflow on CPUs that lack VNNI, so scores differ between PCs.
+    quantize_dynamic(fp32, out / "context.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
     fp32.unlink()
     print(f"context.onnx: {(out / 'context.onnx').stat().st_size / 1e6:.1f} MB")
 

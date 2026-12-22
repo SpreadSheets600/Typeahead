@@ -76,7 +76,6 @@ pub struct Theme {
     pub text_muted: Rgba,
     pub text_faint: Rgba,
     pub accent: Rgba,
-    pub accent_soft: Hsla,
     pub danger: Rgba,
 }
 
@@ -92,7 +91,6 @@ impl Theme {
                 text_muted: rgb(0x9a9a9f),
                 text_faint: rgb(0x66666b),
                 accent: rgb(0x8ab4f8),
-                accent_soft: Hsla::from(rgb(0x8ab4f8)).opacity(0.22),
                 danger: rgb(0xf28b82),
             }
         } else {
@@ -105,7 +103,6 @@ impl Theme {
                 text_muted: rgb(0x6a6a6f),
                 text_faint: rgb(0xa2a2a6),
                 accent: rgb(0x2f6fdd),
-                accent_soft: Hsla::from(rgb(0x2f6fdd)).opacity(0.16),
                 danger: rgb(0xc5372c),
             }
         }
