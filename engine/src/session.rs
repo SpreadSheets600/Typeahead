@@ -243,8 +243,10 @@ pub struct Session {
 
 impl Session {
     pub fn new(learned: Learned) -> Self {
+        let mut speller = Speller::new(Lexicon::bundled());
+        speller.habits = learned.habits();
         Self {
-            speller: Speller::new(Lexicon::bundled()),
+            speller,
             grammar: Grammar::default(),
             lexicon: Lexicon::bundled(),
             context: Context::bundled()
@@ -361,6 +363,12 @@ impl Session {
 
     pub fn enter(&mut self, learn: bool) {
         if learn {
+            for (meant, typed) in &self.fixed_words {
+                if !self.kept.contains(&typed.to_lowercase()) {
+                    self.learned.slipped(typed, meant);
+                }
+            }
+            self.speller.habits = self.learned.habits();
             let words = words(&self.line);
             for w in &words {
                 if !self.speller.knows(w) {
@@ -715,6 +723,7 @@ impl Session {
             && common(&old).saturating_mul(HAND_FIX_RATIO) < common(&new)
         {
             self.learned.fixed(&old, &new);
+            self.learned.slipped(&old, &new);
         }
     }
 

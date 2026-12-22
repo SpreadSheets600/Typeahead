@@ -306,6 +306,47 @@ fn chat_report() {
     println!("chat space slips: {total}, repaired {repaired}, changed but not right {wrong}");
 }
 
+const OWN_SLIPS: [(&str, &str); 5] = [("e", ""), ("f", "b"), ("n", "m"), ("o", "p"), ("t", "tt")];
+
+#[test]
+fn habits_report() {
+    let mut learned = Learned::default();
+    for (meant, typed) in OWN_SLIPS {
+        for _ in 0..15 {
+            learned.slipped(&format!("a{typed}a"), &format!("a{meant}a"));
+        }
+    }
+    for (label, learned) in [("before", Learned::default()), ("after", learned)] {
+        let mut session = Session::new(learned);
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let (mut total, mut repaired, mut wrong) = (0, 0, 0);
+        for line in chat_lines() {
+            let mut words: Vec<String> = line.split(' ').map(str::to_string).collect();
+            let (meant, typed) = OWN_SLIPS[rng.next(OWN_SLIPS.len())];
+            let spots: Vec<usize> = (0..words.len())
+                .filter(|&i| words[i].len() >= 4 && words[i].contains(meant))
+                .collect();
+            if spots.is_empty() {
+                continue;
+            }
+            let at = spots[rng.next(spots.len())];
+            let clean = words[at].clone();
+            words[at] = clean.replacen(meant, typed, 1);
+            total += 1;
+            let out = type_line(&mut session, &words.join(" "));
+            let got = out.get(at).map_or("", String::as_str);
+            if got.eq_ignore_ascii_case(&clean) {
+                repaired += 1;
+            } else if got != words[at] {
+                wrong += 1;
+            }
+        }
+        println!(
+            "chat own slips {label} learning: {total}, repaired {repaired}, made worse {wrong}"
+        );
+    }
+}
+
 #[test]
 fn unknown_words_report() {
     let mut session = Session::new(Learned::default());

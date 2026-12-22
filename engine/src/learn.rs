@@ -13,6 +13,10 @@ const FIXES_TO_KNOW: u32 = 2;
 
 const HALF_LIFE_DAYS: f64 = 60.0;
 
+const MOST_EASED: f32 = 0.4;
+
+const HALF_EASED: f32 = 5.0;
+
 #[derive(Clone, Copy, Default)]
 struct Count {
     n: u32,
@@ -30,6 +34,7 @@ pub struct Learned {
     pairs: Table,
     triples: Table,
     fixes: Table,
+    slips: Table,
 }
 
 fn today() -> u32 {
@@ -37,6 +42,22 @@ fn today() -> u32 {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     (secs / 86_400) as u32
+}
+
+pub fn slip_between(typed: &str, meant: &str) -> Option<String> {
+    let (typed, meant): (Vec<char>, Vec<char>) = (typed.chars().collect(), meant.chars().collect());
+    let same = |a: &[char], b: &[char]| a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let start = same(&typed, &meant);
+    let (typed, meant) = (&typed[start..], &meant[start..]);
+    let reversed = |w: &[char]| w.iter().rev().copied().collect::<Vec<_>>();
+    let end = same(&reversed(typed), &reversed(meant));
+    let (typed, meant) = (&typed[..typed.len() - end], &meant[..meant.len() - end]);
+    let one = typed.len() <= 1 && meant.len() <= 1 && typed != meant;
+    let swap = typed.len() == 2 && reversed(typed) == meant;
+    (one || swap).then(|| {
+        let (typed, meant) = (String::from_iter(typed), String::from_iter(meant));
+        format!("{typed}>{meant}")
+    })
 }
 
 fn bump(table: &mut Table, key: String) {
@@ -97,6 +118,7 @@ impl Learned {
             "pair" => &mut self.pairs,
             "triple" => &mut self.triples,
             "fix" => &mut self.fixes,
+            "slip" => &mut self.slips,
             _ => return None,
         })
     }
@@ -113,6 +135,7 @@ impl Learned {
             ("pair", &self.pairs),
             ("triple", &self.triples),
             ("fix", &self.fixes),
+            ("slip", &self.slips),
         ] {
             for (key, Count { n, day }) in table {
                 text.push_str(&format!("{kind}\t{key}\t{n}\t{day}\n"));
@@ -196,6 +219,23 @@ impl Learned {
         );
     }
 
+    pub fn slipped(&mut self, typed: &str, meant: &str) {
+        if let Some(slip) = slip_between(typed, meant) {
+            bump(&mut self.slips, slip);
+        }
+    }
+
+    pub fn habits(&self) -> HashMap<String, f32> {
+        let today = today();
+        self.slips
+            .iter()
+            .map(|(slip, count)| {
+                let seen = weight(count, today) as f32;
+                (slip.clone(), MOST_EASED * seen / (seen + HALF_EASED))
+            })
+            .collect()
+    }
+
     pub fn fix_of(&self, typo: &str) -> Option<&str> {
         let from = format!("{typo} ");
         self.fixes
@@ -227,6 +267,32 @@ impl Learned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_a_single_slip() {
+        for (typed, meant, slip) in [
+            ("brom", "from", Some("b>f")),
+            ("hous", "house", Some(">e")),
+            ("helllo", "hello", Some("l>")),
+            ("teh", "the", Some("eh>he")),
+            ("cat", "dog", None),
+            ("the", "the", None),
+        ] {
+            assert_eq!(slip_between(typed, meant).as_deref(), slip, "{typed}");
+        }
+    }
+
+    #[test]
+    fn eases_a_slip_more_the_more_it_is_made() {
+        let mut learned = Learned::default();
+        learned.slipped("brom", "from");
+        let once = learned.habits()["b>f"];
+        for _ in 0..20 {
+            learned.slipped("bor", "for");
+        }
+        let often = learned.habits()["b>f"];
+        assert!(0.0 < once && once < often && often < MOST_EASED);
+    }
 
     #[test]
     fn trusts_a_word_only_after_repeated_use_and_keeps_it() {

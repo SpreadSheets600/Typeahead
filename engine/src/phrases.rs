@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::learn::slip_between;
 use crate::spell::{Speller, distance, edits1, typo_cost};
 
 const MOVED_SPACE: f32 = 1.0;
@@ -131,8 +132,12 @@ impl Speller {
     }
 
     fn cost(&self, typed: &str, word: &str) -> f32 {
-        let typed: Vec<char> = typed.chars().collect();
-        typo_cost(&typed, word)
+        let letters: Vec<char> = typed.chars().collect();
+        let eased = (!self.habits.is_empty())
+            .then(|| slip_between(typed, word))
+            .flatten()
+            .and_then(|slip| self.habits.get(&slip));
+        typo_cost(&letters, word) - eased.unwrap_or(&0.0)
     }
 
     fn near(&self, word: &str) -> Priced {
