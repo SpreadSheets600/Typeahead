@@ -69,9 +69,11 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 14 | Glued-word splits and stray capitals | done |
 | 15 | Rethink a fix at sentence end with the words after it; real words checked again two words later | done |
 | 16 | Pronoun agreement for be, have and do as rules | done |
+| 17 | Quirks from testing: `nt`, `ll`, `ve` out of the dictionary, missing middle letters in tiny words, a first-letter change when the sentence is sure | done |
+| 18 | A space typed one letter early, Shift slips, two-letter slips in four-letter words, no `typeing` as a word form | done |
 
 Last CI eval: 0 of 864 correct words changed, 89% of typos repaired, 1% made worse; hard typos (two slips in a
-long word) 84% repaired, 7% made worse; 10 of 18 of the owner's own typo lines right; 87 MB after startup.
+long word) 84% repaired, 7% made worse; 14 of 21 of the owner's own typo lines right; 87 MB after startup.
 
 Tried and dropped:
 
@@ -83,7 +85,7 @@ Tried and dropped:
 
 ## Next
 
-- The owner's typos still missed: `thesere`, `metn`, `typeing`, `ti's`, `fFeatures`, `aals`, `three are`.
+- The owner's typos still missed: `thesere`, `metn`, `ti's`, `aals`, `three are` and `neurtal` when the line has no full stop, and `a dmake` when the words before it leave the sentence model unsure.
 - More agreement rules: a noun subject (`the dogs runs`), `there is` with a plural, and `a` or `this` with a plural.
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
