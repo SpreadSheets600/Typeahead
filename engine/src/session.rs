@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     Context, Grammar, Lexicon, Speller,
@@ -202,7 +202,7 @@ pub struct Options {
 
 struct Undo {
     before: String,
-    word: Option<String>,
+    words: Vec<String>,
 }
 
 pub struct Session {
@@ -212,11 +212,12 @@ pub struct Session {
     context: Option<Context>,
     learned: Learned,
     line: String,
-    proposed: Option<(String, Option<String>)>,
+    proposed: Option<(String, Vec<String>)>,
     undo: Option<Undo>,
     erased: Option<(usize, String)>,
     shortcuts: HashMap<String, String>,
     fixed_words: HashMap<String, String>,
+    kept: HashSet<String>,
 }
 
 impl Session {
@@ -235,6 +236,7 @@ impl Session {
             erased: None,
             shortcuts: HashMap::new(),
             fixed_words: HashMap::new(),
+            kept: HashSet::new(),
         }
     }
 
@@ -252,14 +254,40 @@ impl Session {
         self.line.push(c);
         let (target, word) = self.fixed_line(c, options)?;
         let fix = diff(&self.line, &target);
-        self.proposed = Some((target, word));
+        self.proposed = Some((target, word.into_iter().collect()));
+        Some(fix)
+    }
+
+    pub fn settle(&mut self, options: Options) -> Option<Fix> {
+        self.proposed = None;
+        let (body, unfinished) = self
+            .line
+            .split_at(self.line.len() - self.typed_word().len());
+        if body.trim().is_empty() {
+            return None;
+        }
+        let (mut body, unfinished) = (body.to_string(), unfinished.to_string());
+        let mut words = Vec::new();
+        if options.spelling {
+            (body, words) = self.second_pass(body, options.care);
+        }
+        if options.grammar {
+            body = self.with_grammar(body, false);
+        }
+        let target = body + &unfinished;
+        if target == self.line {
+            return None;
+        }
+        let fix = diff(&self.line, &target);
+        self.erased = None;
+        self.proposed = Some((target, words));
         Some(fix)
     }
 
     pub fn commit(&mut self) {
-        if let Some((target, word)) = self.proposed.take() {
+        if let Some((target, words)) = self.proposed.take() {
             let before = std::mem::replace(&mut self.line, target);
-            self.undo = Some(Undo { before, word });
+            self.undo = Some(Undo { before, words });
         }
     }
 
@@ -296,9 +324,11 @@ impl Session {
 
     fn take_back(&mut self, drop_last: bool) -> Option<Fix> {
         let undo = self.undo.take()?;
-        if let Some(word) = &undo.word {
+        if let [word] = undo.words.as_slice() {
             self.learned.reverted(word);
         }
+        self.kept
+            .extend(undo.words.iter().map(|word| word.to_lowercase()));
         let mut target = undo.before;
         if drop_last {
             target.pop();
@@ -327,6 +357,7 @@ impl Session {
         self.undo = None;
         self.erased = None;
         self.fixed_words.clear();
+        self.kept.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -342,7 +373,7 @@ impl Session {
     }
 
     pub fn last_fix(&self) -> Option<&str> {
-        self.undo.as_ref()?.word.as_deref()
+        self.undo.as_ref()?.words.first().map(String::as_str)
     }
 
     pub fn suggestions(&mut self, k: usize) -> Vec<String> {
@@ -457,7 +488,7 @@ impl Session {
             && !word.is_empty()
             && after_space
             && !pronoun_letter
-            && !self.learned.knows(&word.to_lowercase())
+            && !self.keeps(&word.to_lowercase())
             && let Some(fixed) = typed
                 .or_else(|| {
                     let fix = self.learned.fix_of(&word.to_lowercase())?;
@@ -506,10 +537,10 @@ impl Session {
             changed = changed.or(Some(typo));
         }
         if options.spelling && ends_sentence {
-            line = self.second_pass(line, options.care);
+            (line, _) = self.second_pass(line, options.care);
         }
         if options.grammar && ends_sentence {
-            line = self.with_grammar(line);
+            line = self.with_grammar(line, true);
         }
         (line != self.line).then_some((line, changed))
     }
@@ -522,7 +553,7 @@ impl Session {
             || !lower(prev)
             || self.speller.knows(word)
             || self.lexicon.romanized(word).is_some()
-            || self.learned.knows(word)
+            || self.keeps(word)
         {
             return None;
         }
@@ -560,7 +591,7 @@ impl Session {
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        if word.is_empty() || word.contains('\'') || !after_space || self.learned.knows(&lower) {
+        if word.is_empty() || word.contains('\'') || !after_space || self.keeps(&lower) {
             return None;
         }
         let confusable: Vec<String> = CONFUSABLE
@@ -613,7 +644,12 @@ impl Session {
         })
     }
 
-    fn second_pass(&mut self, mut line: String, care: Care) -> String {
+    fn keeps(&self, word: &str) -> bool {
+        self.kept.contains(word) || self.learned.knows(word)
+    }
+
+    fn second_pass(&mut self, mut line: String, care: Care) -> (String, Vec<String>) {
+        let mut changed = Vec::new();
         let body = line.len() - line.chars().last().map_or(0, char::len_utf8);
         let start = line[..body]
             .rfind(|c| SENTENCE_ENDS.contains(c))
@@ -633,7 +669,7 @@ impl Session {
                 .chars()
                 .last()
                 .is_none_or(|p| p.is_whitespace() || OPENERS.contains(p));
-            if !after_space || self.learned.knows(&word.to_lowercase()) {
+            if !after_space || self.keeps(&word.to_lowercase()) {
                 continue;
             }
             let sentence_start = at == start || left[start..].trim().is_empty();
@@ -657,20 +693,28 @@ impl Session {
             .filter(|fixed| *fixed != word);
             if let Some(fixed) = typo {
                 line.replace_range(at..end, &fixed);
+                changed.push(typed);
             } else if let Some((at, typed, meant)) = self.real_word_fix(&line, &line[..end], care) {
                 line.replace_range(at..at + typed.len(), &meant);
+                changed.push(typed);
             }
         }
-        line
+        (line, changed)
     }
 
-    fn with_grammar(&mut self, line: String) -> String {
+    fn with_grammar(&mut self, line: String, capitals: bool) -> String {
         let body = &line[..line.len() - line.chars().last().map_or(0, char::len_utf8)];
         let start = body
             .rfind(|c| SENTENCE_ENDS.contains(c))
             .map_or(0, |i| i + 1);
         let sentence = &line[start..];
-        let fixes = self.grammar.check(sentence);
+        let mut fixes = self.grammar.check(sentence);
+        if !capitals {
+            fixes.retain(|fix| {
+                !fix.replacement
+                    .eq_ignore_ascii_case(&sentence[fix.start..fix.end])
+            });
+        }
         if fixes.is_empty() {
             return line;
         }
@@ -820,6 +864,37 @@ mod tests {
             typed(&mut session, "we can merge it into main a dmake a release "),
             "we can merge it into main and make a release "
         );
+    }
+
+    fn pause(session: &mut Session) -> String {
+        if session.settle(ALL).is_some() {
+            session.commit();
+        }
+        session.line.clone()
+    }
+
+    #[test]
+    fn checks_the_sentence_on_a_pause_but_not_the_unfinished_word() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "a small neurtal network can hel");
+        assert_eq!(pause(&mut session), "a small neural network can hel");
+        assert_eq!(session.settle(ALL), None);
+    }
+
+    #[test]
+    fn fixes_grammar_on_a_pause_without_adding_a_capital() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "he have a car ");
+        assert_eq!(pause(&mut session), "he has a car ");
+    }
+
+    #[test]
+    fn a_fix_taken_back_stays_that_way() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "a small neurtal network can ");
+        assert_eq!(pause(&mut session), "a small neural network can ");
+        assert!(session.undo_fix().is_some());
+        assert_eq!(pause(&mut session), "a small neurtal network can ");
     }
 
     #[test]
