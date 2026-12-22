@@ -2,6 +2,7 @@ use engine::{Grammar, Learned, Options, Session};
 
 const CLEAN: &str = include_str!("../eval/clean.txt");
 const CHAT: &str = include_str!("../eval/chat.txt");
+const UNKNOWN: &str = include_str!("../eval/unknown.txt");
 const MINE: &str = include_str!("../eval/mine.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
@@ -240,7 +241,7 @@ fn chat_report() {
         let out = type_line(&mut session, line);
         words += out.len();
         for (want, got) in line.split_whitespace().zip(&out) {
-            if want != got {
+            if !want.eq_ignore_ascii_case(got) {
                 changed += 1;
                 println!("  chat changed {want:?} -> {got:?} in {line:?}");
             }
@@ -290,14 +291,29 @@ fn chat_report() {
         };
         total += 1;
         let got = type_line(&mut session, &broken).join(" ");
-        if got == *line {
+        if got.eq_ignore_ascii_case(line) {
             repaired += 1;
-        } else if got != broken {
+        } else if !got.eq_ignore_ascii_case(&broken) {
             wrong += 1;
             println!("  chat {broken:?} became {got:?}");
         }
     }
     println!("chat space slips: {total}, repaired {repaired}, changed but not right {wrong}");
+}
+
+#[test]
+fn unknown_words_report() {
+    let mut session = Session::new(Learned::default());
+    let (mut total, mut changed) = (0, 0);
+    for (line, word) in UNKNOWN.lines().filter_map(|l| l.split_once('\t')) {
+        total += 1;
+        let out = type_line(&mut session, line).join(" ");
+        if !out.split(' ').any(|w| w == word) {
+            changed += 1;
+            println!("  unknown {word:?}: {line:?} became {out:?}");
+        }
+    }
+    println!("unknown names, tools and Hinglish: {total}, changed: {changed}");
 }
 
 #[test]

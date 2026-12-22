@@ -1,0 +1,120 @@
+i will ask suhamaiti about it tomorrow	suhamaiti
+suhamaiti said the class was moved	suhamaiti
+sourish said the class was moved	sourish
+can you send this to sourish please	sourish
+can you send this to debanjan please	debanjan
+i am going out with debanjan tonight	debanjan
+i am going out with ankita tonight	ankita
+i will ask ankita about it tomorrow	ankita
+i will ask arjun about it tomorrow	arjun
+arjun said the class was moved	arjun
+priyanka said the class was moved	priyanka
+can you send this to priyanka please	priyanka
+can you send this to rohit please	rohit
+i am going out with rohit tonight	rohit
+i am going out with sneha tonight	sneha
+i will ask sneha about it tomorrow	sneha
+i will ask anirban about it tomorrow	anirban
+anirban said the class was moved	anirban
+koushik said the class was moved	koushik
+can you send this to koushik please	koushik
+can you send this to tanmoy please	tanmoy
+i am going out with tanmoy tonight	tanmoy
+i am going out with ishita tonight	ishita
+i will ask ishita about it tomorrow	ishita
+i will ask rajdeep about it tomorrow	rajdeep
+rajdeep said the class was moved	rajdeep
+swarnali said the class was moved	swarnali
+can you send this to swarnali please	swarnali
+can you send this to abhishek please	abhishek
+i am going out with abhishek tonight	abhishek
+i am going out with kritika tonight	kritika
+i will ask kritika about it tomorrow	kritika
+i will ask saptarshi about it tomorrow	saptarshi
+saptarshi said the class was moved	saptarshi
+moumita said the class was moved	moumita
+can you send this to moumita please	moumita
+can you send this to shreyas please	shreyas
+i am going out with shreyas tonight	shreyas
+i am going out with aniket tonight	aniket
+i will ask aniket about it tomorrow	aniket
+i installed figma on my laptop	figma
+we can use figma for this project	figma
+we can use zomato for this project	zomato
+the zomato update broke my setup	zomato
+the swiggy update broke my setup	swiggy
+have you tried swiggy before	swiggy
+have you tried paytm before	paytm
+i installed paytm on my laptop	paytm
+i installed vercel on my laptop	vercel
+we can use vercel for this project	vercel
+we can use supabase for this project	supabase
+the supabase update broke my setup	supabase
+the tauri update broke my setup	tauri
+have you tried tauri before	tauri
+have you tried svelte before	svelte
+i installed svelte on my laptop	svelte
+i installed vite on my laptop	vite
+we can use vite for this project	vite
+we can use bun for this project	bun
+the bun update broke my setup	bun
+the neovim update broke my setup	neovim
+have you tried neovim before	neovim
+have you tried obsidian before	obsidian
+i installed obsidian on my laptop	obsidian
+i installed hyprland on my laptop	hyprland
+we can use hyprland for this project	hyprland
+we can use pnpm for this project	pnpm
+the pnpm update broke my setup	pnpm
+the tokio update broke my setup	tokio
+have you tried tokio before	tokio
+have you tried serde before	serde
+i installed serde on my laptop	serde
+i installed axum on my laptop	axum
+we can use axum for this project	axum
+we can use gpui for this project	gpui
+the gpui update broke my setup	gpui
+the ollama update broke my setup	ollama
+have you tried ollama before	ollama
+have you tried blinkit before	blinkit
+i installed blinkit on my laptop	blinkit
+bro the bhaisahab was too much today	bhaisahab
+aaj bahut bhaisahab ho gaya yaar	bhaisahab
+aaj bahut chhutti ho gaya yaar	chhutti
+this chhutti never ends man	chhutti
+this padhai never ends man	padhai
+ekta padhai hoye geche	padhai
+ekta kharcha hoye geche	kharcha
+bro the kharcha was too much today	kharcha
+bro the jaldibazi was too much today	jaldibazi
+aaj bahut jaldibazi ho gaya yaar	jaldibazi
+aaj bahut dhonyobad ho gaya yaar	dhonyobad
+this dhonyobad never ends man	dhonyobad
+this bhalobasha never ends man	bhalobasha
+ekta bhalobasha hoye geche	bhalobasha
+ekta khichuri hoye geche	khichuri
+bro the khichuri was too much today	khichuri
+bro the jhamela was too much today	jhamela
+aaj bahut jhamela ho gaya yaar	jhamela
+aaj bahut ghumiye ho gaya yaar	ghumiye
+this ghumiye never ends man	ghumiye
+this pagolami never ends man	pagolami
+ekta pagolami hoye geche	pagolami
+ekta dosti hoye geche	dosti
+bro the dosti was too much today	dosti
+bro the bakchodi was too much today	bakchodi
+aaj bahut bakchodi ho gaya yaar	bakchodi
+aaj bahut timepass ho gaya yaar	timepass
+this timepass never ends man	timepass
+this jugaadu never ends man	jugaadu
+ekta jugaadu hoye geche	jugaadu
+ekta mishti hoye geche	mishti
+bro the mishti was too much today	mishti
+bro the adda was too much today	adda
+aaj bahut adda ho gaya yaar	adda
+aaj bahut bondhu ho gaya yaar	bondhu
+this bondhu never ends man	bondhu
+this porikkha never ends man	porikkha
+ekta porikkha hoye geche	porikkha
+ekta golpo hoye geche	golpo
+bro the golpo was too much today	golpo
