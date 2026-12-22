@@ -159,16 +159,16 @@ impl Speller {
         if self.common(word, least) {
             found.push((word.to_string(), 0.0));
         }
-        if word.len() >= fix_from {
-            found.extend(
-                edits1(word)
-                    .into_iter()
-                    .filter(|w| w != word && self.common(w, FIXED_HALF_COUNT))
-                    .map(|w| {
-                        let cost = self.cost(word, &w);
-                        (w, cost)
-                    }),
-            );
+        if word.len() >= LONG_HALF {
+            let near = self.near(word).into_iter();
+            found.extend(near.filter(|(w, _)| self.common(w, FIXED_HALF_COUNT)));
+        } else if word.len() >= fix_from {
+            for w in edits1(word) {
+                if w != word && self.common(&w, FIXED_HALF_COUNT) {
+                    let cost = self.cost(word, &w);
+                    found.push((w, cost));
+                }
+            }
         }
         found
     }
@@ -213,6 +213,7 @@ mod tests {
             })
         };
         assert!(offers(None, "aboutmy", "about my"));
+        assert!(offers(None, "canundertsstand", "can understand"));
         assert!(offers(unknown("lik"), "eit", "like it"));
         assert!(offers(unknown("tryingt"), "o", "trying to"));
         assert!(offers(known("an"), "dthe", "and the"));
