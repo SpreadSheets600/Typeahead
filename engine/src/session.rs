@@ -492,8 +492,7 @@ impl Session {
         let before_prev = &before_prev[..before_prev.len() - last_word(before_prev).len()];
         if options.spelling
             && !before_prev.trim().is_empty()
-            && let Some((at, typo, meant)) =
-                self.real_word_fix(&line, before_prev, options.care)
+            && let Some((at, typo, meant)) = self.real_word_fix(&line, before_prev, options.care)
         {
             line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
             changed = changed.or(Some(typo));
@@ -770,6 +769,15 @@ mod tests {
         assert_eq!(
             typed(&mut session, "a small neurtal network can help."),
             "A small neural network can help."
+        );
+    }
+
+    #[test]
+    fn fixes_a_wrong_first_letter_when_the_sentence_is_sure() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(
+            typed(&mut session, "I got it brom the shop and it is nt bad."),
+            "I got it from the shop and it is not bad."
         );
     }
 

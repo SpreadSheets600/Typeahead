@@ -7,6 +7,11 @@ const SMALL_WORDS: &[&str] = &[
     "go", "if", "me", "no", "up", "us", "as", "am",
 ];
 
+const SMALL_THREES: &[&str] = &[
+    "not", "the", "and", "but", "for", "you", "can", "are", "was", "how", "why", "who", "now",
+    "get", "got", "did", "let", "yes", "all",
+];
+
 const COMMANDS: &[&str] = &[
     "cd",
     "ls",
@@ -119,7 +124,7 @@ impl Speller {
             return None;
         }
         if word.len() == 2 {
-            return self.small_swap(word);
+            return self.small_swap(word).or_else(|| self.missing_middle(word));
         }
         if word.len() < 3 || word.len() > MAX_CHARS || self.knows(word) {
             return None;
@@ -148,6 +153,18 @@ impl Speller {
             .english(&swapped)
             .is_some_and(|n| n >= own.saturating_mul(100));
         (SMALL_WORDS.contains(&swapped.as_str()) && common).then_some(swapped)
+    }
+
+    fn missing_middle(&self, word: &str) -> Option<String> {
+        if self.knows(word) || self.lexicon.romanized(word).is_some() {
+            return None;
+        }
+        let (first, last) = word.split_at(1);
+        let mut fits = SMALL_THREES
+            .iter()
+            .filter(|w| w.starts_with(first) && w.ends_with(last));
+        let only = fits.next()?;
+        fits.next().is_none().then(|| only.to_string())
     }
 
     fn has_known_stem(&self, word: &str) -> bool {
@@ -263,7 +280,7 @@ impl Speller {
             || near
                 .get(1)
                 .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
-        (best.english && allowed && clear && first_letter_plausible(&typed, best))
+        (best.english && allowed && clear && (confirmed || first_letter_plausible(&typed, best)))
             .then(|| best.word.clone())
     }
 }
@@ -474,6 +491,17 @@ mod tests {
 
     fn speller() -> Speller {
         Speller::new(Lexicon::bundled())
+    }
+
+    #[test]
+    fn fills_the_missing_middle_of_a_small_word() {
+        let speller = speller();
+        for (typed, fixed) in [("nt", "not"), ("bt", "but"), ("yu", "you")] {
+            assert_eq!(speller.fix(typed, None).as_deref(), Some(fixed), "{typed}");
+        }
+        for typed in ["gt", "ad", "ok"] {
+            assert_eq!(speller.fix(typed, None), None, "{typed}");
+        }
     }
 
     #[test]
