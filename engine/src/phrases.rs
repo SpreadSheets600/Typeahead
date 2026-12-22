@@ -50,7 +50,7 @@ pub struct Phrase {
 type Priced = Vec<(String, f32)>;
 
 impl Speller {
-    pub fn phrases(&self, before: Option<Before>, word: &str) -> Vec<Phrase> {
+    pub fn phrases(&self, before: Option<Before>, word: &str, doubted: bool) -> Vec<Phrase> {
         let mut best: HashMap<Vec<String>, (f32, bool)> = HashMap::new();
         let mut add = |words: Vec<String>, cost: f32, moved: bool| {
             let known = best.entry(words).or_insert((cost, moved));
@@ -72,7 +72,7 @@ impl Speller {
                 near.into_iter().map(|(w, c)| (vec![w], c)).collect()
             }
         };
-        let known = self.count(word).is_some();
+        let known = self.count(word).is_some() && !doubted;
         let here = if known {
             vec![(word.to_string(), 0.0)]
         } else {
@@ -198,7 +198,7 @@ mod tests {
 
     fn offers(before: Option<Before>, word: &str, wanted: &str) -> bool {
         Speller::new(Lexicon::bundled())
-            .phrases(before, word)
+            .phrases(before, word, false)
             .iter()
             .any(|p| p.words.join(" ") == wanted)
     }

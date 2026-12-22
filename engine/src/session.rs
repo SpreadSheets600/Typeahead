@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    Context, Grammar, Lexicon, Speller,
+    Context, Grammar, Lexicon, Reader, Speller,
     learn::Learned,
     phrases::Before,
+    reader::Mark,
     spell::{distance, match_case},
 };
 
@@ -47,6 +48,12 @@ const CONFUSABLE: &[&[&str]] = &[
     &["week", "weak"],
     &["whole", "hole"],
 ];
+
+const MIN_DOUBT: f32 = 0.1;
+
+const STRONG_DOUBT: f32 = 0.6;
+
+const READINGS: usize = 3;
 
 const PERSONAL_WEIGHT: f32 = 0.5;
 
@@ -213,6 +220,14 @@ impl Care {
             Care::Eager => (1.5, -17.0),
         }
     }
+
+    fn grammar_bar(self) -> f32 {
+        match self {
+            Care::Careful => 0.95,
+            Care::Balanced => 0.85,
+            Care::Eager => 0.7,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -223,9 +238,16 @@ pub struct Options {
     pub care: Care,
 }
 
+struct Proposal {
+    target: String,
+    words: Vec<String>,
+    grammar: Vec<String>,
+}
+
 struct Undo {
     before: String,
     words: Vec<String>,
+    grammar: Vec<String>,
 }
 
 pub struct Session {
@@ -233,9 +255,10 @@ pub struct Session {
     grammar: Grammar,
     lexicon: Lexicon,
     context: Option<Context>,
+    reader: Option<Reader>,
     learned: Learned,
     line: String,
-    proposed: Option<(String, Vec<String>)>,
+    proposed: Option<Proposal>,
     undo: Option<Undo>,
     erased: Option<(usize, String)>,
     shortcuts: HashMap<String, String>,
@@ -253,6 +276,9 @@ impl Session {
             lexicon: Lexicon::bundled(),
             context: Context::bundled()
                 .inspect_err(|e| eprintln!("no sentence model: {e}"))
+                .ok(),
+            reader: Reader::bundled()
+                .inspect_err(|e| eprintln!("no reader model: {e}"))
                 .ok(),
             learned,
             line: String::new(),
@@ -277,9 +303,9 @@ impl Session {
         self.proposed = None;
         self.undo = None;
         self.line.push(c);
-        let (target, word) = self.fixed_line(c, options)?;
-        let fix = diff(&self.line, &target);
-        self.proposed = Some((target, word.into_iter().collect()));
+        let proposal = self.fixed_line(c, options)?;
+        let fix = diff(&self.line, &proposal.target);
+        self.proposed = Some(proposal);
         Some(fix)
     }
 
@@ -292,12 +318,12 @@ impl Session {
             return None;
         }
         let (mut body, unfinished) = (body.to_string(), unfinished.to_string());
-        let mut words = Vec::new();
+        let (mut words, mut grammar) = (Vec::new(), Vec::new());
         if options.spelling {
             (body, words) = self.second_pass(body, options.care);
         }
         if options.grammar {
-            body = self.with_grammar(body, false);
+            (body, grammar) = self.with_grammar(body, false, options.care);
         }
         let target = body + &unfinished;
         if target == self.line {
@@ -305,7 +331,11 @@ impl Session {
         }
         let fix = diff(&self.line, &target);
         self.erased = None;
-        self.proposed = Some((target, words));
+        self.proposed = Some(Proposal {
+            target,
+            words,
+            grammar,
+        });
         Some(fix)
     }
 
@@ -328,9 +358,12 @@ impl Session {
     }
 
     pub fn commit(&mut self) {
-        if let Some((target, words)) = self.proposed.take() {
-            let before = std::mem::replace(&mut self.line, target);
-            self.undo = Some(Undo { before, words });
+        if let Some(proposal) = self.proposed.take() {
+            self.undo = Some(Undo {
+                before: std::mem::replace(&mut self.line, proposal.target),
+                words: proposal.words,
+                grammar: proposal.grammar,
+            });
         }
     }
 
@@ -370,8 +403,12 @@ impl Session {
         if let [word] = undo.words.as_slice() {
             self.learned.reverted(word);
         }
-        self.kept
-            .extend(undo.words.iter().map(|word| word.to_lowercase()));
+        self.kept.extend(
+            undo.words
+                .iter()
+                .chain(&undo.grammar)
+                .map(|w| w.to_lowercase()),
+        );
         let mut target = undo.before;
         if drop_last {
             target.pop();
@@ -422,7 +459,11 @@ impl Session {
     }
 
     pub fn last_fix(&self) -> Option<&str> {
-        self.undo.as_ref()?.words.first().map(String::as_str)
+        let undo = self.undo.as_ref()?;
+        undo.words
+            .first()
+            .or(undo.grammar.first())
+            .map(String::as_str)
     }
 
     pub fn suggestions(&mut self, k: usize) -> Vec<String> {
@@ -491,7 +532,7 @@ impl Session {
         !prev.is_empty() && self.lexicon.romanized(&prev).is_some()
     }
 
-    fn fixed_line(&mut self, c: char, options: Options) -> Option<(String, Option<String>)> {
+    fn fixed_line(&mut self, c: char, options: Options) -> Option<Proposal> {
         let ends_sentence = SENTENCE_ENDS.contains(c);
         if !SEPARATORS.contains(c) && !CLOSERS.contains(c) && !ends_sentence {
             return None;
@@ -503,7 +544,11 @@ impl Session {
             && head.chars().last().is_none_or(char::is_whitespace)
             && let Some(text) = self.shortcuts.get(&before[start..].to_lowercase())
         {
-            return Some((format!("{head}{text}{c}"), None));
+            return Some(Proposal {
+                target: format!("{head}{text}{c}"),
+                words: Vec::new(),
+                grammar: Vec::new(),
+            });
         }
         if let Some(head) = before[..start].strip_suffix(';')
             && let Some(fixed) = self.apostrophe(last_word(head), &before[start..])
@@ -546,7 +591,7 @@ impl Session {
                         .flatten()
                 });
             if let Some(fixed) = sure {
-                if self.speller.fixable(word) {
+                if !fixed.eq_ignore_ascii_case(word) {
                     self.fixed_words
                         .insert(fixed.to_lowercase(), word.to_string());
                 }
@@ -575,10 +620,15 @@ impl Session {
         if options.spelling && ends_sentence {
             (line, _) = self.second_pass(line, options.care);
         }
+        let mut grammar = Vec::new();
         if options.grammar && ends_sentence {
-            line = self.with_grammar(line, true);
+            (line, grammar) = self.with_grammar(line, true, options.care);
         }
-        (line != self.line).then_some((line, changed))
+        (line != self.line).then(|| Proposal {
+            target: line,
+            words: changed.into_iter().collect(),
+            grammar,
+        })
     }
 
     fn stray_capital(&self, left: &str, word: &str, sentence_start: bool) -> Option<String> {
@@ -635,6 +685,7 @@ impl Session {
         let before = plain(prev_typed, &head[..prev_at])
             .filter(|p| apart && !self.keeps(p))
             .map(|p| (p, prev.to_lowercase()));
+        let refixed = prev_typed != prev;
 
         let foreign =
             |w: &str| self.lexicon.english(w).is_none() && self.lexicon.romanized(w).is_some();
@@ -642,19 +693,26 @@ impl Session {
         if foreign(&next) || foreign(&prev.to_lowercase()) {
             return None;
         }
-        let word_unknown = self.speller.fixable(&word) && (word.len() > 1 || before.is_none());
-        let before_unknown = before
+        let unknown = self.speller.fixable(&word);
+        let before_known = before
             .as_ref()
-            .is_some_and(|(typed, _)| self.speller.fixable(typed));
-        if !word_unknown && !before_unknown {
+            .is_some_and(|(typed, _)| !self.speller.fixable(typed));
+        let seen = format!("{left}{typed}{right}");
+        let word_wrong =
+            (word.len() > 1 || before.is_none()) && self.wrong(&seen, left.len(), unknown, care);
+        let before_wrong =
+            before.is_some() && (refixed || self.wrong(&seen, prev_at, !before_known, care));
+        if !word_wrong && !before_wrong {
             return None;
         }
 
         let around = before.as_ref().map(|(typed, now)| Before {
             typed,
-            now: self.speller.knows(now).then_some(now.as_str()),
+            now: (refixed || !(before_wrong && before_known))
+                .then_some(now.as_str())
+                .filter(|now| self.speller.knows(now)),
         });
-        let phrases = self.speller.phrases(around, &word);
+        let phrases = self.speller.phrases(around, &word, word_wrong);
         let from = if before.is_some() {
             prev_at
         } else {
@@ -717,8 +775,7 @@ impl Session {
         if words.len() == slots && !moved {
             let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
             for (typed, fixed) in pieces.zip(words.iter()) {
-                if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
-                {
+                if typed != fixed && distance(typed.as_bytes(), fixed.as_bytes()) <= 2 {
                     self.fixed_words.insert(fixed.to_string(), typed.clone());
                 }
             }
@@ -727,7 +784,7 @@ impl Session {
             from,
             text,
             typed: match before {
-                Some((prev, _)) if !word_unknown => prev,
+                Some((prev, _)) if !word_wrong => prev,
                 _ => typed.to_string(),
             },
         })
@@ -777,7 +834,7 @@ impl Session {
         } else {
             return None;
         };
-        if alternatives.is_empty() {
+        if alternatives.is_empty() || !self.doubts(line, at, |mark| mark.keep <= 1.0 - MIN_DOUBT) {
             return None;
         }
         let context = self.context.as_mut()?;
@@ -814,6 +871,28 @@ impl Session {
         })
     }
 
+    fn wrong(&mut self, line: &str, at: usize, unknown: bool, care: Care) -> bool {
+        if unknown {
+            self.doubts(line, at, |mark| mark.keep <= 1.0 - MIN_DOUBT)
+        } else {
+            care != Care::Careful
+                && self.reader.is_some()
+                && self.doubts(line, at, |mark| mark.wrong_word >= STRONG_DOUBT)
+        }
+    }
+
+    fn doubts(&mut self, line: &str, at: usize, enough: impl Fn(&Mark) -> bool) -> bool {
+        let Some(reader) = &mut self.reader else {
+            return true;
+        };
+        let start = sentence_start(&line[..at]);
+        reader
+            .marks(&line[start..])
+            .ok()
+            .and_then(|marks| marks.iter().find(|mark| mark.start + start == at))
+            .is_none_or(enough)
+    }
+
     fn keeps(&self, word: &str) -> bool {
         self.kept.contains(word) || self.learned.knows(word)
     }
@@ -821,9 +900,7 @@ impl Session {
     fn second_pass(&mut self, mut line: String, care: Care) -> (String, Vec<String>) {
         let mut changed = Vec::new();
         let mut body = line.len() - line.chars().last().map_or(0, char::len_utf8);
-        let mut at = line[..body]
-            .rfind(|c| SENTENCE_ENDS.contains(c))
-            .map_or(0, |i| i + 1);
+        let mut at = sentence_start(&line[..body]);
         while let Some((start, end)) = next_word(&line[..body], at) {
             at = end;
             let word = line[start..end].to_string();
@@ -858,28 +935,71 @@ impl Session {
         (line, changed)
     }
 
-    fn with_grammar(&mut self, line: String, capitals: bool) -> String {
-        let body = &line[..line.len() - line.chars().last().map_or(0, char::len_utf8)];
-        let start = body
-            .rfind(|c| SENTENCE_ENDS.contains(c))
-            .map_or(0, |i| i + 1);
-        let sentence = &line[start..];
-        let mut fixes = self.grammar.check(sentence);
-        if !capitals {
-            fixes.retain(|fix| {
-                !fix.replacement
-                    .eq_ignore_ascii_case(&sentence[fix.start..fix.end])
-            });
+    fn with_grammar(&mut self, line: String, capitals: bool, care: Care) -> (String, Vec<String>) {
+        let end = line.len() - line.chars().last().map_or(0, char::len_utf8);
+        let start = sentence_start(&line[..end]);
+        let (mut sentence, mut changed) = (line[start..].to_string(), Vec::new());
+        for reading in 0..READINGS {
+            let mut edits = if reading == 0 {
+                self.rule_edits(&sentence, capitals)
+            } else {
+                Vec::new()
+            };
+            if edits.is_empty() {
+                edits = self.reader_edits(&sentence, care);
+            }
+            if edits.is_empty() && reading > 0 {
+                break;
+            }
+            for (start, end, text) in edits.into_iter().rev() {
+                let old = sentence[start..end].trim();
+                if !old.eq_ignore_ascii_case(&text) {
+                    changed.push(old.to_string());
+                }
+                sentence.replace_range(start..end, &text);
+            }
         }
-        if fixes.is_empty() {
-            return line;
-        }
-        let mut fixed = sentence.to_string();
-        for fix in fixes.iter().rev() {
-            fixed.replace_range(fix.start..fix.end, &fix.replacement);
-        }
-        format!("{}{fixed}", &line[..start])
+        changed.reverse();
+        (format!("{}{sentence}", &line[..start]), changed)
     }
+
+    fn rule_edits(&mut self, sentence: &str, capitals: bool) -> Vec<(usize, usize, String)> {
+        let mut fixes = self.grammar.check(sentence);
+        fixes.retain(|fix| {
+            let old = &sentence[fix.start..fix.end];
+            !self.kept.contains(&old.trim().to_lowercase())
+                && (capitals || !fix.replacement.eq_ignore_ascii_case(old))
+        });
+        fixes
+            .into_iter()
+            .map(|fix| (fix.start, fix.end, fix.replacement))
+            .collect()
+    }
+
+    fn reader_edits(&mut self, sentence: &str, care: Care) -> Vec<(usize, usize, String)> {
+        if !self.grammar.mostly_english(sentence) {
+            return Vec::new();
+        }
+        let Some(edits) = self.reader.as_mut().and_then(|r| r.edits(sentence).ok()) else {
+            return Vec::new();
+        };
+        edits
+            .into_iter()
+            .filter(|edit| {
+                let old = sentence[edit.start..edit.end].trim();
+                let name = old != "I"
+                    && old.starts_with(char::is_uppercase)
+                    && !sentence[..edit.start].trim().is_empty();
+                edit.sure >= care.grammar_bar() && !name && !self.keeps(&old.to_lowercase())
+            })
+            .map(|edit| (edit.start, edit.end, edit.text))
+            .collect()
+    }
+}
+
+fn sentence_start(text: &str) -> usize {
+    text.rfind(|c| SENTENCE_ENDS.contains(c))
+        .map_or(0, |i| i + 1)
 }
 
 fn capitalised(word: &str) -> bool {

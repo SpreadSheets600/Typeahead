@@ -179,6 +179,7 @@ impl Grammar {
 
             if let Some(((prev_start, _), subject)) = prev
                 && let Some(verb) = agreeing(&subject.to_lowercase(), &lower)
+                && !next.is_some_and(|next| next.eq_ignore_ascii_case("be"))
                 && opens_clause(sentence, &words, i - 1, prev_start)
             {
                 fixes.push(Fix {
@@ -240,7 +241,7 @@ impl Grammar {
         fixes
     }
 
-    fn mostly_english(&self, sentence: &str) -> bool {
+    pub(crate) fn mostly_english(&self, sentence: &str) -> bool {
         let words: Vec<String> = spans(sentence)
             .into_iter()
             .map(|(s, e)| sentence[s..e].to_lowercase())
@@ -330,7 +331,7 @@ fn verb_form(sentence: &str, words: &[(usize, usize)], i: usize) -> Option<&'sta
     }
 }
 
-fn article_for(next: &str) -> &'static str {
+pub(crate) fn article_for(next: &str) -> &'static str {
     let lower = next.to_lowercase();
     let starts = |list: &[&str]| list.iter().any(|p| lower.starts_with(p));
     if starts(SILENT_H) {
