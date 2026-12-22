@@ -91,20 +91,27 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 28 | The reader: ELECTRA-small marking every word as typed (`train/tune_reader.py`) | done |
 | 29 | Both models exported with `reduce_range`, so they score the same on CPUs without VNNI | done |
 
-Last CI eval, against v2.0.0 on the same tests:
+Last CI eval, against v2.1.0 on the same tests:
 
-| Test | v2.0.0 | Now |
+| Test | v2.1.0 | Now |
 | :-- | :-- | :-- |
 | Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
-| 393 chat lines, one slip | 339 repaired, 5 made worse | 334 repaired, 5 made worse |
-| 375 chat lines, two slips | 275 repaired, 47 made worse | 310 repaired, 22 made worse |
-| 395 chat lines, a misplaced space | 133 repaired, 203 changed but not right | 331 repaired, 15 changed but not right |
-| 120 lines with an unknown name, tool or Hinglish word | 23 changed | 14 changed |
-| 96 formal typos | 85 repaired, 1 made worse | 83 repaired, 2 made worse |
-| The owner's own typo lines | 14 of 21 | 16 of 21 |
-| Memory after startup | 87 MB | 87 MB |
+| 102 casual lines to leave alone | 3 changed | 3 changed |
+| 115 grammar mistakes | 16 right, 3 changed but not right | 67 right, 3 changed but not right |
+| 353 slips that make another real word | 15 repaired, 32 made worse | 274 repaired, 21 made worse |
+| 393 chat lines, one slip | 334 repaired, 5 made worse | 358 repaired, 4 made worse |
+| 375 chat lines, two slips | 310 repaired, 22 made worse | 308 repaired, 27 made worse |
+| 395 chat lines, a misplaced space | 331 repaired, 15 changed but not right | 357 repaired, 15 changed but not right |
+| 120 lines with an unknown name, tool or Hinglish word | 15 changed | 9 changed |
+| 96 formal typos | 83 repaired, 2 made worse | 86 repaired, 1 made worse |
+| The owner's own typo lines | 17 of 21 | 17 of 21 |
+| Memory after startup | 87 MB | 119 MB |
+| Check on Enter | none | half within 8 ms, slowest 39 ms |
 
-With 75 examples of a person's slips learned, 256 of 304 such typos are repaired, up from 245.
+With 75 examples of a person's slips learned, 270 of 304 such typos are repaired, up from 258.
+
+The bar for the reader's edits (0.85 on Balanced) comes from held-out text, not from these tests. At 0.85 it changes 5 of
+3,000 clean chat lines, at 0.7 it changes 14.
 
 Tried and dropped:
 
@@ -116,9 +123,12 @@ Tried and dropped:
 
 ## Next
 
-- The owner's typos still missed: `thesere`, `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
-- Names and tools the dictionary doesn't know can still be changed (`ankita` to `anita`) until the fix is taken back
+- The owner's typos still missed: `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
+- Names and tools the dictionary doesn't know can still be changed (`aniket` to `anime`) until the fix is taken back
   twice. A list of names would help.
+- Grammar still missed: `do she know`, a noun far from its verb (`the people in my class is`), question order
+  (`where you are going`), and `its` for `it's`.
+- Dialect such as `it do be like that` is corrected, and slang typed by slip (`yo` for `you`) is left alone.
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
 - Open review issue: fail closed when a password field can't be detected.

@@ -151,12 +151,24 @@ scripts are in [`train/`](train).
 
 ## How well it works
 
-RESULTS
+| Test | Before the reader (2.1) | Now (2.2) |
+| :-- | --: | --: |
+| Correct words changed, of 4,361 | 0 | **0** |
+| Chat lines with one slip, repaired | 85% | **91%** |
+| Chat lines with two slips, repaired | 83% | **82%** |
+| Misplaced spaces, repaired | 84% | **90%** |
+| Real words typed by mistake (`form` for `from`), repaired | 4% | **78%** |
+| Grammar mistakes, corrected | 14% | **58%** |
+| Unknown names and tools wrongly changed, of 120 | 15 | **9** |
+| Memory after startup | 87 MB | **119 MB** |
+
+The check on <kbd>Enter</kbd> took 39 ms at the slowest.
 
 Each test runs on every change, on Windows. The sentences are kept out of the training data. The test files are in
 [`engine/eval`](engine/eval).
 
-It still gets things wrong. The most common misses are listed in the [design notes](docs/design.md#next).
+It still gets things wrong: about 7% of lines with two slips in them end up with a wrong word, and 3 of 102 casual lines
+that were fine get changed. The most common misses are listed in the [design notes](docs/design.md#next).
 
 ## Build it
 
