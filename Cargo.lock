@@ -1002,7 +1002,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "fst",
  "ort",
@@ -4878,7 +4878,7 @@ dependencies = [
 
 [[package]]
 name = "typeahead"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "engine",
  "gpui",
