@@ -591,7 +591,7 @@ impl Session {
                         .flatten()
                 });
             if let Some(fixed) = sure {
-                if self.speller.fixable(word) {
+                if !fixed.eq_ignore_ascii_case(word) {
                     self.fixed_words
                         .insert(fixed.to_lowercase(), word.to_string());
                 }
