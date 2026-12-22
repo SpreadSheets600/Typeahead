@@ -76,13 +76,13 @@ They look at a sentence in opposite ways.
 flowchart TB
     subgraph guesser["Guesser · 20 MB"]
         direction TB
-        A["we ate <b>?</b> at nine"] --> B["hides the word and<br>ranks what could go there"]
-        B --> C["dinner ✓<br>lunch ✓<br>diner ✗"]
+        A["i got it <b>?</b> the shop"] --> B["hides the word and<br>ranks what could go there"]
+        B --> C["from ✓<br>at ✓<br>form ✗"]
     end
     subgraph reader["Reader · 14 MB"]
         direction TB
-        X["we ate diner at nine"] --> Y["sees every word as typed<br>and marks each one"]
-        Y --> Z["we: fine · ate: fine<br><b>diner: wrong word</b><br>at: fine · nine: fine"]
+        X["i got it form the shop"] --> Y["sees every word as typed<br>and marks each one"]
+        Y --> Z["i: fine · got: fine · it: fine<br><b>form: should be from</b><br>the: fine · shop: fine"]
     end
 ```
 
@@ -98,12 +98,12 @@ only make small, predictable edits, so it can't invent something you never said.
 
 ```mermaid
 flowchart LR
-    S["she have two brother<br>and want to be doctor"] --> M["<b>have</b> → has<br><b>brother</b> → s form<br><b>want</b> → s form<br><b>doctor</b> → add <i>a</i> before"]
-    M --> O["she has two brothers<br>and wants to be a doctor"]
+    S["she have two cat and<br>is look for a new house"] --> M["<b>have</b> → has<br><b>cat</b> → s form<br><b>look</b> → ing form"]
+    M --> O["she has two cats and is<br>looking for a new house"]
 ```
 
-A mark is only used when the reader is very sure of it. Then it reads the result again, up to three times, because one
-fix can uncover another.
+A mark is only used when the reader is very sure of it. Then it reads the result again, up to four times in all, because
+one fix can uncover another: once `should of went` is `should have went`, it can become `should have gone`.
 
 ### When it checks
 

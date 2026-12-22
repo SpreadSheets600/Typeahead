@@ -31,7 +31,7 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
                 once the word after it is typed (sentence model)            (~10 ms)
   0.7 s pause   the same check for every word of the sentence, with the
   or sentence   words on both sides, from what was typed, not from the fix;
-  end           then grammar: rules, then the reader's edits, up to three
+  end           then grammar: rules, then the reader's edits, up to four
                 readings (no capitals on a pause)
   Enter         the same check on the last sentence, holding Enter for at
                 most 200 ms; lines of one or two words are left alone
