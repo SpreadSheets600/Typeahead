@@ -2,58 +2,173 @@
 
 <img src="app/assets/icon.png" width="88" alt="Typeahead icon">
 
-# Typeahead v2
+# Typeahead
 
-**Spelling, grammar and next-word help in every Windows app, in under 200 MB.**
+**Type without looking. It fixes the rest.**
+
+Spelling, spacing, grammar and next words in every Windows app.<br>
+Two small models on your own PC, in about 120 MB of memory. Nothing you type leaves it.
+
+[Download](https://github.com/SpreadSheets600/Typeahead/releases/latest) · [How it works](#how-it-works) · [How well it works](#how-well-it-works) · [Design notes](docs/design.md)
 
 </div>
 
-> [!NOTE]
-> This is the `v2` branch, a rewrite being tested. The released app is v1, on `main`.
+```text
+you type      i wsa thinkin gwe shuold of went their yesterday
+you get       I was thinking we should have gone there yesterday
+```
 
-Typeahead sits in the tray and works in whatever you type in:
+## What it does
 
-| | What it does |
+| | |
 | :-- | :-- |
-| **Spelling** | When you finish a word, every way to read that spot is compared with the sentence around it: fix the word (swapped, missing, extra or neighbouring letters, up to two slips), split words run together (`ofthe`), join a split one (`impor tant`), or move a space that landed a letter early or late (`lik eit` → `like it`). It is fixed only when one reading clearly wins. Stop typing for a moment, or end the sentence, and the whole sentence is checked again, except the word you are still typing. The dictionary has 83,000 English words. Known words, command words and your own words are never touched, and no fix ever offers a rude word. |
-| **Grammar** | When you pause or finish a sentence, these are fixed: `a apple`, repeated words, `could of`, `more better`, verbs that don't agree (`he have`, `they wants`, `these is`, `there is many`) and tenses (`didn't went`, `did you saw`, `have went`, `yesterday I go`). A finished sentence also gets its capital. As you type, commonly confused words (`their`/`there`/`they're`, `your`/`you're`, `its`/`it's`, `then`/`than`, `is`/`are`) are fixed when the sentence clearly calls for the other one. |
-| **Context** | A small sentence model (BERT-mini, 19 MB, tuned on chat text with typos) picks the reading that fits the words around it, catches real words typed by mistake (`three are`), and ranks suggestions. |
-| **Suggestions** | A strip near the caret offers completions of the word you are typing, or the next word. <kbd>Tab</kbd> takes the first, <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> another. Your own words and phrases come first. |
-| **Shortcuts** | Type `;name` and a space and it becomes the text you saved under that name, in any app. |
-| **Hindi and Bengali** | Hindi and Bengali written in English letters are known words, never flagged, and a sentence that is mostly not English is left alone. |
-| **Learns you** | <kbd>Backspace</kbd> right after a fix takes it back; do that twice for the same word and it is yours. Erase a typo and retype it the same way twice and it is fixed for you from then on. The slips you make often (`b` for `f`, a dropped `e`) count as more likely. A fix you take back is left alone for the rest of the line. A new word you use five times becomes yours. Your own two- and three-word phrases rank first in suggestions, recent ones above old, and words you use often win close spelling calls. Only counts are kept, never your text. Password boxes are never read. |
-| **Out of the way** | Terminals are left alone. If you keep typing while a fix is prepared, the fix is dropped instead of garbling your text. |
+| **Spelling** | Swapped, missing, extra and neighbouring letters, up to two slips in a word. |
+| **Spacing** | Words run together (`ofthe`), split (`impor tant`), or with the space a letter early or late (`lik eit` → `like it`). |
+| **Wrong but real words** | `form` for `from`, `their` for `there`, when the sentence shows you meant the other one. |
+| **Grammar** | Verb forms and tenses, plurals, missing or extra small words, prepositions, `could of`. |
+| **Next words** | A strip near the caret completes the word or offers the next. Your own phrases come first. |
+| **Shortcuts** | Type `;email` and a space, and it becomes the text you saved. |
+| **Hindi and Bengali** | Words written in English letters are known words. They are never flagged. |
+| **Your habits** | It learns your words and the slips you make most. Only counts are kept, never your text. |
+
+It leaves terminals, password boxes and full-screen games alone. If you keep typing while a fix is being worked out, the
+fix is dropped rather than garbling your text.
 
 ## Get it
 
-Download `typeahead.exe` from the latest Windows build on the `v2` branch (Actions, artifact `typeahead-windows`) and run
-it. Right-click the tray icon for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
+1. Download `typeahead.exe` from the [latest release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and run it. There is no installer.
+2. It sits in the tray. Right-click it for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
 
-**Settings...** opens the settings window (the same exe, run as `typeahead.exe --settings`): spelling and how careful it is (careful, balanced or eager), grammar, suggestions, your words, text shortcuts like `;name`, start with Windows and the apps to leave alone. Changes apply within a second. Your data lives in
-`%LOCALAPPDATA%\Typeahead\`: `settings.txt` and `learned.txt`.
-
-| Key | Action |
+| Key | What happens |
 | :-- | :-- |
-| <kbd>Tab</kbd> | take the first suggestion |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | take another |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | show or hide the strip |
-| <kbd>Backspace</kbd> after a fix | undo it and keep your word |
+| <kbd>Backspace</kbd> right after a fix | takes it back. Do that twice for a word and it is yours for good |
+| <kbd>Tab</kbd> | takes the first suggestion |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | takes another |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | shows or hides the strip |
+
+In the settings you choose how careful it is (careful, balanced or eager), whether <kbd>Enter</kbd> checks the sentence
+first, your words, your shortcuts and which apps to leave alone.
 
 ## How it works
 
-See [docs/design.md](docs/design.md). In short: the word lists, the word-pair list and a SymSpell index are compiled into
-fst files at build time and read straight from the exe, so they cost no heap. One `Session` in `engine/` holds the whole
-typing pipeline; `app/` is the Windows layer (keyboard hook, caret position, strip and tray) and the settings window
-(GPUI, in its own process so it never adds to the running app's memory).
+Three things decide every fix: a **dictionary** that knows what could have been meant, a **reader** that spots what looks
+wrong, and a **guesser** that knows what fits.
+
+```mermaid
+flowchart LR
+    T(["you type<br><b>lik eit</b>"]) --> R{"<b>Reader</b><br>does it look wrong?"}
+    R -- no --> L(["left alone"])
+    R -- yes --> D["<b>Dictionary</b><br>what could it be?<br><i>like it · lick it · like bit</i>"]
+    D --> G["<b>Guesser</b><br>what fits this sentence?"]
+    G --> W{"one clear<br>winner?"}
+    W -- no --> L
+    W -- yes --> F(["<b>like it</b>"])
+```
+
+It needs both a reason to doubt what you typed and a clear winner to replace it. If either is missing, your text stays.
+
+### The two models
+
+Both are small transformers, the family of models behind modern language tools, cut down to a few million numbers each.
+They look at a sentence in opposite ways.
+
+```mermaid
+flowchart TB
+    subgraph guesser["Guesser · 20 MB"]
+        direction TB
+        A["we ate <b>?</b> at nine"] --> B["hides the word and<br>ranks what could go there"]
+        B --> C["dinner ✓<br>lunch ✓<br>diner ✗"]
+    end
+    subgraph reader["Reader · 14 MB"]
+        direction TB
+        X["we ate diner at nine"] --> Y["sees every word as typed<br>and marks each one"]
+        Y --> Z["we: fine · ate: fine<br><b>diner: wrong word</b><br>at: fine · nine: fine"]
+    end
+```
+
+- **The guesser** (BERT-mini) never sees your typo. It answers "what belongs here?", which is how it picks between
+  readings and offers next words.
+- **The reader** (ELECTRA-small) sees exactly what you typed. That is how it can tell an unknown name from a typo, and
+  notice a word that is spelled right but wrong.
+
+### How the reader fixes grammar
+
+It doesn't rewrite sentences. It gives each word one of about 200 marks, and a word-form table does the rest. It can
+only make small, predictable edits, so it can't invent something you never said.
+
+```mermaid
+flowchart LR
+    S["she have two brother<br>and want to be doctor"] --> M["<b>have</b> → has<br><b>brother</b> → s form<br><b>want</b> → s form<br><b>doctor</b> → add <i>a</i> before"]
+    M --> O["she has two brothers<br>and wants to be a doctor"]
+```
+
+A mark is only used when the reader is very sure of it. Then it reads the result again, up to three times, because one
+fix can uncover another.
+
+### When it checks
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant App as Typeahead
+    You->>App: finish a word
+    App-->>You: fixes that word
+    You->>App: stop for 0.7 seconds
+    App-->>You: checks the whole sentence, now that it knows what came after
+    You->>App: press Enter
+    Note over App: holds Enter for 0.2 s at most
+    App-->>You: fixes the last sentence, then sends it
+```
+
+A pause never touches the word you are still typing. Lines of one or two words, like a search, are left alone on Enter.
+
+### How it learns you
+
+```mermaid
+flowchart LR
+    A["you take a fix back<br>twice"] --> B["that word is yours"]
+    C["you retype a typo<br>the same way twice"] --> D["it is fixed for you<br>from then on"]
+    E["you often hit <b>b</b><br>for <b>f</b>"] --> F["that slip counts<br>as more likely"]
+    G["you reuse a phrase"] --> H["it is suggested first"]
+```
+
+All of it is counts in one text file, `%LOCALAPPDATA%\Typeahead\learned.txt`. Open it, edit it, or delete it.
+
+### How the reader was trained
+
+```mermaid
+flowchart LR
+    C["clean sentences<br>from open chat data"] --> M["mistakes made<br>on purpose"]
+    N["names, slang,<br>Hindi and Bengali words"] -- "marked as fine" --> M
+    P["sentence pairs with<br>learner mistakes"] --> T
+    M --> T["<b>ELECTRA-small</b><br>learns to mark<br>each word"]
+    T --> E["shrunk to 14 MB"]
+```
+
+Because the mistakes are made on purpose, the right answer is always known. They copy real ones: neighbouring keys,
+dropped letters, a space in the wrong place, a wrong tense, a missing `the`. No one's private typing was used. The
+scripts are in [`train/`](train).
+
+## How well it works
+
+RESULTS
+
+Each test runs on every change, on Windows. The sentences are kept out of the training data. The test files are in
+[`engine/eval`](engine/eval).
+
+It still gets things wrong. The most common misses are listed in the [design notes](docs/design.md#next).
 
 ## Build it
 
 ```sh
-cargo test -p engine -p typeahead -- --nocapture   # prints the speller and grammar eval reports
-cargo build --release -p typeahead                 # Windows exe
+cargo build --release -p typeahead                 # typeahead.exe
+cargo test -p engine -p typeahead -- --nocapture   # tests, with the full reports
 ```
 
-CI runs both on Windows for every push and pull request, uploads the exe, and reports its memory after startup.
+| Folder | What's inside |
+| :-- | :-- |
+| `engine/` | the whole typing pipeline, with no Windows code. Models and word lists are built into the exe |
+| `app/` | the keyboard hook, the strip, the tray and the settings window |
+| `train/` | how the models and word lists were made |
 
-The word lists in `engine/assets` come from public frequency lists (see `engine/assets/NOTICE.txt`); the Hindi and
-Bengali lists are built by `train/romanized.py` and `train/romanized_rare.py`.
+Models, data and their licences are listed in [`engine/assets/NOTICE.txt`](engine/assets/NOTICE.txt).
