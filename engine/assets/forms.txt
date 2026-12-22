@@ -12214,7 +12214,3 @@ software	softwares	-	-	-	-
 hardware	hardwares	-	-	-	-
 feedback	feedbacks	-	-	-	-
 music	musics	-	-	-	-
-vocabulary	vocabularys	-	-	-	-
-scenery	scenerys	-	-	-	-
-jewelry	jewelrys	-	-	-	-
-machinery	machinerys	-	-	-	-

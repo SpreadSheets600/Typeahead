@@ -28,7 +28,6 @@ pub struct Mark {
     pub start: usize,
     pub end: usize,
     pub keep: f32,
-    pub typo: f32,
     best: Tag,
     sure: f32,
 }
@@ -100,10 +99,8 @@ impl Reader {
         }
         ids.push(TOKENS.sep);
         let tags = &self.tags;
-        let chance = |row: &[f32], of: Tag| {
-            let at = tags.iter().position(|tag| *tag == of);
-            at.map_or(0.0, |at| row[at])
-        };
+        let keep = tags.iter().position(|tag| *tag == Tag::Keep);
+        let keep = keep.ok_or("tags.txt has no keep")?;
         let outputs = self
             .session
             .run(ort::inputs![
@@ -123,8 +120,7 @@ impl Reader {
                 Mark {
                     start,
                     end,
-                    keep: chance(row, Tag::Keep),
-                    typo: chance(row, Tag::Typo),
+                    keep: row[keep],
                     best: tags[best],
                     sure: row[best],
                 }
@@ -268,7 +264,7 @@ mod tests {
     fn doubts_a_typo_more_than_a_name() {
         let mut reader = Reader::bundled().unwrap();
         let marks = reader.marks("i will ask sneha abuot it tomorrow").unwrap();
-        assert!(marks[4].typo > 0.8, "{marks:?}");
-        assert!(marks[3].typo < 0.2, "{marks:?}");
+        assert!(marks[4].keep < 0.3, "{marks:?}");
+        assert!(marks[3].keep > marks[4].keep, "{marks:?}");
     }
 }

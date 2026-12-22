@@ -14,7 +14,7 @@ COMMON = 60_000
 NOT_BASES = {"good", "be", "am", "is", "are", "was", "were", "been", "being", "i", "a", "an", "us", "as", "his", "this", "the"}
 
 UNCOUNTED = """information advice furniture homework equipment luggage baggage knowledge research software hardware
-feedback evidence traffic progress weather music luck stuff vocabulary scenery jewelry machinery""".split()
+feedback evidence traffic progress weather music luck stuff""".split()
 
 
 def counts() -> dict[str, int]:
