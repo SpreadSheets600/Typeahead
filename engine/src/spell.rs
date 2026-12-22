@@ -87,7 +87,7 @@ pub type Rescore<'a> = &'a mut dyn FnMut(&[&str]) -> Option<Vec<f32>>;
 
 const RESCORED: usize = 6;
 
-const MIN_SPLIT_COUNT: u64 = 1_000_000;
+const MIN_SPLIT_COUNT: u64 = 5_000_000;
 
 const SPLIT_SHORT: &[&str] = &[
     "a", "i", "an", "to", "of", "in", "on", "is", "it", "be", "we", "me", "my", "go", "do", "no",
@@ -238,8 +238,24 @@ impl Speller {
         &self,
         word: &str,
         prev: Option<&str>,
-        rescore: Option<Rescore>,
+        mut rescore: Option<Rescore>,
         whole_sentence: bool,
+    ) -> Option<String> {
+        let mut within =
+            |wide| self.nearest_within(word, prev, rescore.as_mut().map(|r| &mut **r), wide);
+        within(false).or_else(|| {
+            (whole_sentence && word.len() >= 4)
+                .then(|| within(true))
+                .flatten()
+        })
+    }
+
+    fn nearest_within(
+        &self,
+        word: &str,
+        prev: Option<&str>,
+        rescore: Option<Rescore>,
+        wide: bool,
     ) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
@@ -259,9 +275,7 @@ impl Speller {
         };
         let mut english = within(1);
         let one_edit_found = !english.is_empty();
-        if whole_sentence && rescore.is_some() && typed.len() >= 4
-            || !one_edit_found && typed.len() >= MIN_TWO_EDITS
-        {
+        if wide && rescore.is_some() || !one_edit_found && typed.len() >= MIN_TWO_EDITS {
             english.extend(within(2));
         }
         let romanized = edits1(word)
