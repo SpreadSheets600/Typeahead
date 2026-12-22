@@ -241,20 +241,19 @@ impl Speller {
         mut rescore: Option<Rescore>,
         whole_sentence: bool,
     ) -> Option<String> {
-        let mut within =
-            |wide| self.nearest_within(word, prev, rescore.as_mut().map(|r| &mut **r), wide);
-        within(false).or_else(|| {
-            (whole_sentence && word.len() >= 4)
-                .then(|| within(true))
-                .flatten()
-        })
+        self.nearest_within(word, prev, &mut rescore, false)
+            .or_else(|| {
+                (whole_sentence && word.len() >= 4)
+                    .then(|| self.nearest_within(word, prev, &mut rescore, true))
+                    .flatten()
+            })
     }
 
     fn nearest_within(
         &self,
         word: &str,
         prev: Option<&str>,
-        rescore: Option<Rescore>,
+        rescore: &mut Option<Rescore>,
         wide: bool,
     ) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
@@ -285,7 +284,7 @@ impl Speller {
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let mut confirmed = false;
-        if let Some(rescore) = rescore
+        if let Some(rescore) = rescore.as_mut()
             && near.len() > 1
             && near.iter().take(RESCORED).all(|c| c.english)
         {
