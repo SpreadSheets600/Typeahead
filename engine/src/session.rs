@@ -53,7 +53,7 @@ const MIN_DOUBT: f32 = 0.1;
 
 const STRONG_DOUBT: f32 = 0.6;
 
-const READINGS: usize = 3;
+const READINGS: usize = 4;
 
 const PERSONAL_WEIGHT: f32 = 0.5;
 
@@ -818,7 +818,12 @@ impl Session {
         let at = trimmed.len() - word.len();
         let after_space = trimmed[..at].chars().last().is_none_or(char::is_whitespace);
         let lower = word.to_lowercase();
-        if word.is_empty() || word.contains('\'') || !after_space || self.keeps(&lower) {
+        if word.is_empty()
+            || word.contains('\'')
+            || !after_space
+            || self.keeps(&lower)
+            || do_be(&lower, &line[at + word.len()..])
+        {
             return None;
         }
         let confusable: Vec<String> = CONFUSABLE
@@ -894,7 +899,7 @@ impl Session {
     }
 
     fn keeps(&self, word: &str) -> bool {
-        self.kept.contains(word) || self.learned.knows(word)
+        self.kept.contains(word) || self.learned.knows(word) || slang(word)
     }
 
     fn second_pass(&mut self, mut line: String, care: Care) -> (String, Vec<String>) {
@@ -939,16 +944,12 @@ impl Session {
         let end = line.len() - line.chars().last().map_or(0, char::len_utf8);
         let start = sentence_start(&line[..end]);
         let (mut sentence, mut changed) = (line[start..].to_string(), Vec::new());
-        for reading in 0..READINGS {
-            let mut edits = if reading == 0 {
-                self.rule_edits(&sentence, capitals)
-            } else {
-                Vec::new()
-            };
+        for _ in 0..READINGS {
+            let mut edits = self.rule_edits(&sentence, capitals);
             if edits.is_empty() {
                 edits = self.reader_edits(&sentence, care);
             }
-            if edits.is_empty() && reading > 0 {
+            if edits.is_empty() {
                 break;
             }
             for (start, end, text) in edits.into_iter().rev() {
@@ -990,11 +991,24 @@ impl Session {
                 let name = old != "I"
                     && old.starts_with(char::is_uppercase)
                     && !sentence[..edit.start].trim().is_empty();
-                edit.sure >= care.grammar_bar() && !name && !self.keeps(&old.to_lowercase())
+                edit.sure >= care.grammar_bar()
+                    && !name
+                    && !self.keeps(&old.to_lowercase())
+                    && !do_be(old, &sentence[edit.end..])
             })
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect()
     }
+}
+
+fn slang(word: &str) -> bool {
+    include_str!("../assets/slang.txt")
+        .lines()
+        .any(|line| line.split('\t').next() == Some(word))
+}
+
+fn do_be(word: &str, right: &str) -> bool {
+    word == "do" && right.starts_with(" be ")
 }
 
 fn sentence_start(text: &str) -> usize {
@@ -1190,6 +1204,19 @@ mod tests {
         let mut session = Session::new(Learned::default());
         typed(&mut session, "he have a car ");
         assert_eq!(pause(&mut session), "he has a car ");
+    }
+
+    #[test]
+    fn leaves_slang_alone() {
+        for line in [
+            "gg well played ",
+            "ima head out now ",
+            "it do be like that ",
+        ] {
+            let mut session = Session::new(Learned::default());
+            typed(&mut session, line);
+            assert_eq!(pause(&mut session), line);
+        }
     }
 
     #[test]
