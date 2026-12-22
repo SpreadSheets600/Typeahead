@@ -664,8 +664,8 @@ impl Session {
         if text == format!("{}{now}", &left[from..]) {
             return None;
         }
-        let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
         if words.len() == slots {
+            let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
             for (typed, fixed) in pieces.zip(words.iter()) {
                 if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
                 {
