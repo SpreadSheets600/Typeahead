@@ -304,7 +304,7 @@ fn chat_report() {
 fn grammar_leaves_clean_text_alone() {
     let mut grammar = Grammar::default();
     let mut flagged = 0;
-    for line in lines() {
+    for line in lines().into_iter().chain(CHAT.lines().map(str::to_string)) {
         for fix in grammar.check(&line) {
             flagged += 1;
             println!(
