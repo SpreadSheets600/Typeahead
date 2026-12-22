@@ -238,23 +238,8 @@ impl Speller {
         &self,
         word: &str,
         prev: Option<&str>,
-        mut rescore: Option<Rescore>,
+        rescore: Option<Rescore>,
         whole_sentence: bool,
-    ) -> Option<String> {
-        self.nearest_within(word, prev, &mut rescore, false)
-            .or_else(|| {
-                (whole_sentence && word.len() >= 4)
-                    .then(|| self.nearest_within(word, prev, &mut rescore, true))
-                    .flatten()
-            })
-    }
-
-    fn nearest_within(
-        &self,
-        word: &str,
-        prev: Option<&str>,
-        rescore: &mut Option<Rescore>,
-        wide: bool,
     ) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
         let candidate = |c: String, count: u64, english: bool| Candidate {
@@ -274,8 +259,9 @@ impl Speller {
         };
         let mut english = within(1);
         let one_edit_found = !english.is_empty();
-        if wide && rescore.is_some() || !one_edit_found && typed.len() >= MIN_TWO_EDITS {
-            english.extend(within(2));
+        let short_two = whole_sentence && typed.len() == 4;
+        if !one_edit_found && (typed.len() >= MIN_TWO_EDITS || short_two) {
+            english = within(2);
         }
         let romanized = edits1(word)
             .into_iter()
@@ -284,7 +270,7 @@ impl Speller {
         let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let mut confirmed = false;
-        if let Some(rescore) = rescore.as_mut()
+        if let Some(rescore) = rescore
             && near.len() > 1
             && near.iter().take(RESCORED).all(|c| c.english)
         {
@@ -307,8 +293,8 @@ impl Speller {
         }
         let best = near.first()?;
         let reachable = distance(word.as_bytes(), best.word.as_bytes()) < 2
-            || confirmed
-            || !one_edit_found && typed.len() >= MIN_TWO_EDITS;
+            || typed.len() >= MIN_TWO_EDITS
+            || confirmed;
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
         let allowed = typed.len() > 3 || best.swap || backed || confirmed;
         let clear = confirmed
