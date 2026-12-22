@@ -1,64 +1,46 @@
-"""Exports a small BERT masked language model as int8 ONNX for the engine's context scorer.
+"""Exports a tuned BERT masked language model as int8 ONNX for the engine.
 
-    python export_context.py OUT_DIR [MODEL REVISION]
+    python export_context.py MODEL_DIR OUT_DIR
 
-Writes OUT_DIR/context.onnx and OUT_DIR/vocab.txt, then prints the model's guesses for a few
-masked sentences so a bad export is obvious. MODEL defaults to Google's BERT-mini (4 layers,
-256 wide, 11M parameters, Apache 2.0), read from its safetensors revision: weights only, no
-pickled code.
+The graph takes the token ids and the masked positions, and only runs the output layer there.
 """
 
-import shutil
 import sys
 from pathlib import Path
 
-import numpy as np
-import onnxruntime
 import torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
-from transformers import BertForMaskedLM, BertTokenizer
+from transformers import BertForMaskedLM
 
-out = Path(sys.argv[1])
-name, revision = sys.argv[2:4] if len(sys.argv) > 3 else ("google/bert_uncased_L-4_H-256_A-4", "refs/pr/2")
-out.mkdir(parents=True, exist_ok=True)
 
-model, info = BertForMaskedLM.from_pretrained(
-    name, revision=revision, use_safetensors=True, output_loading_info=True
-)
-missing = [k for k in info["missing_keys"] if k.startswith("cls.")]
-if missing:
-    sys.exit(f"{name} has no masked-LM head ({missing[:3]}); its guesses would be random")
-model.eval()
-tokenizer = BertTokenizer.from_pretrained(name)
+class Guesses(torch.nn.Module):
+    def __init__(self, model: BertForMaskedLM) -> None:
+        super().__init__()
+        self.model = model
 
-ids = torch.ones(1, 8, dtype=torch.long)
-fp32 = out / "fp32.onnx"
-torch.onnx.export(
-    model,
-    (ids, torch.ones_like(ids), torch.zeros_like(ids)),
-    fp32,
-    input_names=["input_ids", "attention_mask", "token_type_ids"],
-    output_names=["logits"],
-    dynamic_axes={n: {1: "length"} for n in ["input_ids", "attention_mask", "token_type_ids"]}
-    | {"logits": {1: "length"}},
-    opset_version=17,
-    dynamo=False,
-)
-quantize_dynamic(fp32, out / "context.onnx", weight_type=QuantType.QInt8)
-fp32.unlink()
-shutil.copy(tokenizer.vocab_file, out / "vocab.txt")
-print(f"context.onnx: {(out / 'context.onnx').stat().st_size / 1e6:.1f} MB")
+    def forward(self, input_ids: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
+        return self.model.cls(self.model.bert(input_ids)[0][0][positions])
 
-session = onnxruntime.InferenceSession(str(out / "context.onnx"))
-for text in [
-    "i want it to [MASK] better.",
-    "do you have any [MASK] what happened?",
-    "there [MASK] three of them.",
-    "we train small neural [MASK] on text.",
-]:
-    enc = tokenizer(text, return_tensors="np")
-    feed = {k: v.astype(np.int64) for k, v in enc.items()}
-    logits = session.run(["logits"], feed)[0][0]
-    at = list(enc["input_ids"][0]).index(tokenizer.mask_token_id)
-    best = np.argsort(-logits[at])[:5]
-    print(text, "->", tokenizer.convert_ids_to_tokens(best))
+
+def main(model_dir: str, out_dir: str) -> None:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    model = BertForMaskedLM.from_pretrained(model_dir).eval()
+    fp32 = out / "fp32.onnx"
+    torch.onnx.export(
+        Guesses(model),
+        (torch.full((1, 12), 2000), torch.tensor([3, 4])),
+        fp32,
+        input_names=["input_ids", "positions"],
+        output_names=["logits"],
+        dynamic_axes={"input_ids": {1: "length"}, "positions": {0: "masked"}, "logits": {0: "masked"}},
+        opset_version=17,
+        dynamo=False,
+    )
+    quantize_dynamic(fp32, out / "context.onnx", weight_type=QuantType.QInt8)
+    fp32.unlink()
+    print(f"context.onnx: {(out / 'context.onnx').stat().st_size / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])

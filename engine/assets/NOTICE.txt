@@ -1,3 +1,3 @@
 english_82k.txt, english_2w.txt: English words and word pairs with their counts (frequency dictionaries from the SymSpell project, MIT licence, derived from Google Books n-grams and SCOWL).
-context.onnx, vocab.txt: Google's BERT-mini (google/bert_uncased_L-4_H-256_A-4, Apache License 2.0), exported to int8 ONNX by train/export_context.py.
+context.onnx, vocab.txt: Google's BERT-mini (google/bert_uncased_L-4_H-256_A-4, Apache License 2.0), tuned by train/tune_context.py on HuggingFaceTB/smoltalk (Apache License 2.0) and OpenAssistant/oasst2 (Apache License 2.0), and exported to int8 ONNX by train/export_context.py.
 english_extra.txt: words missing from the lists above, checked against the en_US and en_GB Hunspell dictionaries (built from SCOWL, copyright 2000-2020 Kevin Atkinson, permissive licence) with counts from Peter Norvig's count_1w.txt (MIT licence).
