@@ -1,0 +1,276 @@
+---
+import { Check, Download, FilePenLine, Gamepad2, KeyRound, Minus, Square, SquareTerminal, X } from "@lucide/astro";
+import Base from "../components/Base.astro";
+import GitHub from "../components/GitHub.astro";
+
+const repo = "https://github.com/SpreadSheets600/Typeahead";
+const download = `${repo}/releases/latest`;
+---
+
+<Base
+  title="Typeahead: typos fixed in every Windows app"
+  description="Typeahead fixes spelling and grammar as you type in any Windows app. It runs on your PC and uses 87 MB of memory."
+  icon="/icon.png"
+  themeColor="#dfe8fa"
+>
+  <header class="nav" slot="header">
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="/icon.png" alt="" width="30" height="30" />Typeahead</a>
+      <nav aria-label="Sections">
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#results">Test results</a>
+      </nav>
+      <a class="gh" href={repo} aria-label="GitHub"><GitHub /><span>GitHub</span></a>
+      <a class="btn" href={download}>Download</a>
+    </div>
+  </header>
+
+  <Fragment slot="hero">
+    <div class="wrap">
+      <h1>Keep typing.<br /><em>Typos fix themselves.</em></h1>
+      <p class="sub">
+        Typeahead corrects spelling and grammar in every Windows app as you finish each word. It runs on your PC, and
+        your text never leaves it.
+      </p>
+      <div class="cta">
+        <a class="btn" href={download}><Download />Download for Windows</a>
+        <a class="btn alt" href={repo}><GitHub />View source</a>
+      </div>
+    </div>
+    <div class="window">
+      <div class="bar">
+        <span>Typeahead demo</span>
+        <div class="seg" role="group" aria-label="Choose an example">
+          <button data-scene="chat" aria-pressed="true">Chat</button>
+          <button data-scene="email" aria-pressed="false">Email</button>
+          <button data-scene="notes" aria-pressed="false">Notes</button>
+        </div>
+        <div class="ctl" aria-hidden="true"><Minus /><Square /><X /></div>
+      </div>
+      <div class="desk">
+        <p class="sheet" id="sheet">I could have sworn I left the keys on my desk.</p>
+        <div class="log">
+          <h2>What Typeahead changed</h2>
+          <ul id="log" aria-live="polite"></ul>
+        </div>
+      </div>
+    </div>
+    <p class="caption">A scripted example. Pick an app to play it again.</p>
+  </Fragment>
+
+  <div class="wrap">
+    <dl class="facts">
+      <div><dt>82,000</dt><dd>English words in the dictionary</dd></div>
+      <div><dt>87 MB</dt><dd>of memory after startup</dd></div>
+      <div><dt>0 of 864</dt><dd>correct words changed in our test</dd></div>
+      <div><dt>1 file</dt><dd>to download and run</dd></div>
+    </dl>
+
+    <section class="sec" id="how">
+      <div class="head">
+        <h2>The sentence decides the fix.</h2>
+        <p>
+          A slip can be read several ways. Typeahead tries each reading in your sentence and only changes the text when
+          one is clearly right.
+        </p>
+      </div>
+      <div class="panel dots choose">
+        <div class="seg" role="group" aria-label="Choose a slip">
+          <button data-read="brom" aria-pressed="true">brom</button>
+          <button data-read="a dmake" aria-pressed="false">a dmake</button>
+          <button data-read="three are" aria-pressed="false">three are</button>
+        </div>
+        <p class="ui typed" id="typed" aria-live="polite">The parcel is <mark>brom</mark> Maya.</p>
+        <svg class="wires" viewBox="0 0 900 56" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+          <path vector-effect="non-scaling-stroke" d="M450 0V56M450 0C450 34 150 16 150 56M450 0C450 34 750 16 750 56" />
+        </svg>
+        <ul class="reads" id="reads">
+          <li class="ui win" style="--fit:94%"><b><span>from</span><Check aria-label="Chosen" /></b><p>The parcel is from Maya</p><i></i></li>
+          <li class="ui" style="--fit:16%"><b><span>broom</span></b><p>The parcel is broom Maya</p><i></i></li>
+          <li class="ui" style="--fit:9%"><b><span>bros</span></b><p>The parcel is bros Maya</p><i></i></li>
+        </ul>
+      </div>
+      <p class="caption">Bars are illustrative. A 19 MB sentence model does the scoring, on your PC.</p>
+    </section>
+
+    <section class="sec">
+      <div class="when">
+        <div>
+          <div class="head">
+            <h2>It checks at the moments you pause.</h2>
+          </div>
+          <ol>
+            <li>
+              <button aria-pressed="true" data-on="2" data-note="Spelling: a clear slip in the word you just finished.">
+                <h3>You finish a word</h3><span>Swapped, missing or doubled letters, and words run together.</span>
+              </button>
+            </li>
+            <li>
+              <button aria-pressed="false" data-on="3,4" data-note="Confused words: their, there and they’re. Your and you’re. Then and than.">
+                <h3>You type the next one</h3><span>Words that are spelled right but don’t belong.</span>
+              </button>
+            </li>
+            <li>
+              <button aria-pressed="false" data-on="0,1,2,3,4,5,6" data-note="Every word is checked again, now with the words on both sides. Grammar is fixed too.">
+                <h3>You end the sentence</h3><span>“They was”, “a apple”, “could of”, and the missing capital.</span>
+              </button>
+            </li>
+          </ol>
+        </div>
+        <div class="scope">
+          <div class="ui" aria-live="polite">
+            <div id="scope"><span>They</span> <span>were</span> <span class="on">waiting</span> <span>for</span> <span>their</span> <span>train</span> <span>home.</span></div>
+            <small id="scope-note">Spelling: a clear slip in the word you just finished.</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="features">
+      <div class="head">
+        <h2>It learns how you write.</h2>
+        <p>Your words, your phrases and your languages. Only counts are saved, never what you typed.</p>
+      </div>
+      <div class="bento">
+        <article class="cell w3">
+          <div class="stage art" style="--pos:85% 92%;--zoom:230%">
+            <div style="text-align:center">
+              <div class="strip"><span>tomorrow</span><span>together</span><span>today</span></div>
+              <div class="keys"><span><kbd>Tab</kbd> first word</span><span><kbd>Ctrl</kbd><kbd>1</kbd> to <kbd>5</kbd> any other</span></div>
+            </div>
+          </div>
+          <div class="txt">
+            <h3>Finish words with Tab</h3>
+            <p>A small strip near your cursor offers the rest of the word, or the next one. Phrases you use often come first.</p>
+          </div>
+        </article>
+        <article class="cell w3">
+          <div class="stage art" style="--pos:12% 96%;--zoom:230%">
+            <div class="shortcut">
+              <div class="ui"><code>;email</code><span>maya@example.com</span></div>
+              <div class="ui"><code>;office</code><span>14 Lake Road, 2nd floor</span></div>
+              <div class="ui"><code>;thanks</code><span>Thanks for the quick reply!</span></div>
+            </div>
+          </div>
+          <div class="txt">
+            <h3>Save text you type a lot</h3>
+            <p>Type a semicolon, a name and a space. Your saved text appears in whichever app you’re using.</p>
+          </div>
+        </article>
+        <article class="cell">
+          <div class="stage">
+            <ul class="ui mine">
+              <li>gpui <span>used 5 times</span></li>
+              <li>Ankita <span>put back twice</span></li>
+              <li>tysm <span>added by you</span></li>
+            </ul>
+          </div>
+          <div class="txt">
+            <h3>Your words stay yours</h3>
+            <p>Press Backspace to undo a fix. Do it twice for the same word and Typeahead stops changing it.</p>
+          </div>
+        </article>
+        <article class="cell">
+          <div class="stage"><p class="hing">Kal milte hain,<br />ami ektu late hobo.</p></div>
+          <div class="txt">
+            <h3>Hindi and Bengali are fine</h3>
+            <p>Words written in English letters are recognised. Sentences that are mostly not English are left alone.</p>
+          </div>
+        </article>
+        <article class="cell">
+          <div class="stage">
+            <div class="ui care">
+              <div class="seg" role="group" aria-label="How careful">
+                <button aria-pressed="false" data-care="Fixes typos only.">Careful</button>
+                <button aria-pressed="true" data-care="Fixes typos, and real words that clearly don’t fit, like “three are”.">Balanced</button>
+                <button aria-pressed="false" data-care="Also fixes words that fit the sentence less clearly.">Eager</button>
+              </div>
+              <p id="care" aria-live="polite">Fixes typos, and real words that clearly don’t fit, like “three are”.</p>
+            </div>
+          </div>
+          <div class="txt">
+            <h3>You set how careful it is</h3>
+            <p>Three levels, one switch. A change in settings applies within a second.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="sec" id="results">
+      <div class="proof">
+        <div class="head" style="margin:0">
+          <h2>Tested on typos, and on text that was already right.</h2>
+          <p>
+            Every change to Typeahead runs the same test. In version 2.0, none of the 864 correctly spelled words were
+            touched.
+          </p>
+          <p><a class="link" href={`${repo}/blob/main/docs/design.md`}>Read the design notes</a></p>
+        </div>
+        <div>
+          <div class="meter">
+            <h3>Everyday typos</h3>
+            <div class="track" aria-hidden="true"><i style="flex:89"></i><i style="flex:10"></i><i style="flex:1"></i></div>
+            <ul>
+              <li style="--c:var(--amber)"><b>89%</b> repaired</li>
+              <li style="--c:#cfd5e5"><b>10%</b> not repaired</li>
+              <li style="--c:#d8482e"><b>1%</b> made worse</li>
+            </ul>
+          </div>
+          <div class="meter">
+            <h3>Two slips in one long word</h3>
+            <div class="track" aria-hidden="true"><i style="flex:84"></i><i style="flex:9"></i><i style="flex:7"></i></div>
+            <ul>
+              <li style="--c:var(--amber)"><b>84%</b> repaired</li>
+              <li style="--c:#cfd5e5"><b>9%</b> not repaired</li>
+              <li style="--c:#d8482e"><b>7%</b> made worse</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="head"><h2>It knows when to stay out.</h2></div>
+      <div class="alone">
+        <div><SquareTerminal /><h3>Terminals</h3><p>Commands are never corrected.</p></div>
+        <div><KeyRound /><h3>Password boxes</h3><p>They are never read.</p></div>
+        <div><Gamepad2 /><h3>Full-screen apps</h3><p>Games and presentations are skipped unless you turn them on.</p></div>
+        <div><FilePenLine /><h3>Fast typing</h3><p>If you’ve already moved on, the fix is dropped.</p></div>
+      </div>
+    </section>
+
+    <section class="sec" id="download">
+      <div class="close">
+        <div>
+          <h2>Try it on your next message.</h2>
+          <p>Typeahead is free, and the source is on GitHub. There’s no account to make and nothing to set up first.</p>
+          <div class="cta"><a class="btn" href={download}><Download />Download for Windows</a></div>
+        </div>
+        <ol class="ui steps">
+          <li><div>Download <code>typeahead.exe</code> from the latest release. It’s 73 MB.</div></li>
+          <li><div>Run it. Typeahead sits in the tray and starts working in the apps you use.</div></li>
+          <li><div>Right-click the tray icon to pause it, hide suggestions or open Settings.</div></li>
+        </ol>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot" slot="footer">
+    <div class="wrap">
+      <div>
+        <a class="brand" href="#top"><img src="/icon.png" alt="" width="30" height="30" />Typeahead</a>
+        <p>Spelling, grammar and next-word help for Windows, by <a href="https://spreadsheets600.xyz">SpreadSheets600</a>.</p>
+      </div>
+      <ul>
+        <li><a href={repo}>Source code</a></li>
+        <li><a href={`${repo}/releases`}>Releases</a></li>
+        <li><a href={`${repo}/issues`}>Report a problem</a></li>
+      </ul>
+    </div>
+  </footer>
+</Base>
+
+<script>
+  import "../scripts/demo";
+</script>
