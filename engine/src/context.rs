@@ -75,20 +75,10 @@ impl Context {
         for candidate in candidates {
             let word = self.pieces(candidate);
             if !runs.contains_key(&word.len()) {
-                let ids = self.input(left, word.len(), right);
-                runs.insert(word.len(), self.logits(&ids)?);
+                runs.insert(word.len(), self.guesses(left, word.len(), right)?);
             }
-            let logits = &runs[&word.len()];
-            let at = 1 + left.len();
-            let size = self.tokens.len();
-            let total = word
-                .iter()
-                .enumerate()
-                .map(|(k, &piece)| {
-                    log_softmax(&logits[(at + k) * size..(at + k + 1) * size], piece)
-                })
-                .sum();
-            scores.push(total);
+            let rows = runs[&word.len()].chunks_exact(self.tokens.len());
+            scores.push(rows.zip(&word).map(|(row, &p)| log_softmax(row, p)).sum());
         }
         Ok(scores)
     }
@@ -111,15 +101,10 @@ impl Context {
             let (mut left, mut total) = (left.clone(), 0.0);
             for word in &words {
                 let seen = left[left.len().saturating_sub(MAX_BEFORE)..].to_vec();
-                let at = 1 + seen.len();
                 let key = (seen, masked);
                 if !runs.contains_key(&key) {
-                    let ids = self.input(&key.0, masked, right);
-                    let logits = self.logits(&ids)?;
-                    runs.insert(
-                        key.clone(),
-                        logits[at * size..(at + masked) * size].to_vec(),
-                    );
+                    let rows = self.guesses(&key.0, masked, right)?;
+                    runs.insert(key.clone(), rows);
                 }
                 let logits = &runs[&key];
                 for (row, &piece) in logits.chunks_exact(size).zip(word) {
@@ -136,11 +121,8 @@ impl Context {
     pub fn next_words(&mut self, before: &str, k: usize) -> Result<Vec<String>, String> {
         let left = self.pieces(before);
         let left = &left[left.len().saturating_sub(MAX_BEFORE)..];
-        let ids = self.input(left, 1, &[]);
-        let logits = self.logits(&ids)?;
-        let size = self.tokens.len();
-        let row = &logits[(1 + left.len()) * size..(2 + left.len()) * size];
-        let mut order: Vec<usize> = (0..size).collect();
+        let row = self.guesses(left, 1, &[])?;
+        let mut order: Vec<usize> = (0..row.len()).collect();
         order.sort_unstable_by(|&a, &b| row[b].total_cmp(&row[a]));
         Ok(order
             .into_iter()
@@ -151,25 +133,19 @@ impl Context {
             .collect())
     }
 
-    fn input(&self, left: &[i64], count: usize, right: &[i64]) -> Vec<i64> {
-        let mut ids = Vec::with_capacity(left.len() + count + right.len() + 2);
-        ids.push(self.cls);
+    fn guesses(&mut self, left: &[i64], masked: usize, right: &[i64]) -> Result<Vec<f32>, String> {
+        let mut ids = vec![self.cls];
         ids.extend(left);
-        ids.extend(std::iter::repeat_n(self.mask, count));
+        let first = ids.len() as i64;
+        ids.extend(std::iter::repeat_n(self.mask, masked));
         ids.extend(right);
         ids.push(self.sep);
-        ids
-    }
-
-    fn logits(&mut self, ids: &[i64]) -> Result<Vec<f32>, String> {
-        let n = ids.len();
-        let tensor = |values: Vec<i64>| Tensor::from_array(([1usize, n], values)).map_err(text);
+        let positions: Vec<i64> = (first..first + masked as i64).collect();
         let outputs = self
             .session
             .run(ort::inputs![
-                "input_ids" => tensor(ids.to_vec())?,
-                "attention_mask" => tensor(vec![1; n])?,
-                "token_type_ids" => tensor(vec![0; n])?,
+                "input_ids" => Tensor::from_array(([1, ids.len()], ids)).map_err(text)?,
+                "positions" => Tensor::from_array(([masked], positions)).map_err(text)?,
             ])
             .map_err(text)?;
         let (_, logits) = outputs["logits"]

@@ -195,7 +195,7 @@ const EAGER_EASING: f32 = 2.0;
 
 const TYPO_WEIGHT: f32 = 4.5;
 
-const WORD_BONUS: f32 = 3.0;
+const WORD_BONUS: f32 = 4.5;
 
 struct Decision {
     from: usize,
@@ -206,9 +206,9 @@ struct Decision {
 impl Care {
     fn bar(self) -> (f32, f32) {
         match self {
-            Care::Careful => (3.5, -10.0),
-            Care::Balanced => (2.5, -12.5),
-            Care::Eager => (1.5, -16.0),
+            Care::Careful => (3.5, -11.0),
+            Care::Balanced => (2.5, -13.5),
+            Care::Eager => (1.5, -17.0),
         }
     }
 }
