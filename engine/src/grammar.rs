@@ -179,6 +179,7 @@ impl Grammar {
 
             if let Some(((prev_start, _), subject)) = prev
                 && let Some(verb) = agreeing(&subject.to_lowercase(), &lower)
+                && !next.is_some_and(|next| next.eq_ignore_ascii_case("be"))
                 && opens_clause(sentence, &words, i - 1, prev_start)
             {
                 fixes.push(Fix {

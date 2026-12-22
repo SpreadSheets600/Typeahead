@@ -18,6 +18,7 @@ enum Tag {
     Keep,
     Typo,
     Drop,
+    Swap,
     Form(usize),
     Become(&'static str),
     Before(&'static str),
@@ -28,6 +29,7 @@ pub struct Mark {
     pub start: usize,
     pub end: usize,
     pub keep: f32,
+    pub wrong_word: f32,
     best: Tag,
     sure: f32,
 }
@@ -121,6 +123,12 @@ impl Reader {
                     start,
                     end,
                     keep: row[keep],
+                    wrong_word: tags
+                        .iter()
+                        .zip(row)
+                        .filter(|(tag, _)| matches!(tag, Tag::Typo | Tag::Become(_)))
+                        .map(|(_, chance)| chance)
+                        .sum(),
                     best: tags[best],
                     sure: row[best],
                 }
@@ -134,6 +142,7 @@ fn tag(name: &'static str) -> Tag {
         "keep" => Tag::Keep,
         "typo" => Tag::Typo,
         "drop" => Tag::Drop,
+        "swap" => Tag::Swap,
         _ => match (name.strip_prefix('='), name.strip_prefix('+')) {
             (Some(word), _) => Tag::Become(word),
             (_, Some(word)) => Tag::Before(word),
@@ -167,12 +176,18 @@ fn edit(sentence: &str, marks: &[Mark], i: usize, mark: &Mark) -> Option<Edit> {
             }
             String::new()
         }
+        Tag::Swap => {
+            let next = marks.get(i + 1)?;
+            let after = &sentence[next.start..next.end];
+            end = next.end;
+            format!("{} {}", match_case(word, after), plain(word))
+        }
         Tag::Form(into) => match_case(word, FORMS.turn(&lower, into)?),
         Tag::Become(right) => match_case(word, article(right, marks.get(i + 1), sentence)),
         Tag::Before(small) => {
             let small = article(small, Some(mark), sentence);
             if i == 0 && word.starts_with(char::is_uppercase) {
-                format!("{} {lower}", match_case(word, small))
+                format!("{} {}", match_case(word, small), plain(word))
             } else {
                 format!("{small} {word}")
             }
@@ -185,6 +200,14 @@ fn edit(sentence: &str, marks: &[Mark], i: usize, mark: &Mark) -> Option<Edit> {
         text,
         sure: mark.sure,
     })
+}
+
+fn plain(word: &str) -> String {
+    if word == "I" || word.starts_with("I'") {
+        word.to_string()
+    } else {
+        word.to_lowercase()
+    }
 }
 
 fn small(word: &str) -> bool {

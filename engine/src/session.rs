@@ -4,7 +4,8 @@ use crate::{
     Context, Grammar, Lexicon, Reader, Speller,
     learn::Learned,
     phrases::Before,
-    spell::{distance, edits1, match_case},
+    reader::Mark,
+    spell::{distance, match_case},
 };
 
 const SEPARATORS: &str = " ,!?;:";
@@ -51,10 +52,6 @@ const CONFUSABLE: &[&[&str]] = &[
 const MIN_DOUBT: f32 = 0.1;
 
 const STRONG_DOUBT: f32 = 0.6;
-
-const DOUBTED_GAIN: f32 = 4.0;
-
-const DOUBTED_COUNT: u64 = 1_000_000;
 
 const READINGS: usize = 3;
 
@@ -696,25 +693,26 @@ impl Session {
         if foreign(&next) || foreign(&prev.to_lowercase()) {
             return None;
         }
-        let word_unknown = self.speller.fixable(&word) && (word.len() > 1 || before.is_none());
-        let before_unknown = before
+        let unknown = self.speller.fixable(&word);
+        let before_known = before
             .as_ref()
-            .is_some_and(|(typed, _)| self.speller.fixable(typed));
-        if !word_unknown && !before_unknown {
-            return None;
-        }
+            .is_some_and(|(typed, _)| !self.speller.fixable(typed));
         let seen = format!("{left}{typed}{right}");
-        let doubted = word_unknown && self.typo_chance(&seen, left.len()) >= MIN_DOUBT
-            || before_unknown && (refixed || self.typo_chance(&seen, prev_at) >= MIN_DOUBT);
-        if !doubted {
+        let word_wrong =
+            (word.len() > 1 || before.is_none()) && self.wrong(&seen, left.len(), unknown, care);
+        let before_wrong =
+            before.is_some() && (refixed || self.wrong(&seen, prev_at, !before_known, care));
+        if !word_wrong && !before_wrong {
             return None;
         }
 
         let around = before.as_ref().map(|(typed, now)| Before {
             typed,
-            now: self.speller.knows(now).then_some(now.as_str()),
+            now: (refixed || !(before_wrong && before_known))
+                .then_some(now.as_str())
+                .filter(|now| self.speller.knows(now)),
         });
-        let phrases = self.speller.phrases(around, &word);
+        let phrases = self.speller.phrases(around, &word, word_wrong);
         let from = if before.is_some() {
             prev_at
         } else {
@@ -777,8 +775,7 @@ impl Session {
         if words.len() == slots && !moved {
             let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
             for (typed, fixed) in pieces.zip(words.iter()) {
-                if self.speller.fixable(typed) && distance(typed.as_bytes(), fixed.as_bytes()) <= 2
-                {
+                if typed != fixed && distance(typed.as_bytes(), fixed.as_bytes()) <= 2 {
                     self.fixed_words.insert(fixed.to_string(), typed.clone());
                 }
             }
@@ -787,7 +784,7 @@ impl Session {
             from,
             text,
             typed: match before {
-                Some((prev, _)) if !word_unknown => prev,
+                Some((prev, _)) if !word_wrong => prev,
                 _ => typed.to_string(),
             },
         })
@@ -830,23 +827,14 @@ impl Session {
             .flat_map(|set| set.iter().filter(|w| **w != lower).map(|w| w.to_string()))
             .collect();
         let plain = word.len() >= 3 && word.bytes().all(|b| b.is_ascii_lowercase());
-        let doubt = if plain {
-            self.typo_chance(line, at)
-        } else {
-            0.0
-        };
         let (alternatives, needed) = if !confusable.is_empty() {
             (confusable, CONFUSABLE_GAIN)
-        } else if plain && doubt >= STRONG_DOUBT && self.reader.is_some() {
-            let mut near = edits1(word);
-            near.retain(|w| self.speller.common(w, DOUBTED_COUNT));
-            (near, DOUBTED_GAIN)
         } else if plain && self.lexicon.english(&lower).is_some() {
             (self.speller.slips_of(word), REAL_WORD_GAIN)
         } else {
             return None;
         };
-        if alternatives.is_empty() {
+        if alternatives.is_empty() || !self.doubts(line, at, |mark| mark.keep <= 1.0 - MIN_DOUBT) {
             return None;
         }
         let context = self.context.as_mut()?;
@@ -883,16 +871,26 @@ impl Session {
         })
     }
 
-    fn typo_chance(&mut self, line: &str, at: usize) -> f32 {
+    fn wrong(&mut self, line: &str, at: usize, unknown: bool, care: Care) -> bool {
+        if unknown {
+            self.doubts(line, at, |mark| mark.keep <= 1.0 - MIN_DOUBT)
+        } else {
+            care != Care::Careful
+                && self.reader.is_some()
+                && self.doubts(line, at, |mark| mark.wrong_word >= STRONG_DOUBT)
+        }
+    }
+
+    fn doubts(&mut self, line: &str, at: usize, enough: impl Fn(&Mark) -> bool) -> bool {
         let Some(reader) = &mut self.reader else {
-            return 1.0;
+            return true;
         };
         let start = sentence_start(&line[..at]);
         reader
             .marks(&line[start..])
             .ok()
             .and_then(|marks| marks.iter().find(|mark| mark.start + start == at))
-            .map_or(1.0, |mark| 1.0 - mark.keep)
+            .is_none_or(enough)
     }
 
     fn keeps(&self, word: &str) -> bool {
