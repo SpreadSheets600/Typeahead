@@ -1,6 +1,7 @@
 keep
 typo
 drop
+swap
 base
 s
 ing
