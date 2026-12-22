@@ -441,7 +441,7 @@ impl SettingsApp {
         let grammar = row(
             theme,
             "Fix grammar",
-            "When a sentence ends: a apple, the the, could of, and a capital to start it.",
+            "When you pause or end a sentence: verb forms, plurals, missing or extra small words, and a capital to start it.",
             self.switch(
                 theme,
                 "grammar",

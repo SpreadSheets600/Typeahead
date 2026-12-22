@@ -21,20 +21,31 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 ```
 keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
   each key      prefix completion: fst lookup + your counts               (<1 ms)
-  word end      spelling: a known slip or held letters, else up to 12       (~5 to 20 ms
-                readings of this word and the one before (fix, split, join,  for a typo)
-                move the space), scored by the sentence model minus the
-                cost of the slip; fixed only on a clear win
+  word end      spelling: a known slip or held letters, else, if the        (~5 to 20 ms
+                reader doubts the word, up to 12 readings of it and the      for a typo)
+                one before (fix, split, join, move the space), scored by
+                the sentence model minus the cost of the slip; fixed only
+                on a clear win
                 next-word suggestions: n-gram backoff + your n-grams
   next word     a real word typed by mistake or a confused word, checked
                 once the word after it is typed (sentence model)            (~10 ms)
   0.7 s pause   the same check for every word of the sentence, with the
   or sentence   words on both sides, from what was typed, not from the fix;
-  end           then grammar rules (no capitals on a pause)
+  end           then grammar: rules, then the reader's edits, up to four
+                readings (no capitals on a pause)
+  Enter         the same check on the last sentence, holding Enter for at
+                most 200 ms; lines of one or two words are left alone
   ;name + space a text shortcut from the settings
 learning        a text file of counts: your words, pairs and three-word runs (recent use
                 counts more), new words, taken-back fixes, hand fixes and which slips you make
 ```
+
+Two models share the work. The **sentence model** (`context.onnx`, BERT-mini) hides a word and says what fits there. The
+**reader** (`reader.onnx`, ELECTRA-small) sees the words as typed and gives each one of about 200 tags: `keep`, `typo`,
+`drop`, `swap`, a word form (`s`, `ing`, `past`, ...), `=word` to replace it, or `+word` to put a small word before it.
+Its doubt does three jobs: an unknown word it doesn't doubt is left alone, a real word it strongly doubts goes through
+the same decision as a typo, and its other tags become grammar edits when it is sure enough (`grammar_bar` in
+`session.rs`).
 
 The settings window is `typeahead.exe --settings`, a GPUI window in v1's look, in a process of its own. It writes
 `settings.txt`, which the running app reads again every second, and sends word changes (add, forget, clear) through
@@ -55,7 +66,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 3 | Next-word suggestions and completions from word pairs and your own counts | done |
 | 4 | Learning: your word, pair and three-word counts with recency, taken-back fixes, typos fixed by hand and repeated new words, in `learned.txt` | done |
 | 5 | Grammar rules (harper-core, then our own rules: harper's dictionary alone took 134 MB) | done |
-| 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | not started |
+| 6 | Neural grammar suggestions with t5-tiny through ONNX Runtime | dropped for step 28 |
 | 7 | Sentence model: BERT-mini (int8 ONNX) ranks fixes and suggestions, and catches real-word and confused-word slips | done |
 | 8 | Bigger English dictionary: 82,000 words and 242,000 word pairs (SymSpell, MIT) | done |
 | 9 | Second pass at sentence end, with the words on both sides | done |
@@ -75,21 +86,32 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 23 | One decision over fixing, splitting, joining and moving a space (`engine/src/phrases.rs`) | done |
 | 24 | Personal slip habits | done |
 | 25 | Sentence model tuned on chat text with typos (`train/tune_context.py`), and an export that takes half the time | done |
+| 26 | Tests for grammar, casual chat and slips that make another real word | done |
+| 27 | The last sentence checked on Enter, before the message is sent | done |
+| 28 | The reader: ELECTRA-small marking every word as typed (`train/tune_reader.py`) | done |
+| 29 | Both models exported with `reduce_range`, so they score the same on CPUs without VNNI | done |
 
-Last CI eval, against v2.0.0 on the same tests:
+Last CI eval, against v2.1.0 on the same tests:
 
-| Test | v2.0.0 | Now |
+| Test | v2.1.0 | Now |
 | :-- | :-- | :-- |
 | Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
-| 393 chat lines, one slip | 339 repaired, 5 made worse | 334 repaired, 5 made worse |
-| 375 chat lines, two slips | 275 repaired, 47 made worse | 310 repaired, 22 made worse |
-| 395 chat lines, a misplaced space | 133 repaired, 203 changed but not right | 331 repaired, 15 changed but not right |
-| 120 lines with an unknown name, tool or Hinglish word | 23 changed | 14 changed |
-| 96 formal typos | 85 repaired, 1 made worse | 83 repaired, 2 made worse |
-| The owner's own typo lines | 14 of 21 | 16 of 21 |
-| Memory after startup | 87 MB | 87 MB |
+| 102 casual lines to leave alone | 3 changed | 3 changed |
+| 115 grammar mistakes | 16 right, 3 changed but not right | 67 right, 3 changed but not right |
+| 353 slips that make another real word | 15 repaired, 32 made worse | 274 repaired, 21 made worse |
+| 393 chat lines, one slip | 334 repaired, 5 made worse | 358 repaired, 4 made worse |
+| 375 chat lines, two slips | 310 repaired, 22 made worse | 308 repaired, 27 made worse |
+| 395 chat lines, a misplaced space | 331 repaired, 15 changed but not right | 357 repaired, 15 changed but not right |
+| 120 lines with an unknown name, tool or Hinglish word | 15 changed | 9 changed |
+| 96 formal typos | 83 repaired, 2 made worse | 86 repaired, 1 made worse |
+| The owner's own typo lines | 17 of 21 | 17 of 21 |
+| Memory after startup | 87 MB | 119 MB |
+| Check on Enter | none | half within 8 ms, slowest 39 ms |
 
-With 75 examples of a person's slips learned, 256 of 304 such typos are repaired, up from 245.
+With 75 examples of a person's slips learned, 270 of 304 such typos are repaired, up from 258.
+
+The bar for the reader's edits (0.85 on Balanced) comes from held-out text, not from these tests. At 0.85 it changes 5 of
+3,000 clean chat lines, at 0.7 it changes 14.
 
 Tried and dropped:
 
@@ -101,16 +123,15 @@ Tried and dropped:
 
 ## Next
 
-- The owner's typos still missed: `thesere`, `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
-- Names and tools the dictionary doesn't know can still be changed (`ankita` to `anita`) until the fix is taken back
+- The owner's typos still missed: `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
+- Names and tools the dictionary doesn't know can still be changed (`aniket` to `anime`) until the fix is taken back
   twice. A list of names would help.
-- Enter right after the last word sends the message before the pause check can run.
-- A noun subject (`the dogs runs`).
+- Grammar still missed: `do she know`, a noun far from its verb (`the people in my class is`), question order
+  (`where you are going`), and `its` for `it's`.
+- Dialect such as `it do be like that` is corrected, and slang typed by slip (`yo` for `you`) is left alone.
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
-- Open review issues: fail closed when a password field can't be detected, and a partial insert when `SendInput` is
-  cut short.
-- Neural grammar suggestions (step 6).
+- Open review issue: fail closed when a password field can't be detected.
 - Benchmark against v1 on the same text.
 
 Not planned: the v1 writing editor, emoji, the character model.

@@ -1195,6 +1195,31 @@ mod tests {
     }
 
     #[test]
+    fn does_what_the_readme_says() {
+        let mut wrong = Vec::new();
+        for (slipped, wanted) in [
+            (
+                "i wsa thinkin gwe shuold of went their yesterday ",
+                "I was thinking we should have gone there yesterday ",
+            ),
+            ("i lik eit a lot ", "I like it a lot "),
+            ("i got it form the shop ", "I got it from the shop "),
+            (
+                "she have two cat and is look for a new house ",
+                "she has two cats and is looking for a new house ",
+            ),
+        ] {
+            let mut session = Session::new(Learned::default());
+            typed(&mut session, slipped);
+            let got = pause(&mut session);
+            if got != wanted {
+                wrong.push(got);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn leaves_slang_alone() {
         for line in ["gg well played ", "ima head out now "] {
             let mut session = Session::new(Learned::default());
