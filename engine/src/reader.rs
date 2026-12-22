@@ -99,6 +99,11 @@ impl Reader {
             ids.extend(word);
         }
         ids.push(TOKENS.sep);
+        let tags = &self.tags;
+        let chance = |row: &[f32], of: Tag| {
+            let at = tags.iter().position(|tag| *tag == of);
+            at.map_or(0.0, |at| row[at])
+        };
         let outputs = self
             .session
             .run(ort::inputs![
@@ -107,7 +112,7 @@ impl Reader {
             ])
             .map_err(text)?;
         let (_, chances) = outputs["marks"].try_extract_tensor::<f32>().map_err(text)?;
-        let rows = chances.chunks_exact(self.tags.len());
+        let rows = chances.chunks_exact(tags.len());
         Ok(units[skipped..]
             .iter()
             .zip(rows)
@@ -118,18 +123,13 @@ impl Reader {
                 Mark {
                     start,
                     end,
-                    keep: self.chance(row, Tag::Keep),
-                    typo: self.chance(row, Tag::Typo),
-                    best: self.tags[best],
+                    keep: chance(row, Tag::Keep),
+                    typo: chance(row, Tag::Typo),
+                    best: tags[best],
                     sure: row[best],
                 }
             })
             .collect())
-    }
-
-    fn chance(&self, row: &[f32], of: Tag) -> f32 {
-        let at = self.tags.iter().position(|tag| *tag == of);
-        at.map_or(0.0, |at| row[at])
     }
 }
 
