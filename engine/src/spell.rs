@@ -120,6 +120,11 @@ impl Speller {
         if let Some(meant) = slip(word) {
             return Some(meant);
         }
+        if let Some(rest) = shift_slip(word) {
+            return self
+                .fix_in(&rest, prev, rescore)
+                .or_else(|| self.knows(&rest).then_some(rest));
+        }
         if !word.bytes().all(|b| b.is_ascii_lowercase()) || COMMANDS.contains(&word) {
             return None;
         }
@@ -198,7 +203,11 @@ impl Speller {
             let doubled = stem
                 .strip_suffix(|c: char| stem.ends_with([c, c]) && !"aeiou".contains(c))
                 .filter(|_| matches!(*ending, "ing" | "ed" | "er" | "est"));
-            known(&format!("{stem}{restore}")) || doubled.is_some_and(known)
+            let dropped_e = restore.is_empty()
+                && matches!(*ending, "ing" | "ed" | "er" | "est")
+                && stem.ends_with('e')
+                && !stem[..stem.len() - 1].ends_with(['a', 'e', 'i', 'o', 'u', 'y']);
+            !dropped_e && (known(&format!("{stem}{restore}")) || doubled.is_some_and(known))
         })
     }
 
@@ -242,8 +251,10 @@ impl Speller {
                 .collect::<Vec<_>>()
         };
         let mut english = within(1);
-        if english.is_empty() && typed.len() >= MIN_TWO_EDITS {
-            english = within(2);
+        let one_edit_found = !english.is_empty();
+        if rescore.is_some() && typed.len() >= 4 || !one_edit_found && typed.len() >= MIN_TWO_EDITS
+        {
+            english.extend(within(2));
         }
         let romanized = edits1(word)
             .into_iter()
@@ -274,24 +285,63 @@ impl Speller {
             }
         }
         let best = near.first()?;
+        let reachable = distance(word.as_bytes(), best.word.as_bytes()) < 2
+            || confirmed
+            || !one_edit_found && typed.len() >= MIN_TWO_EDITS;
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
         let allowed = typed.len() > 3 || best.swap || backed || confirmed;
         let clear = confirmed
             || near
                 .get(1)
                 .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
-        (best.english && allowed && clear && (confirmed || first_letter_plausible(&typed, best)))
-            .then(|| best.word.clone())
+        (best.english
+            && reachable
+            && allowed
+            && clear
+            && (confirmed || first_letter_plausible(&typed, best)))
+        .then(|| best.word.clone())
     }
 }
 
 impl Speller {
+    pub fn respace(&self, prev: &str, word: &str, rescore: Rescore) -> Option<String> {
+        let joined = format!("{prev}{word}");
+        let mut phrases: Vec<(String, f32)> = Vec::new();
+        for at in 1..joined.len() {
+            let (head, tail) = joined.split_at(at);
+            if self.common(tail).is_none() {
+                continue;
+            }
+            let heads = std::iter::once((head.to_string(), 0.0))
+                .chain(edits1(head).into_iter().map(|h| (h, 1.0)))
+                .filter(|(h, _)| self.common(h).is_some());
+            phrases.extend(heads.map(|(h, edits)| (format!("{h} {tail}"), edits)));
+        }
+        phrases.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        phrases.dedup_by(|a, b| a.0 == b.0);
+        let words: Vec<&str> = phrases.iter().map(|(p, _)| p.as_str()).collect();
+        let fit = rescore(&words)?;
+        let mut ranked: Vec<(f32, &str)> = fit
+            .iter()
+            .zip(&phrases)
+            .map(|(f, (p, edits))| (f - COST_WEIGHT * edits, p.as_str()))
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (best, phrase) = *ranked.first()?;
+        ranked
+            .get(1)
+            .is_none_or(|next| best - next.0 >= CLEAR_WINNER.ln())
+            .then(|| phrase.to_string())
+    }
+
+    fn common(&self, w: &str) -> Option<u64> {
+        self.lexicon
+            .english(w)
+            .filter(|&n| n >= MIN_SPLIT_COUNT && (w.len() >= 3 || SPLIT_SHORT.contains(&w)))
+    }
+
     fn split(&self, word: &str) -> Option<String> {
-        let common = |w: &str| {
-            self.lexicon
-                .english(w)
-                .filter(|&n| n >= MIN_SPLIT_COUNT && (w.len() >= 3 || SPLIT_SHORT.contains(&w)))
-        };
+        let common = |w: &str| self.common(w);
         let mut splits: Vec<(f64, String)> = (1..word.len().saturating_sub(1))
             .filter_map(|at| {
                 let (head, tail) = word.split_at(at);
@@ -334,6 +384,15 @@ fn slip(word: &str) -> Option<String> {
         .1;
     let fixed = match_case(word, meant);
     (fixed != word).then_some(fixed)
+}
+
+fn shift_slip(word: &str) -> Option<String> {
+    let mut chars = word.chars();
+    let (first, second) = (chars.next()?, chars.next()?);
+    (first.is_lowercase()
+        && second.is_uppercase()
+        && second.to_lowercase().eq(first.to_lowercase()))
+    .then(|| word[first.len_utf8()..].to_lowercase())
 }
 
 fn first_letter_plausible(typed: &[char], best: &Candidate) -> bool {
@@ -491,6 +550,16 @@ mod tests {
 
     fn speller() -> Speller {
         Speller::new(Lexicon::bundled())
+    }
+
+    #[test]
+    fn handles_shift_slips_and_a_kept_e_before_an_ending() {
+        let speller = speller();
+        assert_eq!(speller.fix("fFeatures", None).as_deref(), Some("features"));
+        assert_eq!(speller.fix("typeing", None).as_deref(), Some("typing"));
+        for word in ["seeing", "agreed", "dyeing"] {
+            assert_eq!(speller.fix(word, None), None, "{word}");
+        }
     }
 
     #[test]

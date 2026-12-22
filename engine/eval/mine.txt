@@ -16,3 +16,6 @@ a small neurtal network can help	a small neural network can help
 give me a new biuld to test	give me a new build to test
 the settings are realy good	the settings are really good
 I will be bcak after dinner	I will be back after dinner
+merge v2 into main a dmake a release	merge v2 into main and make a release
+also brom here	also from here
+it is nt that bad	it is not that bad
