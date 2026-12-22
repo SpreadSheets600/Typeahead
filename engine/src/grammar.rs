@@ -240,7 +240,7 @@ impl Grammar {
         fixes
     }
 
-    fn mostly_english(&self, sentence: &str) -> bool {
+    pub(crate) fn mostly_english(&self, sentence: &str) -> bool {
         let words: Vec<String> = spans(sentence)
             .into_iter()
             .map(|(s, e)| sentence[s..e].to_lowercase())
@@ -330,7 +330,7 @@ fn verb_form(sentence: &str, words: &[(usize, usize)], i: usize) -> Option<&'sta
     }
 }
 
-fn article_for(next: &str) -> &'static str {
+pub(crate) fn article_for(next: &str) -> &'static str {
     let lower = next.to_lowercase();
     let starts = |list: &[&str]| list.iter().any(|p| lower.starts_with(p));
     if starts(SILENT_H) {
