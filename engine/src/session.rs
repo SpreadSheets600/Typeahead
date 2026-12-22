@@ -1229,7 +1229,9 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-||||||| 1639d52
+    }
+
+    #[test]
     fn leaves_slang_alone() {
         for line in [
             "gg well played ",
