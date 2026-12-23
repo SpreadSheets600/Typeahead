@@ -70,6 +70,39 @@ flowchart LR
 A fix needs both a reason to doubt what you typed and one clear winner to replace it. If either is missing, your text
 stays as it is. You may be typing without looking, so a wrong fix is worse than a missed one.
 
+### Architecture
+
+```mermaid
+flowchart LR
+    U(["the app<br>you type in"])
+
+    subgraph app["app · the Windows side"]
+        H["<b>Keyboard hook</b><br>sees each key"]
+        W["<b>Worker</b><br>skips passwords,<br>terminals, games"]
+        S["<b>Strip</b><br>shows next words"]
+        T["<b>Typing</b><br>puts the fix in"]
+        P["<b>Settings</b><br>own window"]
+    end
+
+    subgraph engine["engine · the typing pipeline"]
+        E["<b>Session</b><br>holds the line,<br>decides the fix"]
+        D["<b>Dictionary</b><br>what you could mean"]
+        R["<b>Reader</b><br>ELECTRA-small"]
+        G["<b>Guesser</b><br>BERT-mini"]
+        X["<b>Grammar</b><br>rules, word forms"]
+        L[("<b>Your habits</b><br>learned.txt")]
+    end
+
+    U -- keys --> H --> W
+    P --> W
+    W --> S & T
+    W <--> E
+    E <--> D & R & G & X & L
+```
+
+The `app` half only listens, types and draws. Everything about language is in `engine`, which has no Windows code, so it
+can be tested on its own. The models and word lists are built into the exe.
+
 ### Why two models
 
 They are good at opposite things. Take `i got it form the shop`. Every word is spelled right, so a spell checker sees
@@ -121,21 +154,10 @@ No one's private typing was used. The scripts are in [`train/`](train).
 
 ## How well it works
 
-| Test | Before the reader (2.1) | Now (2.2) |
-| :-- | --: | --: |
-| Correct words changed, of 4,361 | 0 | **0** |
-| Chat lines with one slip, repaired | 85% | **91%** |
-| Chat lines with two slips, repaired | 83% | **82%** |
-| Misplaced spaces, repaired | 84% | **90%** |
-| Real words typed by mistake (`form` for `from`), repaired | 4% | **78%** |
-| Grammar mistakes, corrected | 14% | **58%** |
-| Unknown names and tools wrongly changed, of 120 | 15 | **9** |
-| Memory after startup | 87 MB | **119 MB** |
+The tests run on every change, on Windows. Their sentences are kept out of the training data. The test files are in
+[`engine/eval`](engine/eval).
 
 The check on <kbd>Enter</kbd> took 39 ms at the slowest.
-
-Each test runs on every change, on Windows. The sentences are kept out of the training data. The test files are in
-[`engine/eval`](engine/eval).
 
 It still gets things wrong: about 7% of lines with two slips in them end up with a wrong word, and 3 of 102 casual lines
 that were fine get changed. The most common misses are listed in the [design notes](docs/design.md#next).
