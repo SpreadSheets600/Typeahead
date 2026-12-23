@@ -144,6 +144,12 @@ Not planned: the v1 writing editor, emoji, the character model.
 - [rabden/t5-tiny-gec-hone](https://huggingface.co/rabden/t5-tiny-gec-hone) (MIT): int8 encoder and decoder of about
   33 MB, about 30 to 115 ms per sentence on a CPU. It sometimes changes meaning ("have went" became "have been"), so
   it may only suggest.
+- [visheratin/t5-efficient-tiny-grammar-correction](https://huggingface.co/visheratin/t5-efficient-tiny-grammar-correction)
+  (MIT, about 33 MB as int8): alone it corrects 102 of the 115 grammar lines, but changes 203 of 400 clean chat lines
+  (`I'm` to `I am`, "a book fair" to "a fair book"). As a second opinion it is useful. Outside the app, with no rules,
+  counting grammar lines corrected and 800 held-out clean lines changed: the reader at its 0.85 bar gets 58 and 0, the
+  reader at 0.6 gets 84 and 5, and the reader at 0.4 with this model agreeing gets 87 and 1. A run takes about 40 ms
+  (95% within 100 ms) unquantized on four threads.
 - [arXiv 2511.22769](https://arxiv.org/html/2511.22769v1) is a 60M-parameter transliteration model for romanized Hindi
   and Bengali. It does not fit the budget, but its IndoTranslit data could grow the romanized word lists.
 - The v1 research notes are in [spelling-grammar-research.md](spelling-grammar-research.md).
