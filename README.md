@@ -51,103 +51,73 @@ first, your words, your shortcuts and which apps to leave alone.
 
 ## How it works
 
-Three things decide every fix: a **dictionary** that knows what could have been meant, a **reader** that spots what looks
-wrong, and a **guesser** that knows what fits.
+A big language model could fix your text, but it needs gigabytes of memory or someone else's server, and it likes to
+reword things. Typeahead splits the job into three small parts that check each other:
+
+1. **The reader** looks at the sentence exactly as you typed it and says which words look wrong.
+2. **The dictionary** lists what you could have meant, using which keys sit next to each other and which slips you
+   often make.
+3. **The guesser** hides the word and says which of those fits the rest of the sentence.
 
 ```mermaid
 flowchart LR
-    T(["you type<br><b>lik eit</b>"]) --> R{"<b>Reader</b><br>does it look wrong?"}
-    R -- no --> L(["left alone"])
-    R -- yes --> D["<b>Dictionary</b><br>what could it be?<br><i>like it · lick it · like bit</i>"]
-    D --> G["<b>Guesser</b><br>what fits this sentence?"]
-    G --> W{"one clear<br>winner?"}
-    W -- no --> L
-    W -- yes --> F(["<b>like it</b>"])
+    T(["<b>lik eit</b>"]) --> R["<b>Reader</b><br>does it look wrong?"]
+    R --> D["<b>Dictionary</b><br>like it, lick it, like bit"]
+    D --> G["<b>Guesser</b><br>which one fits?"]
+    G --> F(["<b>like it</b>"])
 ```
 
-It needs both a reason to doubt what you typed and a clear winner to replace it. If either is missing, your text stays.
+A fix needs both a reason to doubt what you typed and one clear winner to replace it. If either is missing, your text
+stays as it is. You may be typing without looking, so a wrong fix is worse than a missed one.
 
-### The two models
+### Why two models
 
-Both are small transformers, the family of models behind modern language tools, cut down to a few million numbers each.
-They look at a sentence in opposite ways.
+They are good at opposite things. Take `i got it form the shop`. Every word is spelled right, so a spell checker sees
+nothing.
 
-```mermaid
-flowchart TB
-    subgraph guesser["Guesser · 20 MB"]
-        direction TB
-        A["i got it <b>?</b> the shop"] --> B["hides the word and<br>ranks what could go there"]
-        B --> C["from ✓<br>at ✓<br>form ✗"]
-    end
-    subgraph reader["Reader · 14 MB"]
-        direction TB
-        X["i got it form the shop"] --> Y["sees every word as typed<br>and marks each one"]
-        Y --> Z["i: fine · got: fine · it: fine<br><b>form: should be from</b><br>the: fine · shop: fine"]
-    end
-```
+The **guesser** (BERT-mini, 20 MB) never sees your word, only the gap: `i got it ___ the shop`. It knows that `from`
+fits and `form` doesn't. But it can't tell a mistake from a name it has never met, because both look unlikely to it.
 
-- **The guesser** (BERT-mini) never sees your typo. It answers "what belongs here?", which is how it picks between
-  readings and offers next words.
-- **The reader** (ELECTRA-small) sees exactly what you typed. That is how it can tell an unknown name from a typo, and
-  notice a word that is spelled right but wrong.
+The **reader** (ELECTRA-small, 14 MB) does see your word. It was trained to spot words that don't belong, so it notices
+`form`, and it can leave an unusual name alone.
 
-### How the reader fixes grammar
+### Grammar without rewriting
 
-It doesn't rewrite sentences. It gives each word one of about 200 marks, and a word-form table does the rest. It can
-only make small, predictable edits, so it can't invent something you never said.
+Most grammar models write the whole sentence again, which is how they end up changing what you meant. The reader only
+puts a mark on each word, from a list of about 200: fine, typo, remove, "needs an s", "needs -ing", "should be `from`",
+"`a` is missing before this". A table of word forms does the rest.
 
 ```mermaid
 flowchart LR
-    S["she have two cat and<br>is look for a new house"] --> M["<b>have</b> → has<br><b>cat</b> → s form<br><b>look</b> → ing form"]
+    S["she <b>have</b> two <b>cat</b> and<br>is <b>look</b> for a new house"] --> M["have → <b>has</b><br>cat → <b>needs an s</b><br>look → <b>needs -ing</b>"]
     M --> O["she has two cats and is<br>looking for a new house"]
 ```
 
-A mark is only used when the reader is very sure of it. Then it reads the result again, up to four times in all, because
-one fix can uncover another: once `should of went` is `should have went`, it can become `should have gone`.
+So it can only make small edits, and only when it is very sure. Then it reads the result again, because one fix can
+uncover another: `should of went` becomes `should have went`, then `should have gone`.
 
 ### When it checks
 
-```mermaid
-sequenceDiagram
-    actor You
-    participant App as Typeahead
-    You->>App: finish a word
-    App-->>You: fixes that word
-    You->>App: stop for 0.7 seconds
-    App-->>You: checks the whole sentence, now that it knows what came after
-    You->>App: press Enter
-    Note over App: holds Enter for 0.2 s at most
-    App-->>You: fixes the last sentence, then sends it
-```
-
-A pause never touches the word you are still typing. Lines of one or two words, like a search, are left alone on Enter.
+- **When you finish a word**, it fixes that word.
+- **When you stop for 0.7 seconds**, it checks the whole sentence again, now that it knows what came after. The word you
+  are still typing is never touched.
+- **When you press <kbd>Enter</kbd>**, it holds the key for 0.2 seconds at most, fixes the last sentence, then sends it.
+  Lines of one or two words, like a search, are left alone.
 
 ### How it learns you
 
-```mermaid
-flowchart LR
-    A["you take a fix back<br>twice"] --> B["that word is yours"]
-    C["you retype a typo<br>the same way twice"] --> D["it is fixed for you<br>from then on"]
-    E["you often hit <b>b</b><br>for <b>f</b>"] --> F["that slip counts<br>as more likely"]
-    G["you reuse a phrase"] --> H["it is suggested first"]
-```
-
-All of it is counts in one text file, `%LOCALAPPDATA%\Typeahead\learned.txt`. Open it, edit it, or delete it.
+Take a fix back twice and the word is yours. Correct the same typo by hand twice and it is fixed for you from then on.
+The slips you make most count as more likely, and phrases you reuse are suggested first. All of it is counts in one text
+file, `%LOCALAPPDATA%\Typeahead\learned.txt`, which you can open, edit or delete.
 
 ### How the reader was trained
 
-```mermaid
-flowchart LR
-    C["clean sentences<br>from open chat data"] --> M["mistakes made<br>on purpose"]
-    N["names, slang,<br>Hindi and Bengali words"] -- "marked as fine" --> M
-    P["sentence pairs with<br>learner mistakes"] --> T
-    M --> T["<b>ELECTRA-small</b><br>learns to mark<br>each word"]
-    T --> E["shrunk to 14 MB"]
-```
+It learned from two kinds of text. One is pairs of sentences, with learner-like mistakes and without. The other is clean
+chat text that we broke on purpose: a neighbouring key, a dropped letter, a space in the wrong place, a wrong tense, a
+missing `the`. Because the mistakes are made by a script, the right answer is always known. Names, slang and Hindi and
+Bengali words were mixed in and marked as fine, so it learns that an unknown word is not always a mistake.
 
-Because the mistakes are made on purpose, the right answer is always known. They copy real ones: neighbouring keys,
-dropped letters, a space in the wrong place, a wrong tense, a missing `the`. No one's private typing was used. The
-scripts are in [`train/`](train).
+No one's private typing was used. The scripts are in [`train/`](train).
 
 ## How well it works
 
