@@ -59,46 +59,20 @@ reword things. Typeahead splits the job into three small parts that check each o
    often make.
 3. **The guesser** hides the word and says which of those fits the rest of the sentence.
 
-```mermaid
-flowchart LR
-    T(["<b>lik eit</b>"]) --> R["<b>Reader</b><br>does it look wrong?"]
-    R --> D["<b>Dictionary</b><br>like it, lick it, like bit"]
-    D --> G["<b>Guesser</b><br>which one fits?"]
-    G --> F(["<b>like it</b>"])
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/how-it-works-dark.svg">
+  <img src="docs/diagrams/how-it-works.svg" alt="lik eit goes through the reader, the dictionary and the guesser and becomes like it. If the reader finds nothing wrong, or the guesser has no clear winner, the text stays as typed.">
+</picture>
 
 A fix needs both a reason to doubt what you typed and one clear winner to replace it. If either is missing, your text
 stays as it is. You may be typing without looking, so a wrong fix is worse than a missed one.
 
 ### Architecture
 
-```mermaid
-flowchart LR
-    U(["the app<br>you type in"])
-
-    subgraph app["app · the Windows side"]
-        H["<b>Keyboard hook</b><br>sees each key"]
-        W["<b>Worker</b><br>skips passwords,<br>terminals, games"]
-        S["<b>Strip</b><br>shows next words"]
-        T["<b>Typing</b><br>puts the fix in"]
-        P["<b>Settings</b><br>own window"]
-    end
-
-    subgraph engine["engine · the typing pipeline"]
-        E["<b>Session</b><br>holds the line,<br>decides the fix"]
-        D["<b>Dictionary</b><br>what you could mean"]
-        R["<b>Reader</b><br>ELECTRA-small"]
-        G["<b>Guesser</b><br>BERT-mini"]
-        X["<b>Grammar</b><br>rules, word forms"]
-        L[("<b>Your habits</b><br>learned.txt")]
-    end
-
-    U -- keys --> H --> W
-    P --> W
-    W --> S & T
-    W <--> E
-    E <--> D & R & G & X & L
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
+  <img src="docs/diagrams/architecture.svg" alt="Keys go from any app to the keyboard hook, then the worker, then the engine's session, which asks the dictionary, reader, guesser, grammar and your habits. Fixes and next words come back through the worker to the typing part and the strip.">
+</picture>
 
 The `app` half only listens, types and draws. Everything about language is in `engine`, which has no Windows code, so it
 can be tested on its own. The models and word lists are built into the exe.
@@ -120,11 +94,10 @@ Most grammar models write the whole sentence again, which is how they end up cha
 puts a mark on each word, from a list of about 200: fine, typo, remove, "needs an s", "needs -ing", "should be `from`",
 "`a` is missing before this". A table of word forms does the rest.
 
-```mermaid
-flowchart LR
-    S["she <b>have</b> two <b>cat</b> and<br>is <b>look</b> for a new house"] --> M["have → <b>has</b><br>cat → <b>needs an s</b><br>look → <b>needs -ing</b>"]
-    M --> O["she has two cats and is<br>looking for a new house"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/grammar-dark.svg">
+  <img src="docs/diagrams/grammar.svg" alt="she have two cat and is look for a new house. The reader marks have, cat and look, and the result is she has two cats and is looking for a new house.">
+</picture>
 
 So it can only make small edits, and only when it is very sure. Then it reads the result again, because one fix can
 uncover another: `should of went` becomes `should have went`, then `should have gone`.
