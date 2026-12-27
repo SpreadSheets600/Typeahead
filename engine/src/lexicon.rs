@@ -13,7 +13,6 @@ static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 const ROMANIZED_TOTAL: f64 = 1e9;
 
 const COMMON_ROMANIZED: u64 = 200_000;
-||||||| 0f1fccb
 const PAIR_WEIGHT: f64 = 0.7;
 
 pub struct Lexicon {
