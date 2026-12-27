@@ -18,6 +18,14 @@ const TERMINALS: &[&str] = &[
     "wezterm-gui.exe",
     "kitty.exe",
     "putty.exe",
+    "conemu.exe",
+    "conemu64.exe",
+    "tabby.exe",
+    "hyper.exe",
+    "warp.exe",
+    "rio.exe",
+    "termius.exe",
+    "mobaxterm.exe",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +48,8 @@ pub struct Settings {
     pub dark: bool,
     pub in_fullscreen: bool,
     pub excluded_apps: Vec<String>,
+    pub text_boxes_only: bool,
+    pub allowed_apps: Vec<String>,
     pub care: Care,
     pub shortcuts: BTreeMap<String, String>,
 }
@@ -58,6 +68,8 @@ impl Default for Settings {
             dark: true,
             in_fullscreen: false,
             excluded_apps: Vec::new(),
+            text_boxes_only: true,
+            allowed_apps: Vec::new(),
             care: Care::Balanced,
             shortcuts: BTreeMap::new(),
         }
@@ -70,6 +82,13 @@ pub fn data_dir() -> io::Result<PathBuf> {
     let dir = PathBuf::from(base).join("Typeahead");
     fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+pub fn names(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 fn flag(value: &str) -> bool {
@@ -124,13 +143,9 @@ impl Settings {
                         _ => Care::Balanced,
                     }
                 }
-                "excluded_apps" => {
-                    s.excluded_apps = value
-                        .split(',')
-                        .map(|a| a.trim().to_string())
-                        .filter(|a| !a.is_empty())
-                        .collect()
-                }
+                "excluded_apps" => s.excluded_apps = names(&value),
+                "text_boxes_only" => s.text_boxes_only = flag(&value),
+                "allowed_apps" => s.allowed_apps = names(&value),
                 _ => {}
             }
         }
@@ -174,6 +189,10 @@ impl Settings {
              in_fullscreen = {}\n\
              # Programs to leave alone, comma separated, like notepad.exe, code.exe\n\
              excluded_apps = {}\n\
+             # Stay off where the program does not show a text box.\n\
+             text_boxes_only = {}\n\
+             # Programs to work in even so, comma separated.\n\
+             allowed_apps = {}\n\
              # Text shortcuts: ;name and a space becomes the text.\n\
              {shortcuts}",
             self.enabled,
@@ -186,6 +205,8 @@ impl Settings {
             self.dark,
             self.in_fullscreen,
             self.excluded_apps.join(", "),
+            self.text_boxes_only,
+            self.allowed_apps.join(", "),
         )
     }
 
@@ -212,6 +233,10 @@ impl Settings {
             || self.excluded_apps.iter().any(|a| a == process)
     }
 
+    pub fn works_without_a_text_box(&self, process: &str) -> bool {
+        !self.text_boxes_only || self.allowed_apps.iter().any(|a| a == process)
+    }
+
     pub fn suggests(&self) -> bool {
         self.enabled && self.show_strip
     }
@@ -233,11 +258,15 @@ mod tests {
             suggestions: 5,
             strip_place: StripPlace::Bottom,
             excluded_apps: vec!["code.exe".into(), "notepad.exe".into()],
+            text_boxes_only: true,
+            allowed_apps: vec!["soffice.bin".into()],
             care: Care::Eager,
             shortcuts: BTreeMap::from([("name".into(), "Suhamaiti Das".into())]),
             ..Settings::default()
         };
         assert_eq!(Settings::parse(&settings.render()), settings);
         assert!(settings.is_excluded("cmd.exe") && settings.is_excluded("code.exe"));
+        assert!(settings.works_without_a_text_box("soffice.bin"));
+        assert!(!settings.works_without_a_text_box("game.exe"));
     }
 }

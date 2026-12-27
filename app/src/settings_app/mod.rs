@@ -2,7 +2,7 @@ mod pages;
 
 use std::{borrow::Cow, cell::Cell};
 
-use crate::settings::{self, Settings};
+use crate::settings::{self, Settings, names};
 use engine::Learned;
 use gpui::{
     App, AssetSource, Bounds, FocusHandle, Hsla, KeyDownEvent, Rgba, SharedString, TitlebarOptions,
@@ -130,6 +130,7 @@ pub enum Field {
     Search,
     NewWord,
     Apps,
+    AllowedApps,
     ShortName,
     ShortText,
 }
@@ -139,6 +140,7 @@ pub struct Inputs {
     pub search: String,
     pub new_word: String,
     pub apps: String,
+    pub allowed_apps: String,
     pub short_name: String,
     pub short_text: String,
 }
@@ -149,6 +151,7 @@ impl Inputs {
             Field::Search => &mut self.search,
             Field::NewWord => &mut self.new_word,
             Field::Apps => &mut self.apps,
+            Field::AllowedApps => &mut self.allowed_apps,
             Field::ShortName => &mut self.short_name,
             Field::ShortText => &mut self.short_text,
         }
@@ -281,13 +284,11 @@ impl SettingsApp {
             _ => return,
         }
         if field == Field::Apps {
-            self.settings.excluded_apps = self
-                .inputs
-                .apps
-                .split(',')
-                .map(|a| a.trim().to_lowercase())
-                .filter(|a| !a.is_empty())
-                .collect();
+            self.settings.excluded_apps = names(&self.inputs.apps);
+            self.persist(cx);
+        }
+        if field == Field::AllowedApps {
+            self.settings.allowed_apps = names(&self.inputs.allowed_apps);
             self.persist(cx);
         }
         cx.notify();
@@ -333,7 +334,7 @@ impl SettingsApp {
                     .err()
                     .map(|e| format!("Could not save the settings: {e}"));
             }
-            Field::Search | Field::Apps => {}
+            Field::Search | Field::Apps | Field::AllowedApps => {}
         }
     }
 
@@ -395,6 +396,7 @@ pub fn run() {
                     SettingsApp {
                         inputs: Inputs {
                             apps: settings.excluded_apps.join(", "),
+                            allowed_apps: settings.allowed_apps.join(", "),
                             ..Inputs::default()
                         },
                         settings,

@@ -29,7 +29,7 @@ use super::{
     hooks::{Event, FIXED, OFFERED, SENT, SHOWN},
     keys::replace_text,
     overlay::{self, Strip},
-    uia::Uia,
+    uia::{Focus, Uia},
 };
 use crate::settings::Settings;
 
@@ -118,7 +118,9 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
 
     let (mut suppressed, mut learn_ok, mut unsaved) = (false, false, 0);
 
-    let mut excluded = false;
+    let (mut excluded, mut anywhere) = (false, false);
+
+    let mut mid_word = false;
 
     let mut fullscreen = false;
 
@@ -157,10 +159,12 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         if now != foreground || reloaded {
             if now != foreground {
                 session.reset();
-                suppressed = false;
+                (suppressed, mid_word) = (false, false);
             }
             foreground = now;
-            excluded = process_name(now).is_some_and(|name| settings.is_excluded(&name));
+            let process = process_name(now).unwrap_or_default();
+            excluded = settings.is_excluded(&process);
+            anywhere = settings.works_without_a_text_box(&process);
             fullscreen = fullscreen_app();
         }
         let idle = excluded || (fullscreen && !settings.in_fullscreen) || !settings.enabled;
@@ -172,10 +176,16 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         };
         match event {
             Event::Char(c) => {
-                if session.is_empty() {
-                    let password = uia.as_ref().and_then(Uia::is_password);
-                    suppressed = password == Some(true);
-                    learn_ok = password == Some(false);
+                // A text box found halfway through a word is used from the next word on.
+                if session.is_empty() && !idle && !(mid_word && c.is_alphanumeric()) {
+                    let focus = uia.as_ref().and_then(Uia::focus);
+                    suppressed = match focus {
+                        Some(Focus::TextBox) => false,
+                        Some(Focus::Password | Focus::Terminal) => true,
+                        Some(Focus::Other) | None => !anywhere && !anchor::has_caret(),
+                    };
+                    learn_ok = matches!(focus, Some(Focus::TextBox | Focus::Other));
+                    mid_word = suppressed && c.is_alphanumeric();
                 }
                 if !suppressed && !idle {
                     let options = Options {
@@ -194,11 +204,11 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                     save(&session);
                     unsaved = 0;
                 }
-                suppressed = false;
+                (suppressed, mid_word) = (false, false);
             }
             Event::Reset => {
                 session.reset();
-                suppressed = false;
+                (suppressed, mid_word) = (false, false);
             }
             Event::Pick(0) if session.offer().is_some() => {
                 session.take_offer(learn_ok && settings.learns());

@@ -276,6 +276,7 @@ impl SettingsApp {
             Field::Search => &self.inputs.search,
             Field::NewWord => &self.inputs.new_word,
             Field::Apps => &self.inputs.apps,
+            Field::AllowedApps => &self.inputs.allowed_apps,
             Field::ShortName => &self.inputs.short_name,
             Field::ShortText => &self.inputs.short_text,
         }
@@ -760,6 +761,33 @@ impl SettingsApp {
                 cx,
             ),
         );
+        let boxes = row(
+            theme,
+            "Only work in text boxes",
+            "Stays off where a program does not say that you are typing in a text box.",
+            self.switch(
+                theme,
+                "text-boxes-only",
+                self.settings.text_boxes_only,
+                |e| e.settings.text_boxes_only = !e.settings.text_boxes_only,
+                cx,
+            ),
+        );
+        let allowed = self.settings.text_boxes_only.then(|| {
+            row(
+                theme,
+                "Work in these programs anyway",
+                "For programs that hide their text boxes, separated by commas.",
+                self.field_box(
+                    theme,
+                    Field::AllowedApps,
+                    "allowed-apps",
+                    "soffice.bin, idea64.exe",
+                    240.0,
+                    cx,
+                ),
+            )
+        });
         self.locked.set(false);
         #[cfg(windows)]
         let startup = {
@@ -790,6 +818,8 @@ impl SettingsApp {
             .child(on)
             .child(fullscreen)
             .child(apps)
+            .child(boxes)
+            .children(allowed)
             .children(startup)
             .child(
                 div()
