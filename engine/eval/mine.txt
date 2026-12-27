@@ -19,3 +19,5 @@ I will be bcak after dinner	I will be back after dinner
 merge v2 into main a dmake a release	merge v2 into main and make a release
 also brom here	also from here
 it is nt that bad	it is not that bad
+how ever there are some mistakes left	however there are some mistakes left
+use a bigger one,m but try it first	use a bigger one, but try it first
