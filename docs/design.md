@@ -8,37 +8,38 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 
 ## Goals
 
-1. Fix spelling slips when you finish a word, only when one fix is clearly right.
-2. Fix common grammar slips at the end of a sentence.
-3. Suggest the next word, ranked by your own writing first.
-4. Learn you: a word you keep putting back becomes yours, a typo you fix by hand twice is fixed for you, and
-   phrases you use rise in the suggestions.
-5. Romanized Hindi and Bengali are known words: never flagged, and a typo is never turned into one.
+1. Fix spelling the moment a word is finished, with no model and no waiting, only when one fix is clearly right.
+2. Offer better grammar in a small window. The text changes only when Tab is pressed.
+3. Never get in the way: Enter sends at once, and nothing runs in terminals or outside text boxes.
+4. Learn you: a fix taken with Tab is made by itself next time, a fix undone with Ctrl+Z is never made again.
+5. Romanized Hindi and Bengali: each word is fixed in the language being written.
 6. Under 200 MB while running, everything on your computer.
+
+Next-word suggestions stay in the app, off by default.
 
 ## Pipeline
 
 ```
 keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
-  each key      prefix completion: fst lookup + your counts               (<1 ms)
-  word end      spelling: a known slip or held letters, else, if the        (~5 to 20 ms
-                reader doubts the word, up to 12 readings of it and the      for a typo)
-                one before (fix, split, join, move the space), scored by
-                the sentence model minus the cost of the slip; fixed only
-                on a clear win
-                next-word suggestions: n-gram backoff + your n-grams
-  next word     a real word typed by mistake or a confused word, checked
-                once the word after it is typed (sentence model)            (~10 ms)
-  0.7 s pause   the same check for every word of the sentence, with the
-  or sentence   words on both sides, from what was typed, not from the fix;
-  end           then grammar: rules, then the reader's edits, up to four
-                readings (no capitals on a pause)
-  Enter         the same check on the last sentence, holding Enter for at
-                most 200 ms; lines of one or two words are left alone
+  word end      language: how common each of the last 12 words is in English,
+                Bengali and Hindi, newer words counting more
+                spelling: a known slip, else every reading of the word and the
+                one before it (fix, split, join, move the space), scored by
+                word and pair counts minus the cost of the slip; fixed only
+                on a clear win. No model
+  0.7 s pause   grammar: both models and the rules read the sentence, and the
+                result is shown in the small window
+  Tab           puts the shown sentence in, and does nothing else
+  Ctrl+Z        right after a fix, puts back what was typed
+  Enter         goes straight through
   ;name + space a text shortcut from the settings
 learning        a text file of counts: your words, pairs and three-word runs (recent use
-                counts more), new words, taken-back fixes, hand fixes and which slips you make
+                counts more), new words, fixes taken, undone and made by hand, and which
+                slips you make
 ```
+
+A text box is an editable field that Windows' accessibility interface reports, or a window with a system caret. Browsers
+turn that interface on late, so a text box found halfway through a word is used from the next word on.
 
 Two models share the work. The **sentence model** (`context.onnx`, BERT-mini) hides a word and says what fits there. The
 **reader** (`reader.onnx`, ELECTRA-small) sees the words as typed and gives each one of about 200 tags: `keep`, `typo`,
@@ -90,25 +91,33 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 27 | The last sentence checked on Enter, before the message is sent | done |
 | 28 | The reader: ELECTRA-small marking every word as typed (`train/tune_reader.py`) | done |
 | 29 | Both models exported with `reduce_range`, so they score the same on CPUs without VNNI | done |
+| 30 | Spelling at word end without a model, grammar only offered in a window, no check on Enter | done |
+| 31 | Word counts for romanized Bengali and Hindi, and the language worked out from the text | done |
+| 32 | Fixes taken with Tab are remembered, Ctrl+Z takes a fix back | done |
+| 33 | Only in text boxes, with a switch and a list of programs | done |
 
-Last CI eval, against v2.1.0 on the same tests:
+Last CI eval. v2.2.0 used the models for spelling, now only word lists do:
 
-| Test | v2.1.0 | Now |
+| Test | v2.2.0 | Now |
 | :-- | :-- | :-- |
 | Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
-| 102 casual lines to leave alone | 3 changed | 3 changed |
-| 115 grammar mistakes | 16 right, 3 changed but not right | 67 right, 3 changed but not right |
-| 353 slips that make another real word | 15 repaired, 32 made worse | 274 repaired, 21 made worse |
-| 393 chat lines, one slip | 334 repaired, 5 made worse | 358 repaired, 4 made worse |
-| 375 chat lines, two slips | 310 repaired, 22 made worse | 308 repaired, 27 made worse |
-| 395 chat lines, a misplaced space | 331 repaired, 15 changed but not right | 357 repaired, 15 changed but not right |
-| 120 lines with an unknown name, tool or Hinglish word | 15 changed | 9 changed |
-| 96 formal typos | 83 repaired, 2 made worse | 86 repaired, 1 made worse |
-| The owner's own typo lines | 17 of 21 | 17 of 21 |
-| Memory after startup | 87 MB | 119 MB |
-| Check on Enter | none | half within 8 ms, slowest 39 ms |
+| 86 lines in romanized Bengali, Hindi or a mix | not tested | 0 changed |
+| 102 casual lines to leave alone | 3 changed | 3 offered a change |
+| 115 grammar mistakes | 67 right, 3 changed but not right | the same, offered |
+| 353 slips that make another real word | 274 repaired, 21 made worse | 273 right, 18 not, offered |
+| 393 chat lines, one slip | 358 repaired, 4 made worse | 308 repaired, 2 made worse |
+| 375 chat lines, two slips | 308 repaired, 27 made worse | 269 repaired, 15 made worse |
+| 395 chat lines, a misplaced space | 357 repaired, 15 changed but not right | 340 repaired, 20 changed but not right |
+| 120 lines with an unknown name, tool or Hinglish word | 9 changed | 5 changed |
+| 96 formal typos | 86 repaired, 1 made worse | 76 repaired, 2 made worse |
+| The owner's own typo lines | 17 of 21 | 12 of 21 |
+| Memory after startup | 119 MB | 119 MB |
+| Spelling, per word | about 5 to 20 ms for a typo | 95% within 3.1 ms, slowest 5.7 ms |
+| Grammar, on a pause | not measured | half within 9.3 ms, slowest 15.8 ms |
 
-With 75 examples of a person's slips learned, 270 of 304 such typos are repaired, up from 258.
+The weights of the instant spelling were chosen on these same tests, so expect a little less on other text.
+
+With 75 examples of a person's slips learned, 245 of 304 such typos are repaired, up from 229.
 
 The bar for the reader's edits (0.85 on Balanced) comes from held-out text, not from these tests. At 0.85 it changes 5 of
 3,000 clean chat lines, at 0.7 it changes 14.
@@ -124,14 +133,13 @@ Tried and dropped:
 ## Next
 
 - The owner's typos still missed: `metn`, `ti's`, `aals`, and `canundertsstand`, which v2.0.0 did fix.
-- Names and tools the dictionary doesn't know can still be changed (`aniket` to `anime`) until the fix is taken back
-  twice. A list of names would help.
+- Names and tools the dictionary doesn't know can still be changed (`aniket` to `anime`) until the fix is taken back.
+  A list of names would help.
 - Grammar still missed: `do she know`, a noun far from its verb (`the people in my class is`), question order
   (`where you are going`), and `its` for `it's`.
 - Dialect such as `it do be like that` is corrected, and slang typed by slip (`yo` for `you`) is left alone.
 - Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
-- Open review issue: fail closed when a password field can't be detected.
 - Benchmark against v1 on the same text.
 
 Not planned: the v1 writing editor, emoji, the character model.
