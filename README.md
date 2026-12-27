@@ -50,6 +50,9 @@ alone. If a program hides its text boxes, add it to the list in the settings, or
 | <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | takes another word |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | turns autocomplete on or off |
 
+<kbd>Tab</kbd>, <kbd>Ctrl</kbd> + <kbd>Z</kbd> and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> can be changed on the
+Shortcuts page of the settings. A key to pause and resume Typeahead can be set there too.
+
 In the settings you choose how careful it is (careful, balanced or eager), your words, your shortcuts and which apps to
 leave alone.
 

@@ -2,12 +2,13 @@ mod pages;
 
 use std::{borrow::Cow, cell::Cell};
 
+use crate::hotkey::{Action, Hotkey, key_code};
 use crate::settings::{self, Settings, names};
 use engine::Learned;
 use gpui::{
-    App, AssetSource, Bounds, FocusHandle, Hsla, KeyDownEvent, Rgba, SharedString, TitlebarOptions,
-    Window, WindowAppearance, WindowBounds, WindowControlArea, WindowOptions, div, prelude::*, px,
-    rgb, size, svg,
+    App, AssetSource, Bounds, FocusHandle, Hsla, KeyDownEvent, Keystroke, Rgba, SharedString,
+    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowControlArea, WindowOptions, div,
+    prelude::*, px, rgb, size, svg,
 };
 use gpui_platform::application;
 
@@ -164,6 +165,7 @@ pub struct SettingsApp {
     pub mode: Mode,
     pub focus: FocusHandle,
     pub field: Option<Field>,
+    pub recording: Option<Action>,
     pub inputs: Inputs,
     pub words: Vec<String>,
     pub confirm_clear: bool,
@@ -247,6 +249,10 @@ impl SettingsApp {
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
+        if let Some(action) = self.recording {
+            self.record(action, k, cx);
+            return;
+        }
         let ctrl = k.modifiers.control || k.modifiers.platform;
         if k.key == "escape" {
             self.field = None;
@@ -292,6 +298,48 @@ impl SettingsApp {
             self.persist(cx);
         }
         cx.notify();
+    }
+
+    fn record(&mut self, action: Action, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let held = &keystroke.modifiers;
+        cx.notify();
+        let hotkey = match keystroke.key.as_str() {
+            "escape" => {
+                self.recording = None;
+                self.notice = None;
+                return;
+            }
+            "backspace" => None,
+            name => {
+                let hotkey = key_code(name)
+                    .map(|key| Hotkey {
+                        ctrl: held.control,
+                        alt: held.alt,
+                        shift: held.shift,
+                        key,
+                    })
+                    .filter(|hotkey| !held.platform && hotkey.suits(action));
+                if hotkey.is_none() {
+                    self.notice = Some(
+                        "That key is needed for typing. Add Ctrl or Alt, or use F1 to F24.".into(),
+                    );
+                    return;
+                }
+                hotkey
+            }
+        };
+        let used = Action::ALL
+            .into_iter()
+            .any(|other| other != action && self.settings.keys[other as usize] == hotkey);
+        if let Some(hotkey) = hotkey
+            && used
+        {
+            self.notice = Some(format!("{hotkey} is already in use. Choose other keys."));
+            return;
+        }
+        self.recording = None;
+        self.settings.keys[action as usize] = hotkey;
+        self.persist(cx);
     }
 
     fn submit(&mut self, field: Field) {
@@ -393,6 +441,14 @@ pub fn run() {
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
+                    // The keys and the tray menu change settings too.
+                    cx.observe_window_activation(window, |this: &mut SettingsApp, window, cx| {
+                        if window.is_window_active() {
+                            this.settings = Settings::load();
+                            cx.notify();
+                        }
+                    })
+                    .detach();
                     SettingsApp {
                         inputs: Inputs {
                             apps: settings.excluded_apps.join(", "),
@@ -404,6 +460,7 @@ pub fn run() {
                         mode: Mode::System,
                         focus,
                         field: None,
+                        recording: None,
                         words: my_words(),
                         confirm_clear: false,
                         notice: None,

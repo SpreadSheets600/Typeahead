@@ -96,6 +96,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 32 | Fixes taken with Tab are remembered, Ctrl+Z takes a fix back | done |
 | 33 | Only in text boxes, with a switch and a list of programs | done |
 | 34 | A lower bar for grammar fixes, two bigger readers tried | done |
+| 35 | Keys to accept, take back, turn autocomplete on or off and pause can be chosen in the settings | done |
 
 Last CI eval. v2.2.0 used the models for spelling, now only word lists do:
 
@@ -144,7 +145,6 @@ Tried and dropped:
 - Grammar still missed: `do she know`, a noun far from its verb (`the people in my class is`), question order
   (`where you are going`), and `its` for `it's`.
 - Dialect such as `it do be like that` is corrected, and slang typed by slip (`yo` for `you`) is left alone.
-- Custom hotkeys in the settings.
 - Prune rare pairs and runs from `learned.txt` once it grows past a few MB.
 - Benchmark against v1 on the same text.
 

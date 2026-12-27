@@ -1,6 +1,6 @@
 use std::{
     mem::size_of,
-    sync::Mutex,
+    sync::{Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -39,11 +39,15 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-use crate::settings::{Settings, StripPlace};
+use crate::{
+    hotkey::Action,
+    settings::{Settings, StripPlace},
+};
 
 use super::{
     anchor::Place,
-    hooks::{Event, send},
+    hooks::{Event, SETTINGS_PID, send},
+    wide,
 };
 
 const WM_STRIP: u32 = WM_APP + 1;
@@ -67,6 +71,8 @@ const CELL_CORNER: i32 = 12;
 
 pub struct Strip {
     pub offer: Option<Offer>,
+
+    pub accept: String,
 
     pub words: Vec<String>,
 
@@ -140,8 +146,6 @@ struct Piece {
     text: Vec<u16>,
     changed: bool,
 }
-
-const TAB_HINT: &str = "Tab";
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
 const FADE: Duration = Duration::from_millis(140);
@@ -316,7 +320,11 @@ unsafe fn update(hwnd: HWND) {
             let (space, edge, top) = (measure(" ", false), INSET + PAD_X, INSET + PAD_Y);
             let (mut x, mut y) = (edge, top);
             width = 0;
-            for word in offer.text.split_whitespace().chain([TAB_HINT]) {
+            for word in offer
+                .text
+                .split_whitespace()
+                .chain([shown.strip.accept.as_str()])
+            {
                 let start = (word.as_ptr() as usize).wrapping_sub(offer.text.as_ptr() as usize);
                 let changed = offer.changed.iter().any(|range| range.start == start);
                 let size = measure(word, changed);
@@ -577,7 +585,9 @@ fn open_settings() -> std::io::Result<()> {
         return Ok(());
     }
     let exe = std::env::current_exe()?;
-    *open = Some(std::process::Command::new(exe).arg("--settings").spawn()?);
+    let child = std::process::Command::new(exe).arg("--settings").spawn()?;
+    SETTINGS_PID.store(child.id(), Ordering::Relaxed);
+    *open = Some(child);
     Ok(())
 }
 
@@ -586,22 +596,21 @@ unsafe fn tray_menu(hwnd: HWND) {
         let menu = CreatePopupMenu().expect("popup menu");
         let settings = Settings::load();
         let paused = !settings.enabled;
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            1,
-            if paused { w!("Resume") } else { w!("Pause") },
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            4,
+        let label = |text: &str, action: Action| {
+            let keys = settings.keys[action as usize];
+            wide(&keys.map_or(text.to_string(), |keys| format!("{text}\t{keys}")))
+        };
+        let pause = label(if paused { "Resume" } else { "Pause" }, Action::Pause);
+        let autocomplete = label(
             if settings.show_strip {
-                w!("Turn autocomplete off\tCtrl+Alt+Space")
+                "Turn autocomplete off"
             } else {
-                w!("Turn autocomplete on\tCtrl+Alt+Space")
+                "Turn autocomplete on"
             },
+            Action::Autocomplete,
         );
+        let _ = AppendMenuW(menu, MF_STRING, 1, PCWSTR(pause.as_ptr()));
+        let _ = AppendMenuW(menu, MF_STRING, 4, PCWSTR(autocomplete.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings..."));
         let _ = AppendMenuW(menu, MF_STRING, 6, w!("Check for updates..."));
         let _ = AppendMenuW(menu, MF_STRING, 2, w!("Quit"));
