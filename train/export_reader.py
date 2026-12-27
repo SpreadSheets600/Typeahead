@@ -10,24 +10,24 @@ from pathlib import Path
 
 import torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
-from transformers import ElectraForTokenClassification
+from transformers import AutoModelForTokenClassification
 
 from tune_reader import TAGS
 
 
 class Marks(torch.nn.Module):
-    def __init__(self, model: ElectraForTokenClassification) -> None:
+    def __init__(self, model: torch.nn.Module) -> None:
         super().__init__()
         self.model = model
 
     def forward(self, input_ids: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
-        return self.model.classifier(self.model.electra(input_ids)[0][0][positions]).softmax(-1)
+        return self.model.classifier(self.model.base_model(input_ids)[0][0][positions]).softmax(-1)
 
 
 def main(model_dir: str, out_dir: str) -> None:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    model = ElectraForTokenClassification.from_pretrained(model_dir).eval()
+    model = AutoModelForTokenClassification.from_pretrained(model_dir).eval()
     fp32 = out / "fp32.onnx"
     torch.onnx.export(
         Marks(model),
