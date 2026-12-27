@@ -1,0 +1,26 @@
+---
+interface Props {
+  name: string;
+  alt: string;
+  tall?: boolean;
+}
+const { name, alt, tall } = Astro.props;
+const urls = import.meta.glob<string>("../../../docs/diagrams/*.svg", { eager: true, query: "?url", import: "default" });
+const sources = import.meta.glob<string>("../../../docs/diagrams/*.svg", { eager: true, query: "?raw", import: "default" });
+
+const file = (suffix: string) => {
+  const path = `../../../docs/diagrams/${name}${suffix}.svg`;
+  const [, width, height] = sources[path].match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)!;
+  return { srcset: urls[path], width: Math.round(Number(width)), height: Math.round(Number(height)) };
+};
+const phone = "(max-width: 720px)";
+const dark = "(prefers-color-scheme: dark)";
+const main = file("");
+---
+
+<picture class:list={["diagram", { tall }]}>
+  {tall && <source media={`${phone} and ${dark}`} {...file("-tall-dark")} />}
+  {tall && <source media={phone} {...file("-tall")} />}
+  <source media={dark} {...file("-dark")} />
+  <img src={main.srcset} width={main.width} height={main.height} alt={alt} loading="lazy" />
+</picture>

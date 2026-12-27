@@ -1,0 +1,24 @@
+---
+type Key = [code: string, label: string, width?: number];
+const letters = (row: string): Key[] => [...row].map((letter) => [`Key${letter}`, letter]);
+const rows: Key[][] = [
+  [["Tab", "Tab", 1.5], ...letters("QWERTYUIOP"), ["BracketLeft", "["], ["BracketRight", "]"], ["Backslash", "\\", 1.5]],
+  [["CapsLock", "Caps", 1.75], ...letters("ASDFGHJKL"), ["Semicolon", ";"], ["Quote", "'"], ["Enter", "Enter", 2.25]],
+  [["ShiftLeft", "Shift", 2.25], ...letters("ZXCVBNM"), ["Comma", ","], ["Period", "."], ["Slash", "/"], ["ShiftRight", "Shift", 2.75]],
+  [["ControlLeft", "Ctrl", 1.5], ["MetaLeft", "Win", 1.25], ["AltLeft", "Alt", 1.25], ["Space", "Space", 7], ["AltRight", "Alt", 1.25], ["Fn", "Fn", 1.25], ["ControlRight", "Ctrl", 1.5]],
+];
+---
+
+<div class="keyboard" aria-hidden="true">
+  {
+    rows.map((row) => (
+      <div class="row">
+        {row.map(([code, label, width = 1]) => (
+          <i class="key" data-key={code} style={`--w:${width}`}>
+            {label}
+          </i>
+        ))}
+      </div>
+    ))
+  }
+</div>
