@@ -119,3 +119,17 @@ posession	possession
 publically	publicly
 sieze	seize
 threshhold	threshold
+how ever	however
+what ever	whatever
+when ever	whenever
+where ever	wherever
+any thing	anything
+some thing	something
+every thing	everything
+some how	somehow
+an other	another
+it self	itself
+him self	himself
+them selves	themselves
+mean while	meanwhile
+under stand	understand

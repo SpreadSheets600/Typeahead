@@ -324,7 +324,7 @@ impl Speller {
     }
 }
 
-fn slip(word: &str) -> Option<String> {
+pub(crate) fn slip(word: &str) -> Option<String> {
     let lower = word.to_lowercase();
     let meant = SLIPS
         .lines()

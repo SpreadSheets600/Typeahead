@@ -8,7 +8,7 @@ use crate::{
     learn::Learned,
     phrases::{Before, Phrase},
     reader::Mark,
-    spell::{distance, match_case},
+    spell::{distance, match_case, slip},
 };
 
 const SEPARATORS: &str = " ,!?;:";
@@ -571,6 +571,13 @@ impl Session {
         }
         let current = self.line.clone();
         let before = &current[..current.len() - c.len_utf8()];
+        // The m key is next to the comma, and one press often hits both.
+        if options.spelling
+            && let Some(head) = before.strip_suffix(",m")
+            && last_word(head).len() > 1
+        {
+            return Some((format!("{head},{c}"), None));
+        }
         let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
         if let Some(head) = before[..start].strip_suffix(';')
             && head.chars().last().is_none_or(char::is_whitespace)
@@ -704,6 +711,15 @@ impl Session {
         let mut spot = self.spot(left, typed)?;
         if self.foreign(&last_word(left.trim_end()).to_lowercase()) {
             return None;
+        }
+        if let Some((_, prev)) = &spot.before
+            && let Some(joined) = slip(&format!("{prev} {}", spot.word))
+        {
+            return Some(Decision {
+                from: spot.prev_at,
+                text: match_case(&left[spot.prev_at..], &joined),
+                typed: prev.clone(),
+            });
         }
         let strange =
             self.speller.fixable(&spot.word) && (spot.word.len() > 1 || spot.before.is_none());
@@ -1299,6 +1315,11 @@ mod tests {
                 "I am looking for new sunglasses ",
             ),
             ("the best wayt o prepare it ", "the best way to prepare it "),
+            ("How ever it is an other day ", "However it is another day "),
+            (
+                "try a bigger model,m but slowly ",
+                "try a bigger model, but slowly ",
+            ),
             (
                 "what i sthe largest mountain in the world ",
                 "what is the largest mountain in the world ",
