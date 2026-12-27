@@ -88,7 +88,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 24 | Personal slip habits | done |
 | 25 | Sentence model tuned on chat text with typos (`train/tune_context.py`), and an export that takes half the time | done |
 | 26 | Tests for grammar, casual chat and slips that make another real word | done |
-| 27 | The last sentence checked on Enter, before the message is sent | done |
+| 27 | The last sentence checked on Enter, before the message is sent | removed in step 30 |
 | 28 | The reader: ELECTRA-small marking every word as typed (`train/tune_reader.py`) | done |
 | 29 | Both models exported with `reduce_range`, so they score the same on CPUs without VNNI | done |
 | 30 | Spelling at word end without a model, grammar only offered in a window, no check on Enter | done |
