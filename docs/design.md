@@ -1,10 +1,8 @@
-# Typeahead v2: design
+# Typeahead: design notes
 
-Typeahead fixes spelling and grammar as you type in any Windows app, and suggests the next word, the way a phone keyboard
-does. It must never get in the way of typing, and it must stay **under 200 MB of RAM** while running.
-
-v1 (on `main`) works, but it has two copies of the typing pipeline (the tray app and the editor), and it keeps every
-word list on the heap. v2 starts again, keeping only the data and the parts of v1 that worked.
+Typeahead fixes spelling as you type in any Windows app and offers better grammar when you pause. It must never get in the
+way of typing, and it must stay **under 200 MB of RAM** while running. These notes describe v2.3.0. The
+[README](../README.md#how-it-works) has the short version, with diagrams.
 
 ## Goals
 
@@ -15,7 +13,7 @@ word list on the heap. v2 starts again, keeping only the data and the parts of v
 5. Romanized Hindi and Bengali: each word is fixed in the language being written.
 6. Under 200 MB while running, everything on your computer.
 
-Next-word suggestions stay in the app, off by default.
+Next-word suggestions (autocomplete) stay in the app, off by default.
 
 ## Pipeline
 
@@ -29,7 +27,7 @@ keystroke ─► keyboard hook ─► engine (one pipeline, no I/O)
                 on a clear win. No model
   0.7 s pause   grammar: both models and the rules read the sentence, and the
                 result is shown in the small window
-  Tab           puts the shown sentence in, and does nothing else
+  Tab           puts the shown sentence in; typing on hides it
   Ctrl+Z        right after a fix, puts back what was typed
   Enter         goes straight through
   ;name + space a text shortcut from the settings
@@ -37,6 +35,8 @@ learning        a text file of counts: your words, pairs and three-word runs (re
                 counts more), new words, fixes taken, undone and made by hand, and which
                 slips you make
 ```
+
+Tab, Ctrl+Z, the autocomplete key (Ctrl+Alt+Space) and a key to pause are set on the Shortcuts page (`app/src/hotkey.rs`).
 
 A text box is an editable field that Windows' accessibility interface reports, or a window with a system caret. Browsers
 turn that interface on late, so a text box found halfway through a word is used from the next word on.
@@ -48,16 +48,17 @@ Its doubt does three jobs: an unknown word it doesn't doubt is left alone, a rea
 the same decision as a typo, and its other tags become grammar edits when it is sure enough (`grammar_bar` in
 `session.rs`).
 
-The settings window is `typeahead.exe --settings`, a GPUI window in v1's look, in a process of its own. It writes
+The settings window is `typeahead.exe --settings`, a GPUI window in a process of its own. It writes
 `settings.txt`, which the running app reads again every second, and sends word changes (add, forget, clear) through
 `requests.txt`, because the running app owns `learned.txt`.
 
 The word lists are compiled into fst maps at build time (`engine/build.rs`) and read straight from the exe's read-only
 data, so the OS pages in only the parts a lookup touches and they cost no heap.
 
-## Plan
+## Steps so far
 
-Each step is one pull request into the `v2` branch, stacked on the one before.
+Each step was one pull request, stacked on the one before. v1 had two copies of the typing pipeline and kept every word
+list on the heap, so v2 started again with only its data and the parts that worked.
 
 | Step | What | Status |
 | :-- | :-- | :-- |
@@ -98,9 +99,9 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 34 | A lower bar for grammar fixes, two bigger readers tried | done |
 | 35 | Keys to accept, take back, turn autocomplete on or off and pause can be chosen in the settings | done |
 
-Last CI eval. v2.2.0 used the models for spelling, now only word lists do:
+The eval in CI. v2.2.0 used the models for spelling, v2.3.0 uses only word lists:
 
-| Test | v2.2.0 | Now |
+| Test | v2.2.0 | v2.3.0 |
 | :-- | :-- | :-- |
 | Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
 | 86 lines in romanized Bengali, Hindi or a mix | not tested | 0 changed |
