@@ -6,7 +6,7 @@
 
 **Type without looking. It fixes the rest.**
 
-Spelling, spacing, grammar and next words in every Windows app.<br>
+Spelling fixed as you type, better grammar one <kbd>Tab</kbd> away, in every Windows app.<br>
 Two small models on your own PC, in about 120 MB of memory. Nothing you type leaves it.
 
 [Download](https://github.com/SpreadSheets600/Typeahead/releases/latest) · [How it works](#how-it-works) · [How well it works](#how-well-it-works) · [Design notes](docs/design.md)
@@ -14,8 +14,9 @@ Two small models on your own PC, in about 120 MB of memory. Nothing you type lea
 </div>
 
 ```text
-you type      i wsa thinkin gwe shuold of went their yesterday
-you get       I was thinking we should have gone there yesterday
+you type      i wsa thinkin gwe shuold of went yesterday
+it becomes    I was thinking we should of went yesterday
+it offers     I was thinking we should have gone yesterday     Tab
 ```
 
 ## What it does
@@ -24,48 +25,60 @@ you get       I was thinking we should have gone there yesterday
 | :-- | :-- |
 | **Spelling** | Swapped, missing, extra and neighbouring letters, up to two slips in a word. |
 | **Spacing** | Words run together (`ofthe`), split (`impor tant`), or with the space a letter early or late (`lik eit` → `like it`). |
-| **Wrong but real words** | `form` for `from`, `their` for `there`, when the sentence shows you meant the other one. |
-| **Grammar** | Verb forms and tenses, plurals, missing or extra small words, prepositions, `could of`. |
-| **Next words** | A strip near the caret completes the word or offers the next. Your own phrases come first. |
+| **Grammar** | A small window near the caret shows the sentence with better grammar: verb forms, plurals, missing small words, `could of`, and real words that don't fit, such as `form` for `from`. <kbd>Tab</kbd> puts it in. |
+| **Autocomplete** | Off until you turn it on. It completes the word or offers the next, your own phrases first. |
 | **Shortcuts** | Type `;email` and a space, and it becomes the text you saved. |
-| **Hindi and Bengali** | Words written in English letters are known words. They are never flagged. |
+| **Hindi and Bengali** | Written in English letters. It works out the language from what you have typed so far, so each word is fixed in the language you are writing. |
 | **Your habits** | It learns your words and the slips you make most. Only counts are kept, never your text. |
 
-It leaves terminals, password boxes and full-screen games alone. If you keep typing while a fix is being worked out, the
-fix is dropped rather than garbling your text.
+Spelling is fixed the moment you finish a word, usually in under a millisecond. Grammar is only ever offered: your text
+stays as it is until you press <kbd>Tab</kbd>, and typing on ignores the offer. <kbd>Enter</kbd> sends what you see.
+
+It works only in text boxes, and leaves terminals (also the ones inside code editors), password boxes and full-screen games
+alone. If a program hides its text boxes, add it to the list in the settings, or turn **Only work in text boxes** off.
 
 ## Get it
 
 1. Download `typeahead.exe` from the [latest release](https://github.com/SpreadSheets600/Typeahead/releases/latest) and run it. There is no installer.
-2. It sits in the tray. Right-click it for **Pause**, **Show suggestions**, **Settings...** and **Quit**.
+2. It sits in the tray. Right-click it for **Pause**, **Turn autocomplete on**, **Settings...** and **Quit**.
 
 | Key | What happens |
 | :-- | :-- |
-| <kbd>Backspace</kbd> right after a fix | takes it back. Do that twice for a word and it is yours for good |
-| <kbd>Tab</kbd> | takes the first suggestion |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | takes another |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | shows or hides the strip |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> right after a fix | puts back what you typed, and remembers not to change it |
+| <kbd>Backspace</kbd> after a fix | deletes, like always |
+| <kbd>Tab</kbd> | puts the corrected sentence in, while it is shown. With autocomplete on, takes the first word |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | takes another word |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd> | turns autocomplete on or off |
 
-In the settings you choose how careful it is (careful, balanced or eager), whether <kbd>Enter</kbd> checks the sentence
-first, your words, your shortcuts and which apps to leave alone.
+In the settings you choose how careful it is (careful, balanced or eager), your words, your shortcuts and which apps to
+leave alone.
 
 ## How it works
 
-A big language model could fix your text, but it needs gigabytes of memory or someone else's server, and it likes to
-reword things. Typeahead splits the job into three small parts that check each other:
+### Spelling: no model, no waiting
+
+When you press <kbd>Space</kbd>, the last word is looked up in an 82,000 word dictionary. If it isn't there:
+
+1. An index built into the exe lists every word up to two slips away, plus the ways a space could have slipped.
+2. Each one gets a score: how common it is, how well it follows the word before it, and how easy the slip is to make.
+   Hitting the key next door costs less than hitting one across the keyboard, and slips you often make cost less still.
+3. It is fixed only when one word clearly beats the others and what you typed. Otherwise your text stays as it is.
+
+You may be typing without looking, so a wrong fix is worse than a missed one.
+
+### Grammar: shown, not forced
+
+When you stop for a moment, two small models read the sentence and the result is shown in the small window. Three parts
+check each other:
 
 1. **The reader** looks at the sentence exactly as you typed it and says which words look wrong.
-2. **The dictionary** lists what you could have meant, using which keys sit next to each other and which slips you
-   often make.
+2. **The dictionary** lists what you could have meant.
 3. **The guesser** hides the word and says which of those fits the rest of the sentence.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/how-it-works-dark.svg">
   <img src="docs/diagrams/how-it-works.svg" alt="lik eit goes through the reader, the dictionary and the guesser and becomes like it. If the reader finds nothing wrong, or the guesser has no clear winner, the text stays as typed.">
 </picture>
-
-A fix needs both a reason to doubt what you typed and one clear winner to replace it. If either is missing, your text
-stays as it is. You may be typing without looking, so a wrong fix is worse than a missed one.
 
 ### Architecture
 
@@ -88,7 +101,7 @@ fits and `form` doesn't. But it can't tell a mistake from a name it has never me
 The **reader** (ELECTRA-small, 14 MB) does see your word. It was trained to spot words that don't belong, so it notices
 `form`, and it can leave an unusual name alone.
 
-### Grammar without rewriting
+### Why it doesn't rewrite you
 
 Most grammar models write the whole sentence again, which is how they end up changing what you meant. The reader only
 puts a mark on each word, from a list of about 200: fine, typo, remove, "needs an s", "needs -ing", "should be `from`",
@@ -102,17 +115,9 @@ puts a mark on each word, from a list of about 200: fine, typo, remove, "needs a
 So it can only make small edits, and only when it is very sure. Then it reads the result again, because one fix can
 uncover another: `should of went` becomes `should have went`, then `should have gone`.
 
-### When it checks
-
-- **When you finish a word**, it fixes that word.
-- **When you stop for 0.7 seconds**, it checks the whole sentence again, now that it knows what came after. The word you
-  are still typing is never touched.
-- **When you press <kbd>Enter</kbd>**, it holds the key for 0.2 seconds at most, fixes the last sentence, then sends it.
-  Lines of one or two words, like a search, are left alone.
-
 ### How it learns you
 
-Take a fix back twice and the word is yours. Correct the same typo by hand twice and it is fixed for you from then on.
+Take a correction with <kbd>Tab</kbd> once, or make the same one by hand twice, and it is made for you from then on.
 The slips you make most count as more likely, and phrases you reuse are suggested first. All of it is counts in one text
 file, `%LOCALAPPDATA%\Typeahead\learned.txt`, which you can open, edit or delete.
 
@@ -130,10 +135,11 @@ No one's private typing was used. The scripts are in [`train/`](train).
 The tests run on every change, on Windows. Their sentences are kept out of the training data. The test files are in
 [`engine/eval`](engine/eval).
 
-The check on <kbd>Enter</kbd> took 39 ms at the slowest.
+A word takes under a millisecond to check, and 5.7 ms at the slowest. A sentence takes 15.8 ms at the slowest, after
+you stop typing.
 
-It still gets things wrong: about 7% of lines with two slips in them end up with a wrong word, and 3 of 102 casual lines
-that were fine get changed. The most common misses are listed in the [design notes](docs/design.md#next).
+It still gets things wrong: 4% of lines with two slips in them end up with a wrong word, and for 3 of 102 casual lines that
+were fine it offers a change. The most common misses are listed in the [design notes](docs/design.md#next).
 
 ## Build it
 
@@ -145,7 +151,7 @@ cargo test -p engine -p typeahead -- --nocapture   # tests, with the full report
 | Folder | What's inside |
 | :-- | :-- |
 | `engine/` | the whole typing pipeline, with no Windows code. Models and word lists are built into the exe |
-| `app/` | the keyboard hook, the strip, the tray and the settings window |
+| `app/` | the keyboard hook, the small window, the tray and the settings window |
 | `train/` | how the models and word lists were made |
 
 Models, data and their licences are listed in [`engine/assets/NOTICE.txt`](engine/assets/NOTICE.txt).
