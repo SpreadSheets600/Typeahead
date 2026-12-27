@@ -209,14 +209,13 @@ const TYPO_WEIGHT: f32 = 4.5;
 
 const WORD_BONUS: f32 = 4.5;
 
-const INSTANT_TYPO: f32 = 4.5;
+const INSTANT_TYPO: f32 = 5.5;
 
-const EASE: f32 = 0.5;
-const INSTANT_BONUS: f32 = 4.0;
+const INSTANT_BONUS: f32 = 3.5;
 
 const UNKNOWN: f32 = -14.0;
 
-const UNKNOWN_LETTER: f32 = -1.0;
+const UNKNOWN_LETTER: f32 = -1.3;
 
 struct Decision {
     from: usize,
@@ -766,13 +765,8 @@ impl Session {
             .map(|p| fit(&p.words.iter().map(String::as_str).collect::<Vec<_>>()))
             .collect();
         let (margin, _) = care.bar();
-        let (score, phrase) = self.clearest(
-            fits,
-            phrases,
-            slots,
-            (INSTANT_TYPO, INSTANT_BONUS),
-            margin - EASE,
-        )?;
+        let (score, phrase) =
+            self.clearest(fits, phrases, slots, (INSTANT_TYPO, INSTANT_BONUS), margin)?;
         if score - as_is < margin {
             return None;
         }

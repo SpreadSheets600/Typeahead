@@ -9,7 +9,7 @@ static POSTINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postings.bin"
 static PAIRS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pairs.fst"));
 static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
-const PAIR_WEIGHT: f64 = 0.7;
+const PAIR_WEIGHT: f64 = 0.6;
 
 pub struct Lexicon {
     english: Map<&'static [u8]>,
