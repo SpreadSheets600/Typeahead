@@ -15,33 +15,41 @@ const OPTIONS: Options = Options {
 
 fn type_out(session: &mut Session, text: &str) {
     for c in text.chars() {
-        if session.push(c, OPTIONS).is_some() {
-            session.commit();
-        }
+        session.push(c, OPTIONS);
+        session.commit();
     }
 }
 
-fn enter_times() {
-    let mut session = Session::new(Learned::default());
-    let mut times: Vec<Duration> = include_str!("../eval/grammar.txt")
-        .lines()
-        .filter_map(|line| line.split('\t').next())
-        .map(|line| {
-            session.reset();
-            type_out(&mut session, line);
-            let start = Instant::now();
-            black_box(session.finish(OPTIONS));
-            start.elapsed()
-        })
-        .collect();
+fn times(label: &str, mut times: Vec<Duration>) {
     times.sort();
-    let at = |share: usize| times[(times.len() - 1) * share / 100].as_millis();
+    let at = |share: usize| times[(times.len() - 1) * share / 100].as_secs_f32() * 1000.0;
     println!(
-        "enter check: half within {} ms, 95% within {} ms, slowest {} ms",
+        "{label}: half within {:.1} ms, 95% within {:.1} ms, slowest {:.1} ms",
         at(50),
         at(95),
         at(100)
     );
+}
+
+fn speed() {
+    let mut session = Session::new(Learned::default());
+    let (mut words, mut checks) = (Vec::new(), Vec::new());
+    for line in include_str!("../eval/mine.txt").lines() {
+        session.reset();
+        for c in line.split('\t').next().unwrap_or_default().chars() {
+            let start = Instant::now();
+            session.push(c, OPTIONS);
+            if c == ' ' {
+                words.push(start.elapsed());
+            }
+            session.commit();
+        }
+        let start = Instant::now();
+        session.check(OPTIONS);
+        checks.push(start.elapsed());
+    }
+    times("spelling, each word", words);
+    times("grammar, each pause", checks);
 }
 
 fn main() {
@@ -58,10 +66,11 @@ fn main() {
             let mut grammar = Grammar::default();
             black_box(grammar.check("I ate a apple and the the dog."));
         }
-        Some("enter") => return enter_times(),
+        Some("speed") => return speed(),
         _ => {
             let mut session = Session::new(Learned::default());
             type_out(&mut session, "Apprently I ate a apple and teh dog ran. ");
+            session.check(OPTIONS);
             black_box(session.suggestions(3));
         }
     }

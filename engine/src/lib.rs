@@ -15,5 +15,5 @@ pub use grammar::Grammar;
 pub use learn::Learned;
 pub use lexicon::Lexicon;
 pub use reader::Reader;
-pub use session::{Care, Fix, Options, Session};
+pub use session::{Care, Fix, Offer, Options, Session};
 pub use spell::Speller;

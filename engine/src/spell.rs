@@ -82,7 +82,7 @@ const MAX_CHARS: usize = 32;
 const KEY_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 pub struct Speller {
-    lexicon: Lexicon,
+    pub(crate) lexicon: Lexicon,
     pub habits: HashMap<String, f32>,
 }
 

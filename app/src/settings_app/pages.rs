@@ -406,7 +406,7 @@ impl SettingsApp {
         let spelling = row(
             theme,
             "Fix spelling",
-            "Fixes clear typos when you finish a word, and checks the sentence again when it ends. Backspace right after takes a fix back.",
+            "Fixes a typo as soon as you finish the word.",
             self.switch(
                 theme,
                 "spelling",
@@ -420,7 +420,7 @@ impl SettingsApp {
         let careful = row(
             theme,
             "How careful",
-            "Careful: only typos. Balanced: also real words that clearly don't fit (three are). Eager: also ones that fit less clearly.",
+            "Careful changes the least. Eager also fixes typos it is less sure about.",
             self.choice(
                 theme,
                 vec![
@@ -440,26 +440,13 @@ impl SettingsApp {
         self.lock(false);
         let grammar = row(
             theme,
-            "Fix grammar",
-            "When you pause or end a sentence: verb forms, plurals, missing or extra small words, and a capital to start it.",
+            "Suggest better grammar",
+            "Shows the corrected sentence in a small window. Tab puts it in, typing on ignores it.",
             self.switch(
                 theme,
                 "grammar",
                 self.settings.grammar,
                 |e| e.settings.grammar = !e.settings.grammar,
-                cx,
-            ),
-        );
-        self.lock(!self.settings.spelling && !self.settings.grammar);
-        let on_enter = row(
-            theme,
-            "Check when I press Enter",
-            "Fixes the last sentence before the message goes. Lines of one or two words, like a search, are left alone.",
-            self.switch(
-                theme,
-                "check-on-enter",
-                self.settings.check_on_enter,
-                |e| e.settings.check_on_enter = !e.settings.check_on_enter,
                 cx,
             ),
         );
@@ -474,15 +461,14 @@ impl SettingsApp {
             .child(spelling)
             .child(careful)
             .child(grammar)
-            .child(on_enter)
             .child(note)
     }
 
     fn page_suggestions(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let show = row(
             theme,
-            "Show suggestions",
-            "Words offered while you type. Tab takes the first, Ctrl+1 to Ctrl+5 the others, Ctrl+Alt+Space hides the strip.",
+            "Autocomplete",
+            "Words offered while you type. Tab takes the first, Ctrl+1 to Ctrl+5 the others, Ctrl+Alt+Space turns it on and off.",
             self.switch(
                 theme,
                 "show-strip",
@@ -495,7 +481,7 @@ impl SettingsApp {
         let count = row(
             theme,
             "Suggestions shown",
-            "How many words the strip offers.",
+            "How many words autocomplete offers.",
             self.number(
                 theme,
                 "count",
@@ -507,10 +493,11 @@ impl SettingsApp {
                 cx,
             ),
         );
+        self.lock(!self.settings.show_strip && !self.settings.grammar);
         let text_size = row(
             theme,
             "Text size",
-            "Size of the words on the strip.",
+            "Size of the words in the small window.",
             self.number(
                 theme,
                 "text-size",
@@ -545,8 +532,8 @@ impl SettingsApp {
         );
         let dark = row(
             theme,
-            "Dark strip",
-            "Off gives a white strip.",
+            "Dark window",
+            "Off gives a white window.",
             self.switch(
                 theme,
                 "dark-strip",
