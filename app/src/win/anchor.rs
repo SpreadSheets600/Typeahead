@@ -33,6 +33,10 @@ fn thread_info() -> Option<GUITHREADINFO> {
     Some(info)
 }
 
+pub fn has_caret() -> bool {
+    thread_info().is_some_and(|info| !info.hwndCaret.0.is_null())
+}
+
 fn win32_caret() -> Option<Place> {
     let info = thread_info()?;
     let rect = info.rcCaret;
