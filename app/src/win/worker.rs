@@ -26,7 +26,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, OFFERED, SENT, SHOWN},
+    hooks::{Event, FIXED, OFFERED, SENT, SHOWN},
     keys::replace_text,
     overlay::{self, Strip},
     uia::Uia,
@@ -179,7 +179,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                 }
                 if !suppressed && !idle {
                     let options = Options {
-                        learn: options.learn && learn_ok,
+                        learn: learn_ok && settings.learns(),
                         ..options
                     };
                     session.push(c, options);
@@ -200,9 +200,11 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                 session.reset();
                 suppressed = false;
             }
-            Event::Pick(0) if session.offer().is_some() => session.take_offer(),
+            Event::Pick(0) if session.offer().is_some() => {
+                session.take_offer(learn_ok && settings.learns());
+            }
             Event::Pick(index) => session.accept(index, settings.suggestions),
-            Event::UndoFix => session.undo_fix(),
+            Event::UndoFix => session.undo_fix(learn_ok && settings.learns()),
             Event::ToggleStrip => {
                 settings.show_strip = !settings.show_strip;
                 if let Err(e) = settings.save() {
@@ -221,6 +223,10 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             apply(&mut session);
         }
 
+        FIXED.store(
+            session.can_undo() && !typed_since(handled),
+            Ordering::Relaxed,
+        );
         let offer = session.offer().filter(|_| !suppressed && !idle).cloned();
         OFFERED.store(offer.is_some(), Ordering::Relaxed);
         let words = if suppressed || idle || offer.is_some() || !settings.suggests() {

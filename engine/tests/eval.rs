@@ -43,7 +43,7 @@ fn type_with(session: &mut Session, text: &str, options: Options) -> Vec<String>
     }
     if options.grammar {
         session.check(options);
-        session.take_offer();
+        session.take_offer(false);
         follow(session, &mut screen);
     }
     let screen: String = screen.into_iter().collect();

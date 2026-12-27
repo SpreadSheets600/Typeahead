@@ -12,7 +12,7 @@ use windows::Win32::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK,
             VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK,
             VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SPACE,
-            VK_TAB,
+            VK_TAB, VK_Z,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, KBDLLHOOKSTRUCT,
@@ -45,6 +45,8 @@ static TX: OnceLock<Sender<Event>> = OnceLock::new();
 pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 
 pub static OFFERED: AtomicBool = AtomicBool::new(false);
+
+pub static FIXED: AtomicBool = AtomicBool::new(false);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
 
@@ -134,6 +136,10 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         if !repeat {
             send(Event::Pick(digit - 1));
         }
+        return true;
+    }
+    if vk == VK_Z && ctrl && !alt && !shift && FIXED.swap(false, Ordering::Relaxed) {
+        send(Event::UndoFix);
         return true;
     }
     if vk == VK_BACK && (ctrl || alt) {
