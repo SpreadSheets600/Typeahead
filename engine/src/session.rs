@@ -235,9 +235,9 @@ impl Care {
 
     fn grammar_bar(self) -> f32 {
         match self {
-            Care::Careful => 0.95,
-            Care::Balanced => 0.85,
-            Care::Eager => 0.7,
+            Care::Careful => 0.85,
+            Care::Balanced => 0.6,
+            Care::Eager => 0.5,
         }
     }
 }
