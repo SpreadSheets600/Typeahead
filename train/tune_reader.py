@@ -1,13 +1,16 @@
-"""Trains the reader: ELECTRA-small marking every word of a sentence with what is wrong with it.
+"""Trains the reader: a small transformer marking every word of a sentence with what is wrong with it.
 
     python tune_reader.py prepare WORK_DIR C4_200M.tsv oasst2.jsonl.gz smoltalk.parquet...
-    python tune_reader.py train WORK_DIR ELECTRA_DIR [STEPS]
+    python tune_reader.py train WORK_DIR NAME MODEL [STEPS] [LAYERS]
+    python tune_reader.py measure WORK_DIR NAME
 
 Half of the text is C4_200M, sentences with learner-like mistakes next to the correct ones. The
 other half is chat text with mistakes made here: slips of the fingers, wrong forms, missing small
 words. Slang, names and Hinglish are mixed in with the tag "keep", so the reader learns that an
-unknown word is not a mistake. Words in engine/eval/unknown.txt are left out. Creating
-WORK_DIR/stop saves and stops; running train again resumes.
+unknown word is not a mistake. Words in engine/eval/unknown.txt are left out. Any model with BERT's
+uncased vocabulary works. LAYERS keeps only its first layers. The model is saved in WORK_DIR/NAME.
+Creating WORK_DIR/stop saves and stops; running train again resumes. Measure reads sentences that
+were kept out of the training data.
 """
 
 import copy
@@ -17,6 +20,7 @@ import itertools
 import json
 import math
 import multiprocessing
+import os
 import random
 import re
 import sys
@@ -30,7 +34,7 @@ from tune_context import CLS, SEP, pieces, typo
 
 ENGINE = Path(__file__).parent.parent / "engine"
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*|[^\w\s]|_")
-PARTS, LINES = 100, 3_000_000
+PARTS, LINES, HELD = 100, 3_000_000, 4_000
 FORMS = ("base", "s", "ing", "past", "part", "ly")
 
 SWAPS = """
@@ -59,6 +63,8 @@ LOOSE = ["the", "a", "to", "of", "in", "for", "is", "are", "more", "about", "on"
 ASKING = {"what", "when", "where", "why", "how", "who", "which"}
 HELPERS = set("is are was were do does did can could will would should have has am".split())
 SUBJECTS = {"i", "you", "he", "she", "it", "we", "they"}
+AGREE = [set(s.split()) for s in ("is are", "was were", "has have", "does do", "doesn't don't", "wasn't weren't", "isn't aren't", "hasn't haven't")]
+AGREES = {w: next(iter(s - {w})) for s in AGREE for w in s}
 CLAUSES = {",", "and", "but", "because", "so", "while", "although", "that", ":"}
 OPENING_DROPS = [("i",), ("it", "'s"), ("it's",), ("i'm",), ("i've",), ("it", "is"), ("i", "am"), ("do", "you"), ("are", "you")]
 
@@ -147,8 +153,8 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
     words, labels = casual(words, rng, odd)
     for _ in range(rng.choices((0, 1, 2, 3), (35, 35, 20, 10))[0]):
         kind = rng.choices(
-            ("typo", "slip", "form", "swap", "place", "miss", "extra", "space", "order", "twice"),
-            (22, 14, 28, 12, 7, 14, 6, 9, 12, 1),
+            ("typo", "slip", "form", "swap", "place", "miss", "extra", "space", "order", "twice", "agree"),
+            (22, 14, 28, 12, 7, 14, 6, 9, 12, 1, 14),
         )[0]
         spots = [i for i, t in enumerate(labels) if t == KEEP and words[i][0].isalnum()]
         if kind == "form":
@@ -156,6 +162,8 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
             spots += 2 * [i for i in spots if ROWS_OF[words[i]][0][0] != words[i]]
         elif kind == "swap":
             spots = [i for i in spots if words[i] in OTHERS]
+        elif kind == "agree":
+            spots = [i for i in spots if words[i] in AGREES]
         elif kind == "place":
             spots = [i for i in spots if words[i] in PREPOSITIONS]
         elif kind == "order":
@@ -198,6 +206,8 @@ def spoil(words: list[str], rng: random.Random, odd: list[str]) -> tuple[list[st
             label = change(wrong, word)
             if wrong != word and label != SKIP:
                 words[i], labels[i] = wrong, label
+        elif kind == "agree":
+            words[i], labels[i] = AGREES[word], TAG[f"={word}"]
         elif kind == "swap":
             words[i], labels[i] = rng.choice(OTHERS[word]), TAG[f"={word}"]
         elif kind == "miss":
@@ -312,16 +322,14 @@ def from_chat(job: tuple[int, Path, Path]) -> tuple[np.ndarray, ...]:
     return pack([spoil(split(s), rng, odd) for s in part_of(path, part) for _ in range(3)])
 
 
-def chat(smoltalk: list[str], oasst: str) -> list[str]:
+def replies(smoltalk: list[str], oasst: str) -> Iterator[str]:
     import pyarrow.parquet as pq
 
-    texts = [
-        m["content"]
-        for file in smoltalk
-        for row in pq.read_table(file).to_pylist()
-        if row["source"] != "everyday-conversations"
-        for m in row["messages"]
-    ]
+    for file in smoltalk:
+        for group in pq.ParquetFile(file).iter_batches(2000, columns=["messages", "source"]):
+            for row in group.to_pylist():
+                if row["source"] != "everyday-conversations":
+                    yield from (m["content"] for m in row["messages"])
     with gzip.open(oasst, "rt", encoding="utf-8") as f:
         for line in f:
             tree = json.loads(line)
@@ -330,11 +338,14 @@ def chat(smoltalk: list[str], oasst: str) -> list[str]:
                 node = stack.pop()
                 stack += node.get("replies", [])
                 if node.get("lang") == "en" and node.get("text") and node.get("role") == "assistant":
-                    texts.append(node["text"])
+                    yield node["text"]
+
+
+def chat(smoltalk: list[str], oasst: str) -> list[str]:
     held = {line.lower() for line in (ENGINE / "eval/chat.txt").read_text(encoding="utf-8").splitlines()}
     found = {
         s.strip()
-        for text in texts
+        for text in replies(smoltalk, oasst)
         for line in text.split("\n")
         for s in re.split(r"(?<=[.!?])\s+", line)
         if 15 < len(s) < 260 and fine(s) and s[0].isupper() and s.strip()[-1] in ".!?"
@@ -357,10 +368,10 @@ def odd_words(sentences: list[str], pairs: Iterable[str]) -> list[str]:
     names = [w for w, n in seen.items() if n >= 3 and w not in english]
     romanized = [
         line.split("\t")[0].lower()
-        for file in ("romanized_1w.txt", "banglish.txt", "rare_hinglish.txt")
-        for line in (ENGINE / "assets" / file).read_text(encoding="utf-8").splitlines()
+        for file in ("bengali_1w.txt", "hindi_1w.txt")
+        for line in (ENGINE / "assets" / file).read_text(encoding="utf-8").splitlines()[:6_000]
     ]
-    found = names + [w for w in romanized[:12_000] if len(w) > 2 and w not in english]
+    found = names + [w for w in romanized if len(w) > 2 and w not in english]
     return sorted(set(found) - held)
 
 
@@ -371,11 +382,15 @@ def prepare(work: str, c4: str, oasst: str, *smoltalk: str) -> None:
         odd = odd_words(sentences, itertools.islice(f, LINES))
     out = Path(work)
     chat_path, odd_path = out / "chat.txt", out / "odd.txt"
+    held, sentences = sentences[:HELD], sentences[HELD:]
     chat_path.write_text("\n".join(sentences), encoding="utf-8")
     odd_path.write_text("\n".join(odd), encoding="utf-8")
     print(len(sentences), "chat sentences,", len(odd), "odd words", flush=True)
+    rng = random.Random(1)
+    save(out / "held-clean.npz", [pack([casual(split(s), rng, odd) for s in held])])
+    save(out / "held-wrong.npz", [pack([spoil(split(s), rng, odd) for s in held])])
     del sentences, odd
-    with multiprocessing.get_context("spawn").Pool(10) as pool:
+    with multiprocessing.get_context("spawn").Pool(os.cpu_count()) as pool:
         save(out / "pairs.npz", pool.map(from_pairs, [(i, Path(c4)) for i in range(PARTS)], chunksize=1))
         save(out / "chat.npz", pool.map(from_chat, [(i, chat_path, odd_path) for i in range(PARTS)], chunksize=1))
 
@@ -431,16 +446,21 @@ def collate(part: list[tuple[np.ndarray, np.ndarray]]):
     return tuple(map(torch.from_numpy, (ids, seen, wanted)))
 
 
-def train(work: str, electra: str, steps: int = 60_000, batch: int = 160, rate: float = 2e-4) -> None:
+def train(work: str, name: str, start: str, steps: int = 60_000, layers: int = 0, batch: int = 160) -> None:
     import torch
-    from transformers import ElectraForTokenClassification
+    from transformers import AutoModelForTokenClassification
 
     class Stream(Batches, torch.utils.data.IterableDataset):
         pass
 
-    out, stop = Path(work), Path(work) / "stop"
+    out, stop = Path(work) / name, Path(work) / "stop"
+    out.mkdir(exist_ok=True)
     saved = out / "checkpoint.pt"
-    model = ElectraForTokenClassification.from_pretrained(electra, num_labels=len(TAGS)).cuda().train()
+    fewer = {"num_hidden_layers": layers} if layers else {}
+    model = AutoModelForTokenClassification.from_pretrained(start, num_labels=len(TAGS), **fewer).float().cuda().train()
+    rate = 2e-4 if model.config.hidden_size < 700 else 1e-4
+    half = torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
+    scaler = torch.amp.GradScaler(enabled=half == torch.float16)
     average = copy.deepcopy(model).eval()
     optimizer = torch.optim.AdamW(model.parameters(), lr=rate, weight_decay=0.01, fused=True)
     done = 0
@@ -451,7 +471,7 @@ def train(work: str, electra: str, steps: int = 60_000, batch: int = 160, rate: 
         optimizer.load_state_dict(state["optimizer"])
         done = state["step"] + 1
     stream = Stream(work, batch)
-    batches = iter(torch.utils.data.DataLoader(stream, batch_size=None, num_workers=6, pin_memory=True))
+    batches = iter(torch.utils.data.DataLoader(stream, batch_size=None, num_workers=os.cpu_count(), pin_memory=True))
     running = 0.0
     for step in range(done, steps):
         decay = 0.5 * (1 + math.cos(math.pi * step / steps)) * 0.97 + 0.03
@@ -459,12 +479,14 @@ def train(work: str, electra: str, steps: int = 60_000, batch: int = 160, rate: 
             group["lr"] = rate * min(1, (step + 1) / 1500) * decay
         ids, seen, wanted = (x.cuda(non_blocking=True) for x in next(batches))
         optimizer.zero_grad(set_to_none=True)
-        with torch.autocast("cuda", torch.bfloat16):
+        with torch.autocast("cuda", half):
             logits = model(ids, attention_mask=seen).logits
         loss = torch.nn.functional.cross_entropy(logits.float().flatten(0, 1), wanted.flatten())
-        loss.backward()
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1)
-        optimizer.step()
+        scaler.step(optimizer)
+        scaler.update()
         with torch.no_grad():
             keep = min(0.9995, (step + 1) / (step + 10))
             torch._foreach_lerp_(list(average.parameters()), list(model.parameters()), 1 - keep)
@@ -481,9 +503,40 @@ def train(work: str, electra: str, steps: int = 60_000, batch: int = 160, rate: 
                 return
 
 
+def measure(work: str, name: str) -> None:
+    import torch
+    from transformers import AutoModelForTokenClassification
+
+    model = AutoModelForTokenClassification.from_pretrained(Path(work) / name / "model").cuda().eval()
+
+    @torch.inference_mode()
+    def read(file: str) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        data, out = np.load(Path(work) / file), []
+        ends = np.cumsum(data["lengths"], dtype=np.int64)
+        for end, length in zip(ends, data["lengths"]):
+            ids, wanted = data["ids"][end - length : end][:94], data["labels"][end - length : end][:94]
+            row = torch.tensor([[CLS, *ids.tolist(), SEP]], device="cuda")
+            sure, best = model(row).logits[0, 1:-1].softmax(-1).max(-1)
+            out.append((sure.cpu().numpy(), best.cpu().numpy(), wanted))
+        return out
+
+    clean, wrong = read("held-clean.npz"), read("held-wrong.npz")
+    for bar in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95):
+        lines = sum(bool(((s >= bar) & (b > TYPO) & (w != SKIP)).any()) for s, b, w in clean)
+        asked = right = other = 0
+        for s, b, w in wrong:
+            marked = (s >= bar) & (b > TYPO) & (w != SKIP)
+            asked += int(((w > TYPO) & (w != SKIP)).sum())
+            right += int((marked & (b == w)).sum())
+            other += int((marked & (b != w)).sum())
+        print(f"{name} bar {bar}: {lines / len(clean):.2%} of clean lines changed, {right / asked:.1%} of mistakes right, {other / asked:.1%} changed but not right", flush=True)
+
+
 if __name__ == "__main__":
     command, *args = sys.argv[1:]
     if command == "prepare":
         prepare(*args)
+    elif command == "measure":
+        measure(*args)
     else:
-        train(args[0], args[1], *map(int, args[2:]))
+        train(*args[:3], *map(int, args[3:]))

@@ -95,6 +95,7 @@ Each step is one pull request into the `v2` branch, stacked on the one before.
 | 31 | Word counts for romanized Bengali and Hindi, and the language worked out from the text | done |
 | 32 | Fixes taken with Tab are remembered, Ctrl+Z takes a fix back | done |
 | 33 | Only in text boxes, with a switch and a list of programs | done |
+| 34 | A lower bar for grammar fixes, two bigger readers tried | done |
 
 Last CI eval. v2.2.0 used the models for spelling, now only word lists do:
 
@@ -102,30 +103,35 @@ Last CI eval. v2.2.0 used the models for spelling, now only word lists do:
 | :-- | :-- | :-- |
 | Correct words changed (864 formal, 3,497 chat) | 0 | 0 |
 | 86 lines in romanized Bengali, Hindi or a mix | not tested | 0 changed |
-| 102 casual lines to leave alone | 3 changed | 3 offered a change |
-| 115 grammar mistakes | 67 right, 3 changed but not right | the same, offered |
-| 353 slips that make another real word | 274 repaired, 21 made worse | 273 right, 18 not, offered |
+| 102 casual lines to leave alone | 3 changed | 5 offered a change |
+| 115 grammar mistakes | 67 right, 3 changed but not right | 89 right, 4 changed but not right, offered |
+| 353 slips that make another real word | 274 repaired, 21 made worse | 281 right, 19 not, offered |
 | 393 chat lines, one slip | 358 repaired, 4 made worse | 308 repaired, 2 made worse |
 | 375 chat lines, two slips | 308 repaired, 27 made worse | 269 repaired, 15 made worse |
 | 395 chat lines, a misplaced space | 357 repaired, 15 changed but not right | 340 repaired, 20 changed but not right |
 | 120 lines with an unknown name, tool or Hinglish word | 9 changed | 5 changed |
 | 96 formal typos | 86 repaired, 1 made worse | 76 repaired, 2 made worse |
-| The owner's own typo lines | 17 of 21 | 12 of 21 |
+| The owner's own typo lines | 17 of 21 | 14 of 23 |
 | Memory after startup | 119 MB | 119 MB |
-| Spelling, per word | about 5 to 20 ms for a typo | 95% within 3.1 ms, slowest 5.7 ms |
-| Grammar, on a pause | not measured | half within 9.3 ms, slowest 15.8 ms |
+| Spelling, per word | about 5 to 20 ms for a typo | 95% within 3.6 ms, slowest 7.4 ms |
+| Grammar, on a pause | not measured | half within 13.2 ms, slowest 21.1 ms |
 
 The weights of the instant spelling were chosen on these same tests, so expect a little less on other text.
 
 With 75 examples of a person's slips learned, 245 of 304 such typos are repaired, up from 229.
 
-The bar for the reader's edits (0.85 on Balanced) comes from held-out text, not from these tests. At 0.85 it changes 5 of
-3,000 clean chat lines, at 0.7 it changes 14.
+The bar for the reader's edits is 0.6 on Balanced, down from 0.85, because they are only offered. It was picked with the
+grammar and casual lines above in view. On 4,000 held-out chat sentences the reader alone changes 2.0% of the clean ones
+at 0.6 and 0.57% at 0.85, and corrects 70% and 58% of the mistakes.
 
 Tried and dropped:
 
 - BERT-small as the sentence model: 142 MB after startup and no better on the eval (88% repaired, hard typos 78%).
   BERT-medium took 169 MB.
+- Bigger readers. At the 0.6 bar, MiniLM with 12 layers corrects 88 of the 115 grammar lines with a peak of 157 MB on
+  Linux, and the first 6 layers of ELECTRA-base correct 93 with 229 MB. The current one corrects 89 with 120 MB.
+- Judging the reader's edits by its doubt in a word instead of its certainty in one fix: a few more mistakes corrected,
+  about as many more clean lines changed.
 - Fixing word forms (tense, plurals, agreement) with the sentence model: it changed 6 of 864 correct words
   (`hobbies` to `hobby`, `keeps` to `kept`), because a right and a wrong form score within a few nats of each other.
   Agreement is done with rules instead (step 16).
