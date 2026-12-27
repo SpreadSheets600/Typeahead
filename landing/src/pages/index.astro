@@ -1,0 +1,255 @@
+---
+import { ArrowRight, Download, Gamepad2, KeyRound, Pause, Play, Terminal } from "@lucide/astro";
+import Base from "../components/Base.astro";
+import Diagram from "../components/Diagram.astro";
+import GitHub from "../components/GitHub.astro";
+import Keyboard from "../components/Keyboard.astro";
+
+const repo = "https://github.com/SpreadSheets600/Typeahead";
+const exe = `${repo}/releases/latest/download/typeahead.exe`;
+
+const slips = [
+  ["teh", "the", "swapped letters"],
+  ["ofthe", "of the", "run together"],
+  ["lik eit", "like it", "a space too early"],
+  ["impor tant", "important", "split in two"],
+];
+
+const results = [
+  { name: "Chat lines with one slip", good: [308, "repaired"], left: [83, "left as typed"], bad: [2, "made worse"] },
+  { name: "Chat lines with two slips", good: [269, "repaired"], left: [91, "left as typed"], bad: [15, "made worse"] },
+  { name: "A space in the wrong place", good: [340, "repaired"], left: [35, "left as typed"], bad: [20, "changed, but not right"] },
+  { name: "Grammar mistakes", good: [89, "offered the right fix"], left: [22, "no offer"], bad: [4, "offered a wrong one"] },
+] as const;
+---
+
+<Base
+  title="Typeahead: type without looking"
+  description="Typeahead fixes your spelling as you type in any Windows app and offers better grammar when you pause. It runs on your own PC, and nothing you type leaves it."
+>
+  <div class="hero">
+    <header class="nav">
+      <a class="brand" href="/"><img src="/icon.png" width="32" height="32" alt="" />Typeahead</a>
+      <nav aria-label="Main">
+        <a class="wide" href="#how">How it works</a>
+        <a class="wide" href="#results">Results</a>
+        <a href={repo}><GitHub />GitHub</a>
+      </nav>
+    </header>
+
+    <div class="opening">
+      <h1>Type without looking.</h1>
+      <p>
+        Typeahead fixes your spelling as you type and offers better grammar when you pause. It works in any Windows app, and
+        nothing you type leaves your PC.
+      </p>
+      <div class="actions">
+        <a class="button" href={exe}><Download aria-hidden="true" />Download for Windows</a>
+        <a class="button quiet" href="#how">See how it works<ArrowRight aria-hidden="true" /></a>
+      </div>
+    </div>
+
+    <section id="demo" class="demo" aria-label="Scripted demo">
+      <div class="controls">
+        <div class="tabs" role="group" aria-label="Pick an example">
+          <button type="button" data-scene="typos" aria-pressed="true">Typos</button>
+          <button type="button" data-scene="grammar" aria-pressed="false">Grammar</button>
+          <button type="button" data-scene="hindi" aria-pressed="false">Hindi</button>
+          <button type="button" data-scene="undo" aria-pressed="false">Undo</button>
+        </div>
+        <button class="toggle" type="button" data-playing="true" aria-label="Pause the demo">
+          <Pause aria-hidden="true" /><Play aria-hidden="true" />
+        </button>
+      </div>
+      <div class="field" aria-hidden="true">
+        <p class="line"><span class="line-text">I was thinking we should of went yesterday</span><i class="caret"></i></p>
+        <p class="offer shown"><span>I was thinking we should <b>have</b> <b>gone</b> yesterday</span><kbd>Tab</kbd></p>
+        <p class="note"></p>
+      </div>
+      <Keyboard />
+    </section>
+  </div>
+
+  <main id="main">
+    <section id="how" class="center">
+      <h2>Spelling is fixed. Grammar is offered.</h2>
+      <p class="lead">
+        A clearly misspelled word is corrected the moment you press Space. Anything bigger is only shown to you, and your text
+        stays as it is until you press Tab.
+      </p>
+      <Diagram
+        name="how-it-works"
+        tall
+        alt="You type in any text box. Space checks the spelling against 82,000 words, and a clear fix is made at once. Ctrl+Z puts it back. When you pause, two small models and some rules check the grammar, and a better sentence is shown in a small window. Tab puts it in. Keep typing and it goes away."
+      />
+    </section>
+
+    <section class="split">
+      <div>
+        <h2>It only fixes what it’s sure of.</h2>
+        <p class="lead">
+          You may not be looking at the screen, so a wrong fix is worse than a missed one. Typeahead compares every word you
+          could have meant and changes yours only when one clearly wins.
+        </p>
+        <dl class="slips">
+          {slips.map(([from, to, why]) => (
+            <div>
+              <dt>{why}</dt>
+              <dd><s>{from}</s><ArrowRight aria-label="becomes" /><b>{to}</b></dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <Diagram
+        name="spelling"
+        alt="wrok is not a word. It could be work, with two letters swapped, or wrote or wrong, two slips away. They are compared by how common they are, whether they follow the last word and how easy the slip is to make. A clear winner is put in. If it is too close, the word stays as typed."
+      />
+    </section>
+
+    <section class="center">
+      <h2>It marks words. It doesn’t rewrite you.</h2>
+      <p class="lead">
+        Most grammar tools write your sentence again. Typeahead puts a small mark on each word that looks wrong, changes those
+        words and leaves the rest as you wrote it.
+      </p>
+      <Diagram
+        name="grammar"
+        tall
+        alt="she have two cat and is look for a new house. The reader marks have, cat and look, and the result is she has two cats and is looking for a new house."
+      />
+      <div class="pair">
+        <article class="tile">
+          <p class="gap">i got it <mark>form</mark> the shop</p>
+          <h3>The reader sees every word</h3>
+          <p>A 14 MB model that reads the sentence as you typed it and marks what looks out of place.</p>
+        </article>
+        <article class="tile">
+          <p class="gap">i got it <span class="blank">from</span> the shop</p>
+          <h3>The guesser sees only the gap</h3>
+          <p>A 20 MB model that never sees your word. It says what fits there, so the two check each other.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="split flip">
+      <Diagram
+        name="learning"
+        alt="A fix you take with Tab is done for you next time. A fix you undo with Ctrl+Z is not made again. A word you keep using is left alone. All of it is kept as counts in learned.txt."
+      />
+      <div>
+        <h2>It learns from two keys.</h2>
+        <p class="lead">
+          Take a fix with Tab and it is made for you next time. Undo one with Ctrl+Z and it stays undone. Names, slang and work
+          words are kept once you’ve used them a few times.
+        </p>
+        <p>
+          All of it is one text file of words and counts on your PC. Open it, edit it, or delete it to start over.
+        </p>
+      </div>
+    </section>
+
+    <section class="center">
+      <h2>It fits the way you type.</h2>
+      <div class="bento">
+        <article class="tile languages">
+          <ul>
+            <li><span>the train is <b>late</b> today</span><s>alte</s></li>
+            <li><span>mujhe lagta hai kal <b>milte</b> hain</span><s>milet</s></li>
+            <li><span>tumi <b>kemon</b> acho</span><s>keomn</s></li>
+          </ul>
+          <h3>English, Hindi and Bengali</h3>
+          <p>Hindi and Bengali typed in English letters. It works out the language from your last few words.</p>
+        </article>
+        <article class="tile away">
+          <ul>
+            <li><Terminal aria-hidden="true" />Terminals</li>
+            <li><KeyRound aria-hidden="true" />Password boxes</li>
+            <li><Gamepad2 aria-hidden="true" />Full-screen games</li>
+          </ul>
+          <h3>It knows when to stay out</h3>
+          <p>It works in text boxes only. You can add any other app to the list.</p>
+        </article>
+        <article class="tile">
+          <div class="show saved"><code>;email</code><ArrowRight aria-label="becomes" /><span>maya@example.com</span></div>
+          <h3>Your own shortcuts</h3>
+          <p>Save text you type a lot, then call it up with a short name.</p>
+        </article>
+        <article class="tile">
+          <div class="show caps"><kbd>Tab</kbd><kbd>Ctrl</kbd><kbd>Z</kbd></div>
+          <h3>Your own keys</h3>
+          <p>Choose which keys take a fix, undo it, or pause Typeahead.</p>
+        </article>
+        <article class="tile">
+          <div class="show care"><span>Careful</span><span class="on">Balanced</span><span>Eager</span></div>
+          <h3>Your own limit</h3>
+          <p>Set how sure it has to be before it changes a word.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="center">
+      <h2>All of it is on your PC.</h2>
+      <p class="lead">
+        The word lists and both models are inside one exe. There is no account and no server, and it takes about 120 MB of memory.
+      </p>
+      <Diagram
+        name="architecture"
+        tall
+        alt="Keys go from any app to the Windows side of typeahead.exe, which sends words to the engine. The engine asks the word lists, the reader, the guesser, the rules and learned.txt, and a fix goes back the same way. All of it is on your PC."
+      />
+    </section>
+
+    <section id="results" class="results">
+      <div>
+        <h2>Tested on every change.</h2>
+        <p class="lead">The same sentences are typed into every new version. These are the results for 2.3.0.</p>
+        <dl class="facts">
+          <div><dt>correct words changed</dt><dd>0 of 4,361</dd></div>
+          <div><dt>to check a word, 95% of the time</dt><dd>3.6 ms or less</dd></div>
+          <div><dt>casual lines that got an offer they didn’t need</dt><dd>5 of 102</dd></div>
+        </dl>
+        <a class="link" href={`${repo}/blob/main/docs/design.md`}>Read the design notes<ArrowRight aria-hidden="true" /></a>
+      </div>
+      <div class="bars">
+        {results.map(({ name, good, left, bad }) => (
+          <figure>
+            <figcaption>{name}<span>{good[0] + left[0] + bad[0]} tested</span></figcaption>
+            <div class="bar" aria-hidden="true">
+              <i class="good" style={`flex-grow:${good[0]}`} /><i class="left" style={`flex-grow:${left[0]}`} /><i class="bad" style={`flex-grow:${bad[0]}`} />
+            </div>
+            <ul>
+              <li class="good"><b>{good[0]}</b> {good[1]}</li>
+              <li class="left"><b>{left[0]}</b> {left[1]}</li>
+              <li class="bad"><b>{bad[0]}</b> {bad[1]}</li>
+            </ul>
+          </figure>
+        ))}
+      </div>
+    </section>
+
+    <section class="get">
+      <div>
+        <h2>Try it on your next message.</h2>
+        <ol>
+          <li>Download <code>typeahead.exe</code> and run it. There is no installer.</li>
+          <li>Type in any text box, in any app.</li>
+          <li>Right-click the tray icon to pause it or open the settings.</li>
+        </ol>
+      </div>
+      <a class="button" href={exe}><Download aria-hidden="true" />Download for Windows</a>
+    </section>
+  </main>
+
+  <footer>
+    <a class="brand" href="/"><img src="/icon.png" width="28" height="28" alt="" />Typeahead</a>
+    <nav aria-label="Footer">
+      <a href={repo}>Source code</a>
+      <a href={`${repo}/releases`}>Releases</a>
+      <a href={`${repo}/issues`}>Report a problem</a>
+    </nav>
+  </footer>
+</Base>
+
+<script>
+  import "../demo.ts";
+</script>

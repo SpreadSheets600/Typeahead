@@ -1,0 +1,15 @@
+{
+  "name": "typeahead-landing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@lucide/astro": "^1.95.0",
+    "astro": "^7.5.3"
+  }
+}
