@@ -2,6 +2,8 @@ use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
 
 use engine::Care;
 
+use crate::hotkey::{self, Action, Hotkey, Hotkeys};
+
 const TERMINALS: &[&str] = &[
     "windowsterminal.exe",
     "wt.exe",
@@ -51,6 +53,7 @@ pub struct Settings {
     pub text_boxes_only: bool,
     pub allowed_apps: Vec<String>,
     pub care: Care,
+    pub keys: Hotkeys,
     pub shortcuts: BTreeMap<String, String>,
 }
 
@@ -71,6 +74,7 @@ impl Default for Settings {
             text_boxes_only: true,
             allowed_apps: Vec::new(),
             care: Care::Balanced,
+            keys: hotkey::defaults(),
             shortcuts: BTreeMap::new(),
         }
     }
@@ -119,6 +123,16 @@ impl Settings {
                 s.shortcuts.insert(short.to_lowercase(), text.to_string());
                 continue;
             }
+            if let Some(action) = Action::ALL
+                .into_iter()
+                .find(|a| name.strip_prefix("key.") == Some(a.name()))
+            {
+                let hotkey = Hotkey::parse(&value).filter(|h| h.suits(action));
+                if hotkey.is_some() || value == "none" {
+                    s.keys[action as usize] = hotkey;
+                }
+                continue;
+            }
             match name {
                 "enabled" => s.enabled = flag(&value),
                 "spelling" => s.spelling = flag(&value),
@@ -163,6 +177,13 @@ impl Settings {
             Care::Balanced => "balanced",
             Care::Eager => "eager",
         };
+        let keys: String = Action::ALL
+            .into_iter()
+            .map(|action| {
+                let hotkey = self.keys[action as usize].map_or("none".into(), |h| h.to_string());
+                format!("key.{} = {hotkey}\n", action.name())
+            })
+            .collect();
         let shortcuts: String = self
             .shortcuts
             .iter()
@@ -193,6 +214,8 @@ impl Settings {
              text_boxes_only = {}\n\
              # Programs to work in even so, comma separated.\n\
              allowed_apps = {}\n\
+             # Keys, like Tab, F8 or Ctrl+Alt+Space, or none.\n\
+             {keys}\
              # Text shortcuts: ;name and a space becomes the text.\n\
              {shortcuts}",
             self.enabled,
@@ -241,6 +264,11 @@ impl Settings {
         self.enabled && self.show_strip
     }
 
+    /// What puts the shown text in: the key, or a click when there is none.
+    pub fn accept_label(&self) -> String {
+        self.keys[Action::Accept as usize].map_or("Click".into(), |h| h.to_string())
+    }
+
     pub fn learns(&self) -> bool {
         self.enabled && self.learn
     }
@@ -261,6 +289,7 @@ mod tests {
             text_boxes_only: true,
             allowed_apps: vec!["soffice.bin".into()],
             care: Care::Eager,
+            keys: [Hotkey::parse("ctrl+right"), None, None, Hotkey::parse("f8")],
             shortcuts: BTreeMap::from([("name".into(), "Suhamaiti Das".into())]),
             ..Settings::default()
         };
@@ -268,5 +297,9 @@ mod tests {
         assert!(settings.is_excluded("cmd.exe") && settings.is_excluded("code.exe"));
         assert!(settings.works_without_a_text_box("soffice.bin"));
         assert!(!settings.works_without_a_text_box("game.exe"));
+        assert_eq!(
+            Settings::parse("key.pause = a\nkey.accept = ?").keys,
+            hotkey::defaults()
+        );
     }
 }

@@ -1,5 +1,5 @@
 use std::sync::{
-    OnceLock,
+    OnceLock, RwLock,
     atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering},
     mpsc::Sender,
 };
@@ -11,8 +11,7 @@ use windows::Win32::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK,
             VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK,
-            VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT, VK_SPACE,
-            VK_TAB, VK_Z,
+            VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, KBDLLHOOKSTRUCT,
@@ -22,6 +21,9 @@ use windows::Win32::{
         },
     },
 };
+
+use super::keys::keep_menu_closed;
+use crate::hotkey::{Action, Hotkey, Hotkeys};
 
 pub enum Event {
     Char(char),
@@ -36,6 +38,8 @@ pub enum Event {
 
     ToggleStrip,
 
+    TogglePause,
+
     Pause,
     Quit,
 }
@@ -47,6 +51,10 @@ pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
 pub static OFFERED: AtomicBool = AtomicBool::new(false);
 
 pub static FIXED: AtomicBool = AtomicBool::new(false);
+
+pub static KEYS: RwLock<Hotkeys> = RwLock::new([None; 4]);
+
+pub static SETTINGS_PID: AtomicU32 = AtomicU32::new(0);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
 
@@ -109,6 +117,18 @@ fn typed_char(kb: &KBDLLHOOKSTRUCT) -> Option<char> {
         .filter(|c| !c.is_control())
 }
 
+fn action(hotkey: Hotkey) -> Option<Action> {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    // The settings window has to see the keys to record them.
+    if pid == SETTINGS_PID.load(Ordering::Relaxed) || is_down(VK_LWIN) || is_down(VK_RWIN) {
+        return None;
+    }
+    let keys = KEYS.read().ok()?;
+    let at = keys.iter().position(|key| *key == Some(hotkey))?;
+    Some(Action::ALL[at])
+}
+
 fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     let vk = VIRTUAL_KEY(kb.vkCode as u16);
     if is_modifier(vk) {
@@ -117,16 +137,27 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     let (ctrl, alt, shift) = (is_down(VK_CONTROL), is_down(VK_MENU), is_down(VK_SHIFT));
     let repeat = HELD.swap(kb.vkCode, Ordering::Relaxed) == kb.vkCode;
     let shown = SHOWN.load(Ordering::Relaxed);
-    if vk == VK_SPACE && ctrl && alt {
-        if !repeat {
-            send(Event::ToggleStrip);
+    let hotkey = Hotkey {
+        ctrl,
+        alt,
+        shift,
+        key: vk.0,
+    };
+    let event = match action(hotkey) {
+        Some(Action::Accept) if shown > 0 || OFFERED.load(Ordering::Relaxed) => {
+            Some(Event::Pick(0))
         }
-        return true;
-    }
-    let takes_tab = shown > 0 || OFFERED.load(Ordering::Relaxed);
-    if vk == VK_TAB && !ctrl && !alt && !shift && takes_tab {
+        Some(Action::Undo) if FIXED.swap(false, Ordering::Relaxed) => Some(Event::UndoFix),
+        Some(Action::Autocomplete) => Some(Event::ToggleStrip),
+        Some(Action::Pause) => Some(Event::TogglePause),
+        _ => None,
+    };
+    if let Some(event) = event {
+        if alt {
+            keep_menu_closed();
+        }
         if !repeat {
-            send(Event::Pick(0));
+            send(event);
         }
         return true;
     }
@@ -136,10 +167,6 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         if !repeat {
             send(Event::Pick(digit - 1));
         }
-        return true;
-    }
-    if vk == VK_Z && ctrl && !alt && !shift && FIXED.swap(false, Ordering::Relaxed) {
-        send(Event::UndoFix);
         return true;
     }
     if vk == VK_BACK && (ctrl || alt) {

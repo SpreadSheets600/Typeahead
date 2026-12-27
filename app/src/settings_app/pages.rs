@@ -1,7 +1,10 @@
 use engine::Care;
-use gpui::{AnyElement, ClickEvent, Context, Div, FontWeight, Stateful, div, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px,
+};
 
 use super::{Field, MONO, Section, SettingsApp, Theme, UI, icon};
+use crate::hotkey::Action;
 use crate::settings::{Settings, StripPlace};
 
 impl Section {
@@ -139,7 +142,7 @@ fn button(theme: &Theme, id: &'static str, label: &'static str, danger: bool) ->
 fn row(
     theme: &Theme,
     label: &'static str,
-    hint: &'static str,
+    hint: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> impl IntoElement {
     div()
@@ -159,7 +162,7 @@ fn row(
                     div()
                         .text_size(px(11.5))
                         .text_color(theme.text_faint)
-                        .child(hint),
+                        .child(hint.into()),
                 ),
         )
         .child(div().flex_none().child(control))
@@ -307,6 +310,47 @@ impl SettingsApp {
             .cursor_text()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.field = Some(which);
+                this.recording = None;
+                cx.notify();
+            }))
+    }
+
+    fn key_box(&self, theme: &Theme, action: Action, cx: &mut Context<Self>) -> Stateful<Div> {
+        let recording = self.recording == Some(action);
+        let keys = match self.settings.keys[action as usize] {
+            _ if recording => "Press keys…".to_string(),
+            Some(hotkey) => hotkey.to_string(),
+            None => "Not set".to_string(),
+        };
+        let key_box = div()
+            .id(("key", action as usize))
+            .min_w(px(130.0))
+            .h(px(30.0))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.0))
+            .bg(theme.surface)
+            .border_1()
+            .border_color(if recording {
+                theme.accent
+            } else {
+                theme.surface
+            })
+            .font_family(MONO)
+            .text_size(px(12.0))
+            .child(keys);
+        if self.locked.get() {
+            return key_box.opacity(0.4);
+        }
+        key_box
+            .cursor_pointer()
+            .hover(|d| d.bg(theme.border_subtle))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.recording = Some(action);
+                this.field = None;
+                this.notice = None;
                 cx.notify();
             }))
     }
@@ -347,6 +391,7 @@ impl SettingsApp {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.section = s;
                         this.field = None;
+                        this.recording = None;
                         this.confirm_clear = false;
                         cx.notify();
                     }))
@@ -442,7 +487,10 @@ impl SettingsApp {
         let grammar = row(
             theme,
             "Suggest better grammar",
-            "Shows the corrected sentence in a small window. Tab puts it in, typing on ignores it.",
+            format!(
+                "Shows the corrected sentence in a small window. {} puts it in, typing on ignores it.",
+                self.settings.accept_label()
+            ),
             self.switch(
                 theme,
                 "grammar",
@@ -469,7 +517,10 @@ impl SettingsApp {
         let show = row(
             theme,
             "Autocomplete",
-            "Words offered while you type. Tab takes the first, Ctrl+1 to Ctrl+5 the others, Ctrl+Alt+Space turns it on and off.",
+            format!(
+                "Words offered while you type. {} takes the first, Ctrl+1 to Ctrl+5 any of them.",
+                self.settings.accept_label()
+            ),
             self.switch(
                 theme,
                 "show-strip",
@@ -700,13 +751,46 @@ impl SettingsApp {
                     )
             })
             .collect::<Vec<_>>();
+        let accept = row(
+            theme,
+            "Accept",
+            "Puts in the grammar fix shown, or the first word of autocomplete.",
+            self.key_box(theme, Action::Accept, cx),
+        );
+        let undo = row(
+            theme,
+            "Take back a fix",
+            "Right after a fix, puts back what you typed.",
+            self.key_box(theme, Action::Undo, cx),
+        );
+        let autocomplete = row(
+            theme,
+            "Autocomplete on or off",
+            "Works in any app.",
+            self.key_box(theme, Action::Autocomplete, cx),
+        );
+        let pause = row(
+            theme,
+            "Pause or resume",
+            "Stops all of Typeahead, or starts it again. Works in any app.",
+            self.key_box(theme, Action::Pause, cx),
+        );
+        let note = div()
+            .text_size(px(12.0))
+            .text_color(theme.text_faint)
+            .child("Click one, then press the new keys. Backspace leaves it without keys, Esc cancels.");
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .child(accept)
+            .child(undo)
+            .child(autocomplete)
+            .child(pause)
+            .child(note)
+            .child(div().pt_4().text_size(px(14.0)).child("Text shortcuts"))
             .child(
                 div()
-                    .pt_2()
                     .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child("Type ;name and a space and it becomes the text, in every app. For example ;email or ;name."),

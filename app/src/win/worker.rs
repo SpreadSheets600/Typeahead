@@ -26,7 +26,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, FIXED, OFFERED, SENT, SHOWN},
+    hooks::{Event, FIXED, KEYS, OFFERED, SENT, SHOWN},
     keys::replace_text,
     overlay::{self, Strip},
     uia::{Focus, Uia},
@@ -36,6 +36,8 @@ use crate::settings::Settings;
 const SAVE_EVERY: u32 = 10;
 
 const PAUSE: Duration = Duration::from_millis(200);
+
+const NOTE: Duration = Duration::from_secs(2);
 
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
@@ -88,6 +90,17 @@ fn save(session: &Session) {
     }
 }
 
+fn save_settings(settings: &Settings) {
+    if let Err(e) = settings.save() {
+        eprintln!("could not save settings: {e}");
+    }
+}
+
+fn use_settings(session: &mut Session, settings: &Settings) {
+    session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
+    *KEYS.write().unwrap_or_else(|e| e.into_inner()) = settings.keys;
+}
+
 fn apply_requests(session: &mut Session) -> bool {
     let Ok(path) = Settings::requests_path() else {
         return false;
@@ -112,7 +125,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let uia = Uia::new();
     let mut session = Session::new(learned);
     let mut settings = Settings::load();
-    session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
+    use_settings(&mut session, &settings);
     let mut settings_checked = Instant::now();
     let mut foreground = HWND::default();
 
@@ -127,13 +140,13 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
     let mut handled = 0;
     let typed_since = |handled: usize| SENT.load(Ordering::SeqCst) != handled;
 
-    let mut unsettled = false;
+    let mut wait = None;
 
     let mut offered: Option<String> = None;
 
     loop {
-        let event = if unsettled {
-            events.recv_timeout(PAUSE).or_else(|e| match e {
+        let event = if let Some(wait) = wait {
+            events.recv_timeout(wait).or_else(|e| match e {
                 RecvTimeoutError::Timeout => Ok(Event::Pause),
                 RecvTimeoutError::Disconnected => Err(e),
             })
@@ -144,14 +157,15 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         if matches!(event, Event::Quit) {
             break;
         }
-        unsettled = matches!(event, Event::Char(_) | Event::Backspace);
+        wait = matches!(event, Event::Char(_) | Event::Backspace).then_some(PAUSE);
+        let mut note = None;
         handled += usize::from(!matches!(event, Event::Pause));
         let now = unsafe { GetForegroundWindow() };
         let reloaded = settings_checked.elapsed() >= SETTINGS_POLL;
         if reloaded {
             settings = Settings::load();
             settings_checked = Instant::now();
-            session.set_shortcuts(settings.shortcuts.clone().into_iter().collect());
+            use_settings(&mut session, &settings);
             if apply_requests(&mut session) {
                 save(&session);
             }
@@ -216,10 +230,25 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             Event::Pick(index) => session.accept(index, settings.suggestions),
             Event::UndoFix => session.undo_fix(learn_ok && settings.learns()),
             Event::ToggleStrip => {
+                settings = Settings::load();
                 settings.show_strip = !settings.show_strip;
-                if let Err(e) = settings.save() {
-                    eprintln!("could not save settings: {e}");
-                }
+                save_settings(&settings);
+                note = Some(if settings.show_strip {
+                    "Autocomplete is on"
+                } else {
+                    "Autocomplete is off"
+                });
+            }
+            Event::TogglePause => {
+                settings = Settings::load();
+                settings.enabled = !settings.enabled;
+                save_settings(&settings);
+                session.reset();
+                note = Some(if settings.enabled {
+                    "Typeahead is on"
+                } else {
+                    "Typeahead is paused"
+                });
             }
             Event::Pause => {
                 if settings.grammar && !suppressed && !idle {
@@ -237,6 +266,25 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             session.can_undo() && !typed_since(handled),
             Ordering::Relaxed,
         );
+        if let Some(note) = note {
+            OFFERED.store(false, Ordering::Relaxed);
+            SHOWN.store(0, Ordering::Relaxed);
+            offered = None;
+            wait = Some(NOTE);
+            let strip = Strip {
+                offer: None,
+                accept: String::new(),
+                words: Vec::new(),
+                undo: false,
+                typed: note.to_string(),
+                place: None,
+                side: settings.strip_place,
+                text_size: settings.text_size,
+                dark: settings.dark,
+            };
+            overlay::show(overlay, Some(strip));
+            continue;
+        }
         let offer = session.offer().filter(|_| !suppressed && !idle).cloned();
         OFFERED.store(offer.is_some(), Ordering::Relaxed);
         let words = if suppressed || idle || offer.is_some() || !settings.suggests() {
@@ -252,6 +300,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             offered = Some(offer.text.clone());
             let strip = Strip {
                 offer: Some(offer),
+                accept: settings.accept_label(),
                 words,
                 undo: false,
                 typed: String::new(),
@@ -279,6 +328,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             .flatten();
         let strip = (settings.suggests() && (!words.is_empty() || undo.is_some())).then(|| Strip {
             offer: None,
+            accept: String::new(),
             words,
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| session.typed_word().to_string()),
