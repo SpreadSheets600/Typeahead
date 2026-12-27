@@ -876,7 +876,11 @@ impl Session {
     ) -> Option<Decision> {
         let spot = self.spot(left, typed)?;
         let next = words(right).into_iter().next().unwrap_or_default();
-        if self.foreign(&next) || self.foreign(&last_word(left.trim_end()).to_lowercase()) {
+        let prev = last_word(left.trim_end()).to_lowercase();
+        if self.foreign(&next)
+            || self.foreign(&prev)
+            || self.foreign(&spot.word) && self.lexicon.commonly_romanized(&spot.word)
+        {
             return None;
         }
         let (word, before) = (&spot.word, &spot.before);
