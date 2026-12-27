@@ -9,6 +9,8 @@ static POSTINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postings.bin"
 static PAIRS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pairs.fst"));
 static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
+const PAIR_WEIGHT: f64 = 0.7;
+
 pub struct Lexicon {
     english: Map<&'static [u8]>,
     romanized: Map<&'static [u8]>,
@@ -85,7 +87,7 @@ impl Lexicon {
         if after == 0 {
             return alone;
         }
-        0.5 * this as f64 / after as f64 + 0.5 * alone
+        PAIR_WEIGHT * this as f64 / after as f64 + (1.0 - PAIR_WEIGHT) * alone
     }
 
     pub fn follows(&self, prev: &str, word: &str) -> bool {
