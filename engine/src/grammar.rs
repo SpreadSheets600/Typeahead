@@ -248,7 +248,7 @@ impl Grammar {
             .collect();
         let romanized = words
             .iter()
-            .filter(|w| self.lexicon.romanized(w).is_some())
+            .filter(|w| self.lexicon.english(w).is_none() && self.lexicon.romanized(w).is_some())
             .count();
         !words.is_empty() && (romanized as f32) < MAX_ROMANIZED * words.len() as f32
     }

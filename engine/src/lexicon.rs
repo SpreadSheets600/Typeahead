@@ -1,17 +1,23 @@
 use fst::{IntoStreamer, Map, Streamer};
 
-use crate::deletes::deletes;
+use crate::{deletes::deletes, tongue::Tongue};
 
 static ENGLISH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/english.fst"));
-static ROMANIZED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/romanized.fst"));
+static BENGALI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bengali.fst"));
+static HINDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hindi.fst"));
 static DELETES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/deletes.fst"));
 static POSTINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postings.bin"));
 static PAIRS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pairs.fst"));
 static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
+const ROMANIZED_TOTAL: f64 = 1e9;
+
+const COMMON_ROMANIZED: u64 = 200_000;
+
 pub struct Lexicon {
     english: Map<&'static [u8]>,
-    romanized: Map<&'static [u8]>,
+    bengali: Map<&'static [u8]>,
+    hindi: Map<&'static [u8]>,
     deletes: Map<&'static [u8]>,
     pairs: Map<&'static [u8]>,
     total: u64,
@@ -30,7 +36,8 @@ impl Lexicon {
         Self {
             english,
             total,
-            romanized: Map::new(ROMANIZED).expect("build.rs writes a valid romanized.fst"),
+            bengali: Map::new(BENGALI).expect("build.rs writes a valid bengali.fst"),
+            hindi: Map::new(HINDI).expect("build.rs writes a valid hindi.fst"),
             deletes: Map::new(DELETES).expect("build.rs writes a valid deletes.fst"),
             pairs: Map::new(PAIRS).expect("build.rs writes a valid pairs.fst"),
         }
@@ -41,7 +48,20 @@ impl Lexicon {
     }
 
     pub fn romanized(&self, word: &str) -> Option<u64> {
-        self.romanized.get(word)
+        self.bengali.get(word).max(self.hindi.get(word))
+    }
+
+    pub fn commonly_romanized(&self, word: &str) -> bool {
+        self.romanized(word).is_some_and(|n| n >= COMMON_ROMANIZED)
+    }
+
+    pub fn share(&self, tongue: Tongue, word: &str) -> Option<f32> {
+        let (words, total) = match tongue {
+            Tongue::English => (&self.english, self.total as f64),
+            Tongue::Bengali => (&self.bengali, ROMANIZED_TOTAL),
+            Tongue::Hindi => (&self.hindi, ROMANIZED_TOTAL),
+        };
+        Some((words.get(word)? as f64 / total) as f32)
     }
 
     pub fn near(&self, word: &str) -> Vec<&'static str> {
@@ -97,7 +117,9 @@ impl Lexicon {
     }
 
     pub fn romanized_completions(&self, prefix: &str, k: usize) -> Vec<String> {
-        top(&self.romanized, prefix, k)
+        let mut found = top(&self.bengali, prefix, k);
+        found.extend(top(&self.hindi, prefix, k));
+        found
     }
 
     pub fn next_words(&self, word: &str, k: usize) -> Vec<String> {

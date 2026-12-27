@@ -71,6 +71,8 @@ const COMMANDS: &[&str] = &[
     "unzip",
 ];
 
+const SPELT_EITHER_WAY: &str = "aeiouhywvbsjz";
+
 const CLEAR_WINNER: f32 = 5.0;
 
 const COST_WEIGHT: f32 = 1.5;
@@ -98,7 +100,6 @@ struct Candidate {
     word: String,
     score: f32,
     swap: bool,
-    english: bool,
 }
 
 impl Speller {
@@ -111,7 +112,7 @@ impl Speller {
 
     pub fn fix(&self, word: &str, prev: Option<&str>) -> Option<String> {
         self.sure(word).or_else(|| {
-            if word.len() < 3 || !self.fixable(word) {
+            if word.len() < 3 || !self.fixable(word) || self.knows(word) {
                 return None;
             }
             self.nearest(word, prev)
@@ -140,7 +141,9 @@ impl Speller {
             && word.len() <= MAX_CHARS
             && word.bytes().all(|b| b.is_ascii_lowercase())
             && !COMMANDS.contains(&word)
-            && !self.knows(word)
+            && self.count(word).is_none()
+            && !self.has_known_stem(word)
+            && !self.lexicon.commonly_romanized(word)
     }
 
     pub fn near_words(&self, word: &str) -> Vec<&'static str> {
@@ -148,16 +151,19 @@ impl Speller {
     }
 
     pub fn knows(&self, word: &str) -> bool {
-        self.count(word).is_some() || self.has_known_stem(word)
+        self.count(word).is_some()
+            || self.lexicon.romanized(word).is_some()
+            || self.has_known_stem(word)
     }
 
     pub fn count(&self, word: &str) -> Option<u64> {
-        self.lexicon
-            .english(word)
-            .or_else(|| self.lexicon.romanized(word))
+        self.lexicon.english(word)
     }
 
     fn small_swap(&self, word: &str) -> Option<String> {
+        if self.lexicon.commonly_romanized(word) {
+            return None;
+        }
         let own = self.count(word).unwrap_or(0);
         let swapped: String = word.chars().rev().collect();
         let common = self
@@ -168,7 +174,7 @@ impl Speller {
     }
 
     fn missing_middle(&self, word: &str) -> Option<String> {
-        if self.knows(word) || self.lexicon.romanized(word).is_some() {
+        if self.knows(word) {
             return None;
         }
         let (first, last) = word.split_at(1);
@@ -242,11 +248,10 @@ impl Speller {
 
     fn nearest(&self, word: &str, prev: Option<&str>) -> Option<String> {
         let typed: Vec<char> = word.chars().collect();
-        let candidate = |c: String, count: u64, english: bool| Candidate {
+        let candidate = |c: String, count: u64| Candidate {
             score: self.lexicon.probability(&c, count, prev).ln() as f32
                 - COST_WEIGHT * typo_cost(&typed, &c),
             swap: is_swap(&typed, &c),
-            english,
             word: c,
         };
         let near_words = self.near_words(word);
@@ -254,18 +259,13 @@ impl Speller {
             near_words
                 .iter()
                 .filter(move |c| distance(word.as_bytes(), c.as_bytes()) == reach)
-                .filter_map(|c| Some(candidate(c.to_string(), self.lexicon.english(c)?, true)))
+                .filter_map(|c| Some(candidate(c.to_string(), self.lexicon.english(c)?)))
                 .collect::<Vec<_>>()
         };
-        let mut english = within(1);
-        if english.is_empty() && typed.len() >= MIN_TWO_EDITS {
-            english = within(2);
+        let mut near = within(1);
+        if near.is_empty() && typed.len() >= MIN_TWO_EDITS {
+            near = within(2);
         }
-        let romanized = edits1(word)
-            .into_iter()
-            .filter_map(|c| Some((self.lexicon.romanized(&c)?, c)))
-            .map(|(count, c)| candidate(c, count, false));
-        let mut near: Vec<Candidate> = english.into_iter().chain(romanized).collect();
         near.sort_by(|a, b| b.score.total_cmp(&a.score));
         let best = near.first()?;
         let backed = prev.is_some_and(|p| self.lexicon.follows(p, &best.word));
@@ -273,8 +273,7 @@ impl Speller {
         let clear = near
             .get(1)
             .is_none_or(|next| best.score - next.score >= CLEAR_WINNER.ln());
-        (best.english && allowed && clear && first_letter_plausible(&typed, best))
-            .then(|| best.word.clone())
+        (allowed && clear && first_letter_plausible(&typed, best)).then(|| best.word.clone())
     }
 }
 
@@ -453,6 +452,22 @@ fn key_position(c: char) -> Option<(usize, usize)> {
         .find_map(|(row, keys)| Some((row, keys.find(c)?)))
 }
 
+pub(crate) fn wrong_consonant(typed: &[char], candidate: &str) -> bool {
+    let differing: Vec<(char, char)> = typed
+        .iter()
+        .copied()
+        .zip(candidate.chars())
+        .filter(|(a, b)| a != b)
+        .collect();
+    let [(a, b)] = differing[..] else {
+        return false;
+    };
+    typed.len() == candidate.len()
+        && !SPELT_EITHER_WAY.contains(a)
+        && !SPELT_EITHER_WAY.contains(b)
+        && neighbouring_keys(a, b)
+}
+
 fn neighbouring_keys(a: char, b: char) -> bool {
     match (key_position(a), key_position(b)) {
         (Some((r1, c1)), Some((r2, c2))) => a != b && r1.abs_diff(r2) <= 1 && c1.abs_diff(c2) <= 1,
@@ -468,7 +483,7 @@ fn is_dropped_letter(typed: &[char], candidate: &str) -> bool {
         && candidate.last() == typed.last()
 }
 
-fn is_swap(typed: &[char], candidate: &str) -> bool {
+pub(crate) fn is_swap(typed: &[char], candidate: &str) -> bool {
     let candidate: Vec<char> = candidate.chars().collect();
     if typed.len() != candidate.len() {
         return false;
