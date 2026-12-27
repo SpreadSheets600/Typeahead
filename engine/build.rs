@@ -57,20 +57,20 @@ fn main() {
         english.entry(word).or_insert(count.round().max(1.0) as u64);
     }
 
-    let mut romanized = BTreeMap::new();
-    for file in [
-        "romanized_1w.txt",
-        "banglish.txt",
-        "rare_hinglish.txt",
-        "rare_banglish.txt",
+    for (common, rare, name) in [
+        ("bengali_1w.txt", "rare_banglish.txt", "bengali.fst"),
+        ("hindi_1w.txt", "rare_hinglish.txt", "hindi.fst"),
     ] {
-        for (word, count) in counts(file) {
+        let mut words: BTreeMap<String, u64> = counts(common)
+            .into_iter()
+            .map(|(word, count)| (word, count as u64))
+            .collect();
+        for (word, _) in counts(rare) {
             if !english.contains_key(&word) {
-                romanized
-                    .entry(word)
-                    .or_insert(count.round().max(1.0) as u64);
+                words.entry(word).or_insert(1);
             }
         }
+        write(name, words);
     }
 
     let mut pairs = BTreeMap::new();
@@ -96,5 +96,4 @@ fn main() {
 
     write_index(english.keys());
     write("english.fst", english);
-    write("romanized.fst", romanized);
 }

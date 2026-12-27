@@ -6,6 +6,9 @@ const UNKNOWN: &str = include_str!("../eval/unknown.txt");
 const MINE: &str = include_str!("../eval/mine.txt");
 const GRAMMAR: &str = include_str!("../eval/grammar.txt");
 const CASUAL: &str = include_str!("../eval/casual.txt");
+const ROMANIZED: &str = include_str!("../eval/romanized.txt");
+const MIXED: &str = include_str!("../eval/mixed.txt");
+const ROMANIZED_TYPOS: &str = include_str!("../eval/romanized_typos.txt");
 const KEYS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
 const SPELLING: Options = Options {
     spelling: true,
@@ -375,6 +378,36 @@ fn unknown_words_report() {
         }
     }
     println!("unknown names, tools and Hinglish: {total}, changed: {changed}");
+}
+
+#[test]
+fn romanized_report() {
+    let mut session = Session::new(Learned::default());
+    for (name, text) in [("romanized", ROMANIZED), ("mixed", MIXED)] {
+        let (mut total, mut changed) = (0, 0);
+        for line in text.lines() {
+            let out = type_with(&mut session, line, ALL).join(" ");
+            total += 1;
+            if !out.eq_ignore_ascii_case(line) {
+                changed += 1;
+                println!("  {name} {line:?} became {out:?}");
+            }
+        }
+        println!("clean {name} lines: {total}, changed: {changed}");
+        assert_eq!(changed, 0, "clean {name} lines changed");
+    }
+
+    let (mut total, mut right, mut worse) = (0, 0, 0);
+    for (typed, wanted) in ROMANIZED_TYPOS.lines().filter_map(|l| l.split_once('\t')) {
+        let out = type_line(&mut session, typed).join(" ");
+        total += 1;
+        right += usize::from(out == wanted);
+        worse += usize::from(out != wanted && out != typed);
+        if out != wanted {
+            println!("  romanized typo {typed:?} became {out:?}");
+        }
+    }
+    println!("romanized typos: {total}, right: {right}, wrong fix: {worse}");
 }
 
 #[test]

@@ -8,7 +8,8 @@ use crate::{
     learn::Learned,
     phrases::{Before, Phrase},
     reader::Mark,
-    spell::{distance, match_case, slip},
+    spell::{distance, edits1, is_swap, match_case, slip, wrong_consonant},
+    tongue::{Tongue, Tongues},
 };
 
 const SEPARATORS: &str = " ,!?;:";
@@ -291,6 +292,7 @@ pub struct Session {
     shortcuts: HashMap<String, String>,
     fixed_words: HashMap<String, String>,
     kept: HashSet<String>,
+    spoke: Tongues,
 }
 
 impl Session {
@@ -316,6 +318,7 @@ impl Session {
             shortcuts: HashMap::new(),
             fixed_words: HashMap::new(),
             kept: HashSet::new(),
+            spoke: Tongues::default(),
         }
     }
 
@@ -370,7 +373,7 @@ impl Session {
         let start = sentence_start(&whole[..body]);
         let start = start + whole[start..body].len() - whole[start..body].trim_start().len();
         let typed = whole[start..body].to_string();
-        if words(&typed).len() < OFFER_WORDS {
+        if words(&typed).len() < OFFER_WORDS || !self.tongues(&typed).english() {
             return None;
         }
 
@@ -469,6 +472,7 @@ impl Session {
             }
             self.learned.wrote(&words);
         }
+        self.spoke = self.tongues(&self.line).carried();
         self.reset();
     }
 
@@ -537,7 +541,7 @@ impl Session {
                 }
             }
             found.extend(bundled);
-            if self.after_romanized() {
+            if !self.tongues(left).english() {
                 found.extend(self.lexicon.romanized_completions(&prefix, k));
             }
             found.retain(|w| *w != prefix);
@@ -559,10 +563,8 @@ impl Session {
         }
     }
 
-    fn after_romanized(&self) -> bool {
-        let before = &self.line[..self.line.len() - self.typed_word().len()];
-        let prev = last_word(before.trim_end()).to_lowercase();
-        !prev.is_empty() && self.lexicon.romanized(&prev).is_some()
+    fn tongues(&self, text: &str) -> Tongues {
+        self.spoke.after(&words(text), &self.lexicon)
     }
 
     fn fixed_line(&mut self, c: char, options: Options) -> Option<(String, Option<String>)> {
@@ -621,15 +623,21 @@ impl Session {
             && !pronoun_letter
             && !self.keeps(&word.to_lowercase())
         {
+            let tongues = self.tongues(left);
+            let english = tongues.english();
             let sure = typed
                 .or_else(|| {
                     let fix = self.learned.fix_of(&word.to_lowercase())?;
                     Some(match_case(word, fix))
                 })
-                .or_else(|| self.stray_capital(left, word, sentence_start))
+                .or_else(|| {
+                    english
+                        .then(|| self.stray_capital(left, word, sentence_start))
+                        .flatten()
+                })
                 .or_else(|| {
                     let half = word.len() <= 2 && self.after_a_typo(left);
-                    (!half)
+                    (english && !half)
                         .then(|| self.sure_fix(word, sentence_start))
                         .flatten()
                 });
@@ -640,7 +648,7 @@ impl Session {
                 }
                 line = format!("{left}{fixed}{c}");
                 changed = Some(word.to_string());
-            } else if let Some(decision) = self.instant(left, word, options.care) {
+            } else if let Some(decision) = self.instant(left, word, tongues, options.care) {
                 line = format!("{}{}{c}", &left[..decision.from], decision.text);
                 changed = Some(decision.typed);
             }
@@ -707,11 +715,21 @@ impl Session {
         self.lexicon.english(word).is_none() && self.lexicon.romanized(word).is_some()
     }
 
-    fn instant(&mut self, left: &str, typed: &str, care: Care) -> Option<Decision> {
-        let mut spot = self.spot(left, typed)?;
-        if self.foreign(&last_word(left.trim_end()).to_lowercase()) {
-            return None;
+    fn common_foreign(&self, word: &str) -> bool {
+        self.foreign(word) && self.lexicon.commonly_romanized(word)
+    }
+
+    fn instant(
+        &mut self,
+        left: &str,
+        typed: &str,
+        tongues: Tongues,
+        care: Care,
+    ) -> Option<Decision> {
+        if !tongues.english() {
+            return self.romanized_fix(left, typed, tongues.romanized()?, care);
         }
+        let mut spot = self.spot(left, typed)?;
         if let Some((_, prev)) = &spot.before
             && let Some(joined) = slip(&format!("{prev} {}", spot.word))
         {
@@ -728,15 +746,52 @@ impl Session {
             .as_ref()
             .is_some_and(|(typed, _)| self.speller.fixable(typed));
         if before_strange {
-            let found = self.instant_choice(left, typed, &spot, strange, care);
+            let found = self.instant_choice(left, typed, &spot, strange, tongues, care);
             if found.is_some() || !strange {
                 return found;
             }
             spot.before = None;
         }
         strange
-            .then(|| self.instant_choice(left, typed, &spot, true, care))
+            .then(|| self.instant_choice(left, typed, &spot, true, tongues, care))
             .flatten()
+    }
+
+    fn romanized_fix(
+        &mut self,
+        left: &str,
+        typed: &str,
+        tongue: Tongue,
+        care: Care,
+    ) -> Option<Decision> {
+        let plain = typed.len() >= 4 && typed.bytes().all(|b| b.is_ascii_lowercase());
+        if !plain || self.speller.knows(typed) {
+            return None;
+        }
+        let letters: Vec<char> = typed.chars().collect();
+        let mut ranked: Vec<(f32, String)> = edits1(typed)
+            .into_iter()
+            .filter(|c| is_swap(&letters, c) || wrong_consonant(&letters, c))
+            .filter_map(|c| {
+                let share = self.lexicon.share(tongue, &c)?.ln();
+                let personal = (1.0 + self.learned.usage(&c) as f32).ln();
+                let cost = self.speller.cost(typed, &c);
+                Some((share - INSTANT_TYPO * cost + PERSONAL_WEIGHT * personal, c))
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let as_is = UNKNOWN + UNKNOWN_LETTER * typed.len() as f32;
+        let next = ranked.get(1).map_or(as_is, |(score, _)| score.max(as_is));
+        let (score, text) = ranked.into_iter().next()?;
+        if score - next < care.bar().0 {
+            return None;
+        }
+        self.fixed_words.insert(text.clone(), typed.to_string());
+        Some(Decision {
+            from: left.len(),
+            text,
+            typed: typed.to_string(),
+        })
     }
 
     fn instant_choice(
@@ -745,6 +800,7 @@ impl Session {
         typed: &str,
         spot: &Spot,
         strange: bool,
+        tongues: Tongues,
         care: Care,
     ) -> Option<Decision> {
         let speller = &self.speller;
@@ -756,17 +812,6 @@ impl Session {
         let from = spot.before.as_ref().map_or(left.len(), |_| spot.prev_at);
         let context = left[..from].strip_suffix(' ').unwrap_or_default();
         let context = last_word(context).to_lowercase();
-        let fit = |words: &[&str]| -> f32 {
-            let mut prev = Some(context.as_str()).filter(|w| !w.is_empty());
-            let mut sum = 0.0;
-            for &word in words {
-                sum += speller
-                    .log_probability(word, prev)
-                    .unwrap_or_else(|| UNKNOWN + UNKNOWN_LETTER * word.len() as f32);
-                prev = Some(word);
-            }
-            sum
-        };
         let before = spot.before.as_ref();
         let slots = 1 + usize::from(before.is_some());
         let as_is: Vec<&str> = before
@@ -774,6 +819,22 @@ impl Session {
             .into_iter()
             .chain([spot.word.as_str()])
             .collect();
+        let fit = |words: &[&str]| -> f32 {
+            let mut prev = Some(context.as_str()).filter(|w| !w.is_empty());
+            let mut sum = 0.0;
+            for &word in words {
+                let english = speller
+                    .log_probability(word, prev)
+                    .unwrap_or_else(|| UNKNOWN + UNKNOWN_LETTER * word.len() as f32);
+                let romanized = as_is
+                    .contains(&word)
+                    .then(|| tongues.log_chance(&self.lexicon, word))
+                    .flatten();
+                sum += romanized.map_or(english, |romanized| english.max(romanized));
+                prev = Some(word);
+            }
+            sum
+        };
         let slipped = before.map_or(0.0, |(typed, now)| speller.cost(typed, now));
         let as_is = fit(&as_is) - INSTANT_TYPO * slipped;
         let fits: Vec<f32> = phrases
@@ -829,7 +890,8 @@ impl Session {
     ) -> Option<Decision> {
         let spot = self.spot(left, typed)?;
         let next = words(right).into_iter().next().unwrap_or_default();
-        if self.foreign(&next) || self.foreign(&last_word(left.trim_end()).to_lowercase()) {
+        let prev = last_word(left.trim_end()).to_lowercase();
+        if self.foreign(&next) || self.foreign(&prev) || self.common_foreign(&spot.word) {
             return None;
         }
         let (word, before) = (&spot.word, &spot.before);
@@ -1119,7 +1181,10 @@ impl Session {
                 let name = old != "I"
                     && old.starts_with(char::is_uppercase)
                     && !sentence[..edit.start].trim().is_empty();
-                edit.sure >= care.grammar_bar() && !name && !self.keeps(&old.to_lowercase())
+                edit.sure >= care.grammar_bar()
+                    && !name
+                    && !self.keeps(&old.to_lowercase())
+                    && !self.common_foreign(&old.to_lowercase())
             })
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect()
@@ -1370,6 +1435,21 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn fixes_a_word_in_the_language_being_written() {
+        let mut session = Session::new(Learned::default());
+        for (text, wanted) in [
+            ("tumi keomn acho ", "tumi kemon acho "),
+            (
+                "mujhe lagta hai kal milet hain ",
+                "mujhe lagta hai kal milte hain ",
+            ),
+            ("the train is alte today ", "the train is late today "),
+        ] {
+            assert_eq!(typed(&mut session, text), wanted);
+        }
     }
 
     #[test]
