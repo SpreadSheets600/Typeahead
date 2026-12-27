@@ -31,6 +31,7 @@ pub struct Learned {
     words: Table,
     uses: Table,
     reverts: Table,
+    undone: Table,
     pairs: Table,
     triples: Table,
     fixes: Table,
@@ -115,6 +116,7 @@ impl Learned {
             "word" => &mut self.words,
             "use" => &mut self.uses,
             "revert" => &mut self.reverts,
+            "undo" => &mut self.undone,
             "pair" => &mut self.pairs,
             "triple" => &mut self.triples,
             "fix" => &mut self.fixes,
@@ -132,6 +134,7 @@ impl Learned {
             ("word", &self.words),
             ("use", &self.uses),
             ("revert", &self.reverts),
+            ("undo", &self.undone),
             ("pair", &self.pairs),
             ("triple", &self.triples),
             ("fix", &self.fixes),
@@ -147,7 +150,8 @@ impl Learned {
     }
 
     pub fn knows(&self, word: &str) -> bool {
-        self.uses.get(word).is_some_and(|c| c.n >= USES_TO_KNOW)
+        self.undone.contains_key(word)
+            || self.uses.get(word).is_some_and(|c| c.n >= USES_TO_KNOW)
             || self
                 .reverts
                 .get(word)
@@ -159,6 +163,7 @@ impl Learned {
             .uses
             .keys()
             .chain(self.reverts.keys())
+            .chain(self.undone.keys())
             .filter(|w| self.knows(w))
             .cloned()
             .collect();
@@ -177,6 +182,7 @@ impl Learned {
         let word = word.to_lowercase();
         self.uses.remove(&word);
         self.reverts.remove(&word);
+        self.undone.remove(&word);
         let typo = format!("{word} ");
         self.fixes.retain(|key, _| !key.starts_with(&typo));
     }
@@ -190,6 +196,10 @@ impl Learned {
 
     pub fn reverted(&mut self, word: &str) {
         bump(&mut self.reverts, word.to_lowercase());
+    }
+
+    pub fn undone(&mut self, word: &str) {
+        bump(&mut self.undone, word.to_lowercase());
     }
 
     pub fn used(&mut self, word: &str) {
@@ -213,10 +223,17 @@ impl Learned {
     }
 
     pub fn fixed(&mut self, typo: &str, fix: &str) {
+        self.undone.remove(&typo.to_lowercase());
         bump(
             &mut self.fixes,
             format!("{} {}", typo.to_lowercase(), fix.to_lowercase()),
         );
+    }
+
+    pub fn accepted(&mut self, typo: &str, fix: &str) {
+        for _ in 0..FIXES_TO_KNOW {
+            self.fixed(typo, fix);
+        }
     }
 
     pub fn slipped(&mut self, typed: &str, meant: &str) {

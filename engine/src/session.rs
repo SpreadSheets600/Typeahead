@@ -410,11 +410,19 @@ impl Session {
             .then_some(&offered.offer)
     }
 
-    pub fn take_offer(&mut self) {
+    pub fn take_offer(&mut self, learn: bool) {
         if self.offer().is_none() {
             return;
         }
         if let Some(offered) = self.offered.take() {
+            let (old, new) = (words(&offered.typed), words(&offered.offer.text));
+            if learn && old.len() == new.len() {
+                for (old, new) in old.iter().zip(&new).filter(|(old, new)| old != new) {
+                    if self.speller.fixable(old) && self.speller.knows(new) {
+                        self.learned.accepted(old, new);
+                    }
+                }
+            }
             let mut line = self.line.clone();
             let end = offered.start + offered.typed.len();
             line.replace_range(offered.start..end, &offered.offer.text);
@@ -443,14 +451,30 @@ impl Session {
         }
     }
 
-    pub fn undo_fix(&mut self) {
+    pub fn can_undo(&self) -> bool {
+        self.undo
+            .as_ref()
+            .is_some_and(|undo| undo.after == self.line)
+    }
+
+    fn rejected(&mut self, word: &str) {
+        if self.speller.fixable(word) {
+            self.learned.undone(word);
+        } else {
+            self.learned.reverted(word);
+        }
+    }
+
+    pub fn undo_fix(&mut self, learn: bool) {
         let Some(undo) = self.undo.take() else { return };
         let Some(typed_after) = self.line.strip_prefix(&undo.after) else {
             return;
         };
         self.line = undo.before + typed_after;
-        if let [word] = undo.words.as_slice() {
-            self.learned.reverted(word);
+        if let [word] = undo.words.as_slice()
+            && learn
+        {
+            self.rejected(&word.to_lowercase());
         }
         self.kept
             .extend(undo.words.iter().map(|w| w.to_lowercase()));
@@ -605,6 +629,9 @@ impl Session {
                 == Some(word)
             {
                 self.kept.insert(word.to_lowercase());
+                if options.learn {
+                    self.rejected(&word.to_lowercase());
+                }
             } else if options.learn {
                 self.learn_hand_fix(&old, word);
             }
@@ -1324,7 +1351,7 @@ mod tests {
         assert_eq!(offer.text, "I ate an apple");
         assert_eq!(offer.changed, [6..8]);
         typed(&mut session, " It");
-        session.take_offer();
+        session.take_offer(true);
         assert_eq!(session.line, "I ate an apple. It");
         assert!(session.offer().is_none());
     }
@@ -1351,7 +1378,7 @@ mod tests {
 
     fn pause(session: &mut Session) -> String {
         session.check(ALL);
-        session.take_offer();
+        session.take_offer(true);
         session.commit();
         session.line.clone()
     }
@@ -1465,11 +1492,40 @@ mod tests {
     fn a_fix_taken_back_stays_that_way() {
         let mut session = Session::new(Learned::default());
         assert_eq!(typed(&mut session, "teh "), "the ");
-        session.undo_fix();
+        assert!(session.can_undo());
+        session.undo_fix(true);
         assert_eq!(session.pending(), Some(diff("the ", "teh ")));
         session.commit();
         typed(&mut session, "dog ran ");
         assert_eq!(pause(&mut session), "teh dog ran ");
+        session.reset();
+        assert_eq!(typed(&mut session, "teh "), "teh ");
+    }
+
+    #[test]
+    fn a_fix_can_be_undone_only_until_the_next_key() {
+        let mut session = Session::new(Learned::default());
+        typed(&mut session, "teh c");
+        assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn remembers_an_unknown_word_fixed_from_the_window() {
+        let mut session = Session::new(Learned::default());
+        session.line = "he have qzrt ".into();
+        session.offered = Some(Offered {
+            start: 0,
+            typed: "he have qzrt".into(),
+            offer: Offer {
+                text: "he has quart".into(),
+                changed: Vec::new(),
+            },
+            words: Vec::new(),
+            fixed_words: HashMap::new(),
+        });
+        session.take_offer(true);
+        assert_eq!(session.learned.fix_of("qzrt"), Some("quart"));
+        assert_eq!(session.learned.fix_of("have"), None);
     }
 
     #[test]
