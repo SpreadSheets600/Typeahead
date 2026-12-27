@@ -722,11 +722,10 @@ impl Session {
         let mut spot = self.spot(left, typed)?;
         let strange =
             self.speller.fixable(&spot.word) && (spot.word.len() > 1 || spot.before.is_none());
-        let before_strange = !spot.refixed
-            && spot
-                .before
-                .as_ref()
-                .is_some_and(|(typed, _)| self.speller.fixable(typed));
+        let before_strange = spot
+            .before
+            .as_ref()
+            .is_some_and(|(typed, _)| self.speller.fixable(typed));
         if before_strange {
             let found = self.instant_choice(left, typed, &spot, strange, tongues, care);
             if found.is_some() || !strange {
@@ -1362,6 +1361,7 @@ mod tests {
                 "i am looking forn ew sunglasses ",
                 "I am looking for new sunglasses ",
             ),
+            ("the best wayt o prepare it ", "the best way to prepare it "),
             (
                 "what i sthe largest mountain in the world ",
                 "what is the largest mountain in the world ",
