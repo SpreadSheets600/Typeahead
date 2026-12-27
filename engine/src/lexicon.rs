@@ -10,16 +10,11 @@ static POSTINGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postings.bin"
 static PAIRS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pairs.fst"));
 static WORDS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/words.bin"));
 
-<<<<<<< HEAD
 const ROMANIZED_TOTAL: f64 = 1e9;
 
 const COMMON_ROMANIZED: u64 = 200_000;
-const PAIR_WEIGHT: f64 = 0.7;
-||||||| b3c19bf
-const PAIR_WEIGHT: f64 = 0.7;
-=======
+
 const PAIR_WEIGHT: f64 = 0.6;
->>>>>>> feat/instant-spelling
 
 pub struct Lexicon {
     english: Map<&'static [u8]>,
