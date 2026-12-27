@@ -1,11 +1,9 @@
 use std::sync::{
     OnceLock,
-    atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering},
-    mpsc::{Sender, SyncSender, sync_channel},
+    atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering},
+    mpsc::Sender,
 };
-use std::time::Duration;
 
-use engine::Fix;
 use windows::Win32::{
     Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
@@ -25,12 +23,10 @@ use windows::Win32::{
     },
 };
 
-use super::keys::replace_text;
-
 pub enum Event {
     Char(char),
     Backspace,
-    Enter(Option<SyncSender<Option<Fix>>>),
+    Enter,
 
     Reset,
 
@@ -44,11 +40,11 @@ pub enum Event {
     Quit,
 }
 
-const ENTER_WAIT: Duration = Duration::from_millis(200);
-
 static TX: OnceLock<Sender<Event>> = OnceLock::new();
 
 pub static SHOWN: AtomicUsize = AtomicUsize::new(0);
+
+pub static OFFERED: AtomicBool = AtomicBool::new(false);
 
 static STRIP: AtomicIsize = AtomicIsize::new(0);
 
@@ -61,15 +57,6 @@ pub(super) fn send(event: Event) {
         SENT.fetch_add(1, Ordering::SeqCst);
         let _ = tx.send(event);
     }
-}
-
-fn checked_enter() -> bool {
-    let (reply, answer) = sync_channel(1);
-    send(Event::Enter(Some(reply)));
-    let Ok(Some(fix)) = answer.recv_timeout(ENTER_WAIT) else {
-        return false;
-    };
-    replace_text(fix.erase, &fix.text, true)
 }
 
 fn is_down(vk: VIRTUAL_KEY) -> bool {
@@ -134,7 +121,8 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
         }
         return true;
     }
-    if vk == VK_TAB && !ctrl && !alt && !shift && shown > 0 {
+    let takes_tab = shown > 0 || OFFERED.load(Ordering::Relaxed);
+    if vk == VK_TAB && !ctrl && !alt && !shift && takes_tab {
         if !repeat {
             send(Event::Pick(0));
         }
@@ -155,10 +143,7 @@ fn on_key_down(kb: &KBDLLHOOKSTRUCT) -> bool {
     if vk == VK_BACK {
         send(Event::Backspace);
     } else if vk == VK_RETURN {
-        if !ctrl && !alt {
-            return checked_enter();
-        }
-        send(Event::Enter(None));
+        send(Event::Enter);
     } else if ctrl != alt || is_down(VK_LWIN) || is_down(VK_RWIN) {
         send(Event::Reset);
     } else {

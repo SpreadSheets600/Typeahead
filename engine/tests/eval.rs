@@ -26,18 +26,22 @@ fn type_line(session: &mut Session, text: &str) -> Vec<String> {
 fn type_with(session: &mut Session, text: &str, options: Options) -> Vec<String> {
     session.reset();
     let mut screen: Vec<char> = Vec::new();
-    for c in text.chars().chain([' ']) {
-        screen.push(c);
-        if let Some(fix) = session.push(c, options) {
+    let follow = |session: &mut Session, screen: &mut Vec<char>| {
+        if let Some(fix) = session.pending() {
             screen.truncate(screen.len() - fix.erase);
             screen.extend(fix.text.chars());
             session.commit();
         }
+    };
+    for c in text.chars().chain([' ']) {
+        screen.push(c);
+        session.push(c, options);
+        follow(session, &mut screen);
     }
-    if let Some(fix) = session.settle(options) {
-        screen.truncate(screen.len() - fix.erase);
-        screen.extend(fix.text.chars());
-        session.commit();
+    if options.grammar {
+        session.check(options);
+        session.take_offer();
+        follow(session, &mut screen);
     }
     let screen: String = screen.into_iter().collect();
     screen.split_whitespace().map(str::to_string).collect()

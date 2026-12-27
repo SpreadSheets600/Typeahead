@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use engine::Offer;
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
@@ -58,11 +59,15 @@ const GAP_ABOVE_TEXT: i32 = 6;
 const GAP_ABOVE_WINDOW_BOTTOM: i32 = 110;
 const MA_NOACTIVATE: isize = 3;
 
+const MAX_OFFER_WIDTH: i32 = 520;
+
 const CORNER: i32 = 16;
 
 const CELL_CORNER: i32 = 12;
 
 pub struct Strip {
+    pub offer: Option<Offer>,
+
     pub words: Vec<String>,
 
     pub typed: String,
@@ -126,7 +131,17 @@ struct Shown {
 
     lead: i32,
     edges: Vec<i32>,
+    offered: Vec<Piece>,
 }
+
+struct Piece {
+    x: i32,
+    y: i32,
+    text: Vec<u16>,
+    changed: bool,
+}
+
+const TAB_HINT: &str = "Tab";
 
 static STRIP: Mutex<Option<Shown>> = Mutex::new(None);
 const FADE: Duration = Duration::from_millis(140);
@@ -186,6 +201,7 @@ pub fn show(overlay: HWND, strip: Option<Strip>) {
         strip,
         lead: 0,
         edges: Vec::new(),
+        offered: Vec::new(),
     });
     unsafe {
         let _ = PostMessageW(Some(overlay), WM_STRIP, WPARAM(0), LPARAM(0));
@@ -292,10 +308,34 @@ unsafe fn update(hwnd: HWND) {
             line = line.max(size.cy);
             edges.push(width);
         }
-        ReleaseDC(Some(hwnd), hdc);
         shown.edges = edges;
+        shown.offered.clear();
         width += INSET;
-        let height = line + 2 * (PAD_Y + INSET);
+        let mut height = line + 2 * (PAD_Y + INSET);
+        if let Some(offer) = &shown.strip.offer {
+            let (space, edge, top) = (measure(" ", false), INSET + PAD_X, INSET + PAD_Y);
+            let (mut x, mut y) = (edge, top);
+            width = 0;
+            for word in offer.text.split_whitespace().chain([TAB_HINT]) {
+                let start = (word.as_ptr() as usize).wrapping_sub(offer.text.as_ptr() as usize);
+                let changed = offer.changed.iter().any(|range| range.start == start);
+                let size = measure(word, changed);
+                if x > edge && x + size.cx > MAX_OFFER_WIDTH {
+                    (x, y) = (edge, y + space.cy);
+                }
+                shown.offered.push(Piece {
+                    x,
+                    y,
+                    text: word.encode_utf16().collect(),
+                    changed,
+                });
+                x += size.cx;
+                width = width.max(x + edge);
+                x += space.cx;
+            }
+            height = y + space.cy + top;
+        }
+        ReleaseDC(Some(hwnd), hdc);
 
         let mut monitor = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -424,6 +464,23 @@ unsafe fn paint(hwnd: HWND) {
             let _ = DeleteObject(background.into());
             let _ = DeleteObject(outline.into());
             SetBkMode(hdc, TRANSPARENT);
+            for (i, piece) in shown.offered.iter().enumerate() {
+                let font = font(shown.strip.text_size, piece.changed);
+                let old = SelectObject(hdc, font.into());
+                SetTextColor(
+                    hdc,
+                    if i + 1 == shown.offered.len() {
+                        colors.muted
+                    } else if piece.changed {
+                        colors.accent
+                    } else {
+                        colors.text
+                    },
+                );
+                let _ = TextOutW(hdc, piece.x, piece.y, &piece.text);
+                SelectObject(hdc, old);
+                let _ = DeleteObject(font.into());
+            }
             let top = INSET + PAD_Y;
             let mut left = INSET;
             if shown.lead > 0 {
@@ -468,6 +525,10 @@ unsafe fn paint(hwnd: HWND) {
 fn click(x: i32) {
     let guard = STRIP.lock().expect("strip lock");
     let Some(shown) = guard.as_ref() else { return };
+    if shown.strip.offer.is_some() {
+        send(Event::Pick(0));
+        return;
+    }
     if x < shown.lead {
         if shown.strip.undo {
             send(Event::UndoFix);
@@ -536,9 +597,9 @@ unsafe fn tray_menu(hwnd: HWND) {
             MF_STRING,
             4,
             if settings.show_strip {
-                w!("Hide suggestions\tCtrl+Alt+Space")
+                w!("Turn autocomplete off\tCtrl+Alt+Space")
             } else {
-                w!("Show suggestions\tCtrl+Alt+Space")
+                w!("Turn autocomplete on\tCtrl+Alt+Space")
             },
         );
         let _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings..."));

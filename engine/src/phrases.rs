@@ -131,7 +131,7 @@ impl Speller {
         ranked.into_iter().map(|(_, phrase)| phrase).collect()
     }
 
-    fn cost(&self, typed: &str, word: &str) -> f32 {
+    pub(crate) fn cost(&self, typed: &str, word: &str) -> f32 {
         let letters: Vec<char> = typed.chars().collect();
         let eased = (!self.habits.is_empty())
             .then(|| slip_between(typed, word))
@@ -175,6 +175,11 @@ impl Speller {
 
     fn prior(&self, (word, cost): &(String, f32)) -> f32 {
         PRIOR_COST * cost - PRIOR_COUNT * self.log_count(word)
+    }
+
+    pub(crate) fn log_probability(&self, word: &str, prev: Option<&str>) -> Option<f32> {
+        let count = self.count(word)?;
+        Some(self.lexicon.probability(word, count, prev).ln() as f32)
     }
 
     fn log_count(&self, word: &str) -> f32 {

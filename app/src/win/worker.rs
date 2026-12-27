@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use engine::{Fix, Learned, Options, Session};
+use engine::{Learned, Options, Session};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HWND},
@@ -26,7 +26,7 @@ use windows::{
 
 use super::{
     anchor,
-    hooks::{Event, SENT, SHOWN},
+    hooks::{Event, OFFERED, SENT, SHOWN},
     keys::replace_text,
     overlay::{self, Strip},
     uia::Uia,
@@ -35,7 +35,7 @@ use crate::settings::Settings;
 
 const SAVE_EVERY: u32 = 10;
 
-const PAUSE: Duration = Duration::from_millis(700);
+const PAUSE: Duration = Duration::from_millis(200);
 
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
@@ -73,8 +73,9 @@ fn process_name(window: HWND) -> Option<String> {
     }
 }
 
-fn apply(session: &mut Session, fix: &Fix) {
-    if replace_text(fix.erase, &fix.text, false) {
+fn apply(session: &mut Session) {
+    let Some(fix) = session.pending() else { return };
+    if replace_text(fix.erase, &fix.text) {
         session.commit();
     } else {
         session.reset();
@@ -126,6 +127,8 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
 
     let mut unsettled = false;
 
+    let mut offered: Option<String> = None;
+
     loop {
         let event = if unsettled {
             events.recv_timeout(PAUSE).or_else(|e| match e {
@@ -139,7 +142,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
         if matches!(event, Event::Quit) {
             break;
         }
-        unsettled = matches!(event, Event::Char(_));
+        unsettled = matches!(event, Event::Char(_) | Event::Backspace);
         handled += usize::from(!matches!(event, Event::Pause));
         let now = unsafe { GetForegroundWindow() };
         let reloaded = settings_checked.elapsed() >= SETTINGS_POLL;
@@ -179,28 +182,13 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                         learn: options.learn && learn_ok,
                         ..options
                     };
-                    if let Some(fix) = session.push(c, options) {
-                        if typed_since(handled) {
-                            session.drop_fix();
-                        } else {
-                            apply(&mut session, &fix);
-                        }
-                    }
+                    session.push(c, options);
                 }
             }
-            Event::Backspace => {
-                if let Some(undo) = session.backspace() {
-                    apply(&mut session, &undo);
-                }
-            }
-            Event::Enter(reply) => {
+            Event::Backspace => session.backspace(),
+            Event::Enter => {
                 let learn = learn_ok && !suppressed && !idle && settings.learns();
-                let check = settings.check_on_enter && !suppressed && !idle;
-                let sent = reply.is_none_or(|reply| {
-                    let fix = check.then(|| session.finish(options)).flatten();
-                    reply.send(fix).is_ok()
-                });
-                session.enter(learn && sent);
+                session.enter(learn);
                 unsaved += u32::from(learn);
                 if unsaved >= SAVE_EVERY {
                     save(&session);
@@ -212,16 +200,9 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                 session.reset();
                 suppressed = false;
             }
-            Event::Pick(index) => {
-                if let Some(fix) = session.accept(index, settings.suggestions) {
-                    apply(&mut session, &fix);
-                }
-            }
-            Event::UndoFix => {
-                if let Some(fix) = session.undo_fix() {
-                    apply(&mut session, &fix);
-                }
-            }
+            Event::Pick(0) if session.offer().is_some() => session.take_offer(),
+            Event::Pick(index) => session.accept(index, settings.suggestions),
+            Event::UndoFix => session.undo_fix(),
             Event::ToggleStrip => {
                 settings.show_strip = !settings.show_strip;
                 if let Err(e) = settings.save() {
@@ -229,27 +210,45 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
                 }
             }
             Event::Pause => {
-                if !suppressed
-                    && !idle
-                    && let Some(fix) = session.settle(options)
-                {
-                    if typed_since(handled) {
-                        session.drop_fix();
-                    } else {
-                        apply(&mut session, &fix);
-                    }
+                if settings.grammar && !suppressed && !idle {
+                    session.check(options);
                 }
             }
             Event::Quit => {}
         }
 
-        let words = if suppressed || idle || !settings.suggests() {
+        if !typed_since(handled) {
+            apply(&mut session);
+        }
+
+        let offer = session.offer().filter(|_| !suppressed && !idle).cloned();
+        OFFERED.store(offer.is_some(), Ordering::Relaxed);
+        let words = if suppressed || idle || offer.is_some() || !settings.suggests() {
             Vec::new()
         } else {
             session.suggestions(settings.suggestions)
         };
         SHOWN.store(words.len(), Ordering::Relaxed);
-        let wanted = !words.is_empty() || session.last_fix().is_some();
+        if let Some(offer) = offer {
+            if offered.as_ref() == Some(&offer.text) {
+                continue;
+            }
+            offered = Some(offer.text.clone());
+            let strip = Strip {
+                offer: Some(offer),
+                words,
+                undo: false,
+                typed: String::new(),
+                place: anchor::locate(uia.as_ref()),
+                side: settings.strip_place,
+                text_size: settings.text_size,
+                dark: settings.dark,
+            };
+            overlay::show(overlay, Some(strip));
+            continue;
+        }
+        offered = None;
+        let wanted = settings.suggests() && (!words.is_empty() || session.last_fix().is_some());
         let place = if wanted && !suppressed && !idle {
             anchor::locate(uia.as_ref())
         } else {
@@ -263,6 +262,7 @@ pub fn run(events: Receiver<Event>, overlay: HWND, learned: Learned) {
             })
             .flatten();
         let strip = (settings.suggests() && (!words.is_empty() || undo.is_some())).then(|| Strip {
+            offer: None,
             words,
             undo: undo.is_some(),
             typed: undo.unwrap_or_else(|| session.typed_word().to_string()),

@@ -1,11 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use crate::{
     Context, Grammar, Lexicon, Reader, Speller,
     learn::Learned,
-    phrases::Before,
+    phrases::{Before, Phrase},
     reader::Mark,
-    spell::{distance, match_case},
+    spell::{distance, match_case, slip},
 };
 
 const SEPARATORS: &str = " ,!?;:";
@@ -17,7 +20,7 @@ const MIN_PREFIX: usize = 2;
 
 const REAL_WORD_GAIN: f32 = 8.0;
 
-const ENTER_WORDS: usize = 3;
+const OFFER_WORDS: usize = 3;
 
 const CONFUSABLE_GAIN: f32 = 5.0;
 
@@ -206,6 +209,14 @@ const TYPO_WEIGHT: f32 = 4.5;
 
 const WORD_BONUS: f32 = 4.5;
 
+const INSTANT_TYPO: f32 = 5.5;
+
+const INSTANT_BONUS: f32 = 3.5;
+
+const UNKNOWN: f32 = -14.0;
+
+const UNKNOWN_LETTER: f32 = -1.3;
+
 struct Decision {
     from: usize,
     text: String,
@@ -238,16 +249,31 @@ pub struct Options {
     pub care: Care,
 }
 
-struct Proposal {
-    target: String,
+#[derive(Clone, Debug)]
+pub struct Offer {
+    pub text: String,
+    pub changed: Vec<Range<usize>>,
+}
+
+struct Offered {
+    start: usize,
+    typed: String,
+    offer: Offer,
     words: Vec<String>,
-    grammar: Vec<String>,
+    fixed_words: HashMap<String, String>,
 }
 
 struct Undo {
     before: String,
+    after: String,
     words: Vec<String>,
-    grammar: Vec<String>,
+}
+
+struct Spot {
+    word: String,
+    prev_at: usize,
+    before: Option<(String, String)>,
+    refixed: bool,
 }
 
 pub struct Session {
@@ -258,7 +284,8 @@ pub struct Session {
     reader: Option<Reader>,
     learned: Learned,
     line: String,
-    proposed: Option<Proposal>,
+    screen: String,
+    offered: Option<Offered>,
     undo: Option<Undo>,
     erased: Option<(usize, String)>,
     shortcuts: HashMap<String, String>,
@@ -282,7 +309,8 @@ impl Session {
                 .ok(),
             learned,
             line: String::new(),
-            proposed: None,
+            screen: String::new(),
+            offered: None,
             undo: None,
             erased: None,
             shortcuts: HashMap::new(),
@@ -299,84 +327,103 @@ impl Session {
         &mut self.learned
     }
 
-    pub fn push(&mut self, c: char, options: Options) -> Option<Fix> {
-        self.proposed = None;
-        self.undo = None;
+    pub fn push(&mut self, c: char, options: Options) {
+        self.screen.push(c);
         self.line.push(c);
-        let proposal = self.fixed_line(c, options)?;
-        let fix = diff(&self.line, &proposal.target);
-        self.proposed = Some(proposal);
-        Some(fix)
+        let Some((line, typed)) = self.fixed_line(c, options) else {
+            return;
+        };
+        self.undo = None;
+        if line != self.line {
+            self.change(line, typed.into_iter().collect());
+        }
     }
 
-    pub fn settle(&mut self, options: Options) -> Option<Fix> {
-        self.proposed = None;
-        let (body, unfinished) = self
-            .line
-            .split_at(self.line.len() - self.typed_word().len());
-        if body.trim().is_empty() {
-            return None;
-        }
-        let (mut body, unfinished) = (body.to_string(), unfinished.to_string());
-        let (mut words, mut grammar) = (Vec::new(), Vec::new());
-        if options.spelling {
-            (body, words) = self.second_pass(body, options.care);
-        }
-        if options.grammar {
-            (body, grammar) = self.with_grammar(body, false, options.care);
-        }
-        let target = body + &unfinished;
-        if target == self.line {
-            return None;
-        }
-        let fix = diff(&self.line, &target);
-        self.erased = None;
-        self.proposed = Some(Proposal {
-            target,
+    fn change(&mut self, line: String, words: Vec<String>) {
+        let before = std::mem::replace(&mut self.line, line);
+        self.undo = Some(Undo {
+            before,
+            after: self.line.clone(),
             words,
-            grammar,
         });
-        Some(fix)
     }
 
-    pub fn finish(&mut self, options: Options) -> Option<Fix> {
-        if words(&self.line).len() < ENTER_WORDS {
-            return None;
-        }
-        let typed = self.line.clone();
-        let unfinished = !self.typed_word().is_empty();
-        if unfinished && self.push(' ', options).is_some() {
-            self.commit();
-        }
-        if self.settle(options).is_some() {
-            self.commit();
-        }
-        if unfinished {
-            self.line.pop();
-        }
-        (self.line != typed).then(|| diff(&typed, &self.line))
+    pub fn pending(&self) -> Option<Fix> {
+        (self.line != self.screen).then(|| diff(&self.screen, &self.line))
     }
 
     pub fn commit(&mut self) {
-        if let Some(proposal) = self.proposed.take() {
-            self.undo = Some(Undo {
-                before: std::mem::replace(&mut self.line, proposal.target),
-                words: proposal.words,
-                grammar: proposal.grammar,
-            });
+        self.screen.clone_from(&self.line);
+    }
+
+    pub fn check(&mut self, options: Options) {
+        self.offered = self.checked(options);
+    }
+
+    fn checked(&mut self, options: Options) -> Option<Offered> {
+        let whole = &self.line[..self.line.len() - self.typed_word().len()];
+        let body = whole
+            .trim_end_matches(|c: char| c.is_whitespace() || SENTENCE_ENDS.contains(c))
+            .len();
+        let ender = whole[body..].chars().next().unwrap_or(' ');
+        let ends = SENTENCE_ENDS.contains(ender);
+        let start = sentence_start(&whole[..body]);
+        let start = start + whole[start..body].len() - whole[start..body].trim_start().len();
+        let typed = whole[start..body].to_string();
+        if words(&typed).len() < OFFER_WORDS {
+            return None;
+        }
+
+        let known = self.fixed_words.clone();
+        let mut line = format!("{}{ender}", &whole[..body]);
+        let mut changed = Vec::new();
+        if options.spelling {
+            (line, changed) = self.second_pass(line, options.care);
+        }
+        if options.grammar {
+            let grammar;
+            (line, grammar) = self.with_grammar(line, ends, options.care);
+            changed.extend(grammar);
+        }
+        let fixed_words = std::mem::replace(&mut self.fixed_words, known);
+        let text = line.strip_suffix(ender).unwrap_or(&line)[start..].to_string();
+        (!text.eq_ignore_ascii_case(&typed)).then(|| Offered {
+            start,
+            offer: Offer {
+                changed: changed_words(&typed, &text),
+                text,
+            },
+            typed,
+            words: changed,
+            fixed_words,
+        })
+    }
+
+    pub fn offer(&self) -> Option<&Offer> {
+        let offered = self.offered.as_ref()?;
+        self.line
+            .get(offered.start..)?
+            .starts_with(&offered.typed)
+            .then_some(&offered.offer)
+    }
+
+    pub fn take_offer(&mut self) {
+        if self.offer().is_none() {
+            return;
+        }
+        if let Some(offered) = self.offered.take() {
+            let mut line = self.line.clone();
+            let end = offered.start + offered.typed.len();
+            line.replace_range(offered.start..end, &offered.offer.text);
+            self.fixed_words = offered.fixed_words;
+            self.change(line, offered.words);
         }
     }
 
-    pub fn drop_fix(&mut self) {
-        self.proposed = None;
-    }
-
-    pub fn backspace(&mut self) -> Option<Fix> {
-        self.proposed = None;
-        let removed = self.line.pop();
-        if let Some(fix) = self.take_back(true) {
-            return Some(fix);
-        }
+    pub fn backspace(&mut self) {
+        self.undo = None;
+        let removed = self.screen.pop();
+        self.line.clone_from(&self.screen);
         if self
             .erased
             .as_ref()
@@ -391,31 +438,19 @@ impl Session {
         {
             self.erased = Some((self.line.len() - word.len(), word.to_string()));
         }
-        None
     }
 
-    pub fn undo_fix(&mut self) -> Option<Fix> {
-        self.take_back(false)
-    }
-
-    fn take_back(&mut self, drop_last: bool) -> Option<Fix> {
-        let undo = self.undo.take()?;
+    pub fn undo_fix(&mut self) {
+        let Some(undo) = self.undo.take() else { return };
+        let Some(typed_after) = self.line.strip_prefix(&undo.after) else {
+            return;
+        };
+        self.line = undo.before + typed_after;
         if let [word] = undo.words.as_slice() {
             self.learned.reverted(word);
         }
-        self.kept.extend(
-            undo.words
-                .iter()
-                .chain(&undo.grammar)
-                .map(|w| w.to_lowercase()),
-        );
-        let mut target = undo.before;
-        if drop_last {
-            target.pop();
-        }
-        let fix = diff(&self.line, &target);
-        self.line = target;
-        Some(fix)
+        self.kept
+            .extend(undo.words.iter().map(|w| w.to_lowercase()));
     }
 
     pub fn enter(&mut self, learn: bool) {
@@ -439,7 +474,8 @@ impl Session {
 
     pub fn reset(&mut self) {
         self.line.clear();
-        self.proposed = None;
+        self.screen.clear();
+        self.offered = None;
         self.undo = None;
         self.erased = None;
         self.fixed_words.clear();
@@ -460,10 +496,7 @@ impl Session {
 
     pub fn last_fix(&self) -> Option<&str> {
         let undo = self.undo.as_ref()?;
-        undo.words
-            .first()
-            .or(undo.grammar.first())
-            .map(String::as_str)
+        undo.words.first().map(String::as_str)
     }
 
     pub fn suggestions(&mut self, k: usize) -> Vec<String> {
@@ -516,14 +549,14 @@ impl Session {
         found
     }
 
-    pub fn accept(&mut self, index: usize, k: usize) -> Option<Fix> {
-        let chosen = self.suggestions(k).into_iter().nth(index)?;
-        let typed = self.typed_word().len();
-        let target = format!("{}{chosen} ", &self.line[..self.line.len() - typed]);
-        let fix = diff(&self.line, &target);
-        self.line = target;
-        self.undo = None;
-        Some(fix)
+    pub fn accept(&mut self, index: usize, k: usize) {
+        if let Some(chosen) = self.suggestions(k).into_iter().nth(index) {
+            self.line
+                .truncate(self.line.len() - self.typed_word().len());
+            self.line.push_str(&chosen);
+            self.line.push(' ');
+            self.undo = None;
+        }
     }
 
     fn after_romanized(&self) -> bool {
@@ -532,23 +565,25 @@ impl Session {
         !prev.is_empty() && self.lexicon.romanized(&prev).is_some()
     }
 
-    fn fixed_line(&mut self, c: char, options: Options) -> Option<Proposal> {
-        let ends_sentence = SENTENCE_ENDS.contains(c);
-        if !SEPARATORS.contains(c) && !CLOSERS.contains(c) && !ends_sentence {
+    fn fixed_line(&mut self, c: char, options: Options) -> Option<(String, Option<String>)> {
+        if !SEPARATORS.contains(c) && !CLOSERS.contains(c) {
             return None;
         }
         let current = self.line.clone();
         let before = &current[..current.len() - c.len_utf8()];
+        // The m key is next to the comma, and one press often hits both.
+        if options.spelling
+            && let Some(head) = before.strip_suffix(",m")
+            && last_word(head).len() > 1
+        {
+            return Some((format!("{head},{c}"), None));
+        }
         let (mut start, mut typed) = (before.len() - last_word(before).len(), None);
         if let Some(head) = before[..start].strip_suffix(';')
             && head.chars().last().is_none_or(char::is_whitespace)
             && let Some(text) = self.shortcuts.get(&before[start..].to_lowercase())
         {
-            return Some(Proposal {
-                target: format!("{head}{text}{c}"),
-                words: Vec::new(),
-                grammar: Vec::new(),
-            });
+            return Some((format!("{head}{text}{c}"), None));
         }
         if let Some(head) = before[..start].strip_suffix(';')
             && let Some(fixed) = self.apostrophe(last_word(head), &before[start..])
@@ -559,10 +594,18 @@ impl Session {
         let word = &before[start..];
         let left = &before[..start];
         if let Some((at, old)) = self.erased.take()
-            && options.learn
             && at == start
         {
-            self.learn_hand_fix(&old, word);
+            if self
+                .fixed_words
+                .get(&old.to_lowercase())
+                .map(String::as_str)
+                == Some(word)
+            {
+                self.kept.insert(word.to_lowercase());
+            } else if options.learn {
+                self.learn_hand_fix(&old, word);
+            }
         }
         let after_space = left
             .chars()
@@ -597,38 +640,12 @@ impl Session {
                 }
                 line = format!("{left}{fixed}{c}");
                 changed = Some(word.to_string());
-            } else if let Some(decision) = self.decide(left, word, word, "", options.care) {
+            } else if let Some(decision) = self.instant(left, word, options.care) {
                 line = format!("{}{}{c}", &left[..decision.from], decision.text);
                 changed = Some(decision.typed);
             }
         }
-        if options.spelling
-            && let Some((at, typo, meant)) = self.real_word_fix(&line, left, options.care)
-        {
-            line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
-            changed = changed.or(Some(typo));
-        }
-        let before_prev = left.trim_end();
-        let before_prev = &before_prev[..before_prev.len() - last_word(before_prev).len()];
-        if options.spelling
-            && !before_prev.trim().is_empty()
-            && let Some((at, typo, meant)) = self.real_word_fix(&line, before_prev, options.care)
-        {
-            line = format!("{}{meant}{}", &line[..at], &line[at + typo.len()..]);
-            changed = changed.or(Some(typo));
-        }
-        if options.spelling && ends_sentence {
-            (line, _) = self.second_pass(line, options.care);
-        }
-        let mut grammar = Vec::new();
-        if options.grammar && ends_sentence {
-            (line, grammar) = self.with_grammar(line, true, options.care);
-        }
-        (line != self.line).then(|| Proposal {
-            target: line,
-            words: changed.into_iter().collect(),
-            grammar,
-        })
+        Some((line, changed))
     }
 
     fn stray_capital(&self, left: &str, word: &str, sentence_start: bool) -> Option<String> {
@@ -654,14 +671,7 @@ impl Session {
         self.speller.sure(word)
     }
 
-    fn decide(
-        &mut self,
-        left: &str,
-        typed: &str,
-        now: &str,
-        right: &str,
-        care: Care,
-    ) -> Option<Decision> {
+    fn spot(&self, left: &str, typed: &str) -> Option<Spot> {
         let plain = |word: &str, left: &str| {
             let word = if word == "I" || capitalised(word) && starts_sentence(left) {
                 word.to_lowercase()
@@ -685,85 +695,205 @@ impl Session {
         let before = plain(prev_typed, &head[..prev_at])
             .filter(|p| apart && !self.keeps(p))
             .map(|p| (p, prev.to_lowercase()));
-        let refixed = prev_typed != prev;
+        Some(Spot {
+            word,
+            prev_at,
+            before,
+            refixed: prev_typed != prev,
+        })
+    }
 
-        let foreign =
-            |w: &str| self.lexicon.english(w).is_none() && self.lexicon.romanized(w).is_some();
-        let next = words(right).into_iter().next().unwrap_or_default();
-        if foreign(&next) || foreign(&prev.to_lowercase()) {
+    fn foreign(&self, word: &str) -> bool {
+        self.lexicon.english(word).is_none() && self.lexicon.romanized(word).is_some()
+    }
+
+    fn instant(&mut self, left: &str, typed: &str, care: Care) -> Option<Decision> {
+        let mut spot = self.spot(left, typed)?;
+        if self.foreign(&last_word(left.trim_end()).to_lowercase()) {
             return None;
         }
-        let unknown = self.speller.fixable(&word);
+        if let Some((_, prev)) = &spot.before
+            && let Some(joined) = slip(&format!("{prev} {}", spot.word))
+        {
+            return Some(Decision {
+                from: spot.prev_at,
+                text: match_case(&left[spot.prev_at..], &joined),
+                typed: prev.clone(),
+            });
+        }
+        let strange =
+            self.speller.fixable(&spot.word) && (spot.word.len() > 1 || spot.before.is_none());
+        let before_strange = spot
+            .before
+            .as_ref()
+            .is_some_and(|(typed, _)| self.speller.fixable(typed));
+        if before_strange {
+            let found = self.instant_choice(left, typed, &spot, strange, care);
+            if found.is_some() || !strange {
+                return found;
+            }
+            spot.before = None;
+        }
+        strange
+            .then(|| self.instant_choice(left, typed, &spot, true, care))
+            .flatten()
+    }
+
+    fn instant_choice(
+        &mut self,
+        left: &str,
+        typed: &str,
+        spot: &Spot,
+        strange: bool,
+        care: Care,
+    ) -> Option<Decision> {
+        let speller = &self.speller;
+        let around = spot.before.as_ref().map(|(typed, now)| Before {
+            typed,
+            now: Some(now.as_str()).filter(|now| speller.knows(now)),
+        });
+        let phrases = speller.phrases(around, &spot.word, strange);
+        let from = spot.before.as_ref().map_or(left.len(), |_| spot.prev_at);
+        let context = left[..from].strip_suffix(' ').unwrap_or_default();
+        let context = last_word(context).to_lowercase();
+        let fit = |words: &[&str]| -> f32 {
+            let mut prev = Some(context.as_str()).filter(|w| !w.is_empty());
+            let mut sum = 0.0;
+            for &word in words {
+                sum += speller
+                    .log_probability(word, prev)
+                    .unwrap_or_else(|| UNKNOWN + UNKNOWN_LETTER * word.len() as f32);
+                prev = Some(word);
+            }
+            sum
+        };
+        let before = spot.before.as_ref();
+        let slots = 1 + usize::from(before.is_some());
+        let as_is: Vec<&str> = before
+            .map(|(_, now)| now.as_str())
+            .into_iter()
+            .chain([spot.word.as_str()])
+            .collect();
+        let slipped = before.map_or(0.0, |(typed, now)| speller.cost(typed, now));
+        let as_is = fit(&as_is) - INSTANT_TYPO * slipped;
+        let fits: Vec<f32> = phrases
+            .iter()
+            .map(|p| fit(&p.words.iter().map(String::as_str).collect::<Vec<_>>()))
+            .collect();
+        let (margin, _) = care.bar();
+        let (score, phrase) =
+            self.clearest(fits, phrases, slots, (INSTANT_TYPO, INSTANT_BONUS), margin)?;
+        if score - as_is < margin {
+            return None;
+        }
+        self.decision(left, typed, spot, strange, phrase)
+    }
+
+    fn clearest(
+        &self,
+        fits: Vec<f32>,
+        phrases: Vec<Phrase>,
+        slots: usize,
+        (typo, bonus): (f32, f32),
+        margin: f32,
+    ) -> Option<(f32, Phrase)> {
+        let mut ranked: Vec<(f32, Phrase)> = fits
+            .into_iter()
+            .zip(phrases)
+            .map(|(fit, phrase)| {
+                let personal: f32 = phrase
+                    .words
+                    .iter()
+                    .map(|w| (1.0 + self.learned.usage(w) as f32).ln())
+                    .sum();
+                let more_words = phrase.words.len() as f32 - slots as f32;
+                let score =
+                    fit - typo * phrase.cost + bonus * more_words + PERSONAL_WEIGHT * personal;
+                (score, phrase)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let next = ranked.get(1).map(|(score, _)| *score);
+        let best = ranked.into_iter().next()?;
+        next.is_none_or(|next| best.0 - next >= margin)
+            .then_some(best)
+    }
+
+    fn decide(
+        &mut self,
+        left: &str,
+        typed: &str,
+        now: &str,
+        right: &str,
+        care: Care,
+    ) -> Option<Decision> {
+        let spot = self.spot(left, typed)?;
+        let next = words(right).into_iter().next().unwrap_or_default();
+        if self.foreign(&next) || self.foreign(&last_word(left.trim_end()).to_lowercase()) {
+            return None;
+        }
+        let (word, before) = (&spot.word, &spot.before);
+        let unknown = self.speller.fixable(word);
         let before_known = before
             .as_ref()
             .is_some_and(|(typed, _)| !self.speller.fixable(typed));
         let seen = format!("{left}{typed}{right}");
         let word_wrong =
             (word.len() > 1 || before.is_none()) && self.wrong(&seen, left.len(), unknown, care);
-        let before_wrong =
-            before.is_some() && (refixed || self.wrong(&seen, prev_at, !before_known, care));
+        let before_wrong = before.is_some()
+            && (spot.refixed || self.wrong(&seen, spot.prev_at, !before_known, care));
         if !word_wrong && !before_wrong {
             return None;
         }
 
         let around = before.as_ref().map(|(typed, now)| Before {
             typed,
-            now: (refixed || !(before_wrong && before_known))
+            now: (spot.refixed || !(before_wrong && before_known))
                 .then_some(now.as_str())
                 .filter(|now| self.speller.knows(now)),
         });
-        let phrases = self.speller.phrases(around, &word, word_wrong);
-        let from = if before.is_some() {
-            prev_at
-        } else {
-            left.len()
-        };
+        let phrases = self.speller.phrases(around, word, word_wrong);
+        let from = before.as_ref().map_or(left.len(), |_| spot.prev_at);
         let options: Vec<Vec<&str>> = phrases
             .iter()
             .map(|p| p.words.iter().map(String::as_str).collect())
             .collect();
-        let Some(context) = &mut self.context else {
-            let prev = before.as_ref().map(|(_, now)| now.as_str());
-            let fixed = self.speller.fix(&word, prev)?;
-            return Some(Decision {
-                from: left.len(),
-                text: match_case(typed, &fixed),
-                typed: typed.to_string(),
-            });
-        };
-        let fit = context.score_phrases(&left[..from], &options, right).ok()?;
+        let context = self.context.as_mut()?;
+        let fits = context.score_phrases(&left[..from], &options, right).ok()?;
         let slots = 1 + usize::from(before.is_some());
-        let mut ranked: Vec<(f32, &Vec<&str>, bool)> = fit
-            .into_iter()
-            .zip(&phrases)
-            .zip(&options)
-            .map(|((fit, phrase), words)| {
-                let personal: f32 = words
-                    .iter()
-                    .map(|w| (1.0 + self.learned.usage(w) as f32).ln())
-                    .sum();
-                let more_words = words.len() as f32 - slots as f32;
-                let score = fit - TYPO_WEIGHT * phrase.cost
-                    + WORD_BONUS * more_words
-                    + PERSONAL_WEIGHT * personal;
-                (score, words, phrase.moved)
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (score, words, moved) = ranked.first()?;
         let (margin, floor) = care.bar();
-        let clear = ranked
-            .get(1)
-            .is_none_or(|(next, ..)| score - next >= margin);
-        if !clear || *score < floor * slots as f32 {
+        let (score, phrase) =
+            self.clearest(fits, phrases, slots, (TYPO_WEIGHT, WORD_BONUS), margin)?;
+        if score < floor * slots as f32 {
             return None;
         }
+        self.decision(left, now, &spot, word_wrong, phrase)
+            .map(|decision| Decision {
+                typed: if word_wrong {
+                    typed.to_string()
+                } else {
+                    decision.typed
+                },
+                ..decision
+            })
+    }
 
+    fn decision(
+        &mut self,
+        left: &str,
+        now: &str,
+        spot: &Spot,
+        word_wrong: bool,
+        phrase: Phrase,
+    ) -> Option<Decision> {
+        let before = spot.before.as_ref();
+        let from = before.map_or(left.len(), |_| spot.prev_at);
         let first = left[from..].chars().chain(now.chars()).next();
         let capital = first.filter(|c| *c != 'I' || starts_sentence(&left[..from]));
-        let spoken: Vec<&str> = words
+        let spoken: Vec<&str> = phrase
+            .words
             .iter()
-            .map(|w| if *w == "i" { "I" } else { w })
+            .map(|w| if w == "i" { "I" } else { w })
             .collect();
         let text = match_case(
             &capital.map(String::from).unwrap_or_default(),
@@ -772,11 +902,14 @@ impl Session {
         if text == format!("{}{now}", &left[from..]) {
             return None;
         }
-        if words.len() == slots && !moved {
-            let pieces = before.iter().map(|(typed, _)| typed).chain([&word]);
-            for (typed, fixed) in pieces.zip(words.iter()) {
+        if phrase.words.len() == 1 + usize::from(before.is_some()) && !phrase.moved {
+            let pieces = before
+                .map(|(typed, _)| typed)
+                .into_iter()
+                .chain([&spot.word]);
+            for (typed, fixed) in pieces.zip(&phrase.words) {
                 if typed != fixed && distance(typed.as_bytes(), fixed.as_bytes()) <= 2 {
-                    self.fixed_words.insert(fixed.to_string(), typed.clone());
+                    self.fixed_words.insert(fixed.clone(), typed.clone());
                 }
             }
         }
@@ -784,8 +917,8 @@ impl Session {
             from,
             text,
             typed: match before {
-                Some((prev, _)) if !word_wrong => prev,
-                _ => typed.to_string(),
+                Some((prev, _)) if !word_wrong => prev.clone(),
+                _ => now.to_string(),
             },
         })
     }
@@ -1039,6 +1172,34 @@ fn words(line: &str) -> Vec<String> {
         .collect()
 }
 
+fn changed_words(from: &str, to: &str) -> Vec<Range<usize>> {
+    let old: Vec<&str> = from.split_whitespace().collect();
+    let new: Vec<&str> = to.split_whitespace().collect();
+    let mut same = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            same[i][j] = if old[i] == new[j] {
+                same[i + 1][j + 1] + 1
+            } else {
+                same[i + 1][j].max(same[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut changed) = (0, Vec::new());
+    for (j, word) in new.iter().enumerate() {
+        while i < old.len() && old[i] != *word && same[i + 1][j] == same[i][j] {
+            i += 1;
+        }
+        if i < old.len() && old[i] == *word {
+            i += 1;
+        } else {
+            let start = word.as_ptr() as usize - to.as_ptr() as usize;
+            changed.push(start..start + word.len());
+        }
+    }
+    changed
+}
+
 fn diff(from: &str, to: &str) -> Fix {
     let same = from
         .chars()
@@ -1066,7 +1227,8 @@ mod tests {
         let mut screen: Vec<char> = Vec::new();
         for c in text.chars() {
             screen.push(c);
-            if let Some(fix) = session.push(c, ALL) {
+            session.push(c, ALL);
+            if let Some(fix) = session.pending() {
                 screen.truncate(screen.len() - fix.erase);
                 screen.extend(fix.text.chars());
                 session.commit();
@@ -1086,8 +1248,31 @@ mod tests {
         );
         session.reset();
         assert_eq!(typed(&mut session, "I don;t know "), "I don't know ");
-        session.reset();
-        assert_eq!(typed(&mut session, "I ate a apple."), "I ate an apple.");
+    }
+
+    #[test]
+    fn shows_better_grammar_and_leaves_the_text_alone_until_it_is_taken() {
+        let mut session = Session::new(Learned::default());
+        assert_eq!(typed(&mut session, "I ate a apple."), "I ate a apple.");
+        session.check(ALL);
+        let offer = session.offer().unwrap();
+        assert_eq!(offer.text, "I ate an apple");
+        assert_eq!(offer.changed, [6..8]);
+        typed(&mut session, " It");
+        session.take_offer();
+        assert_eq!(session.line, "I ate an apple. It");
+        assert!(session.offer().is_none());
+    }
+
+    #[test]
+    fn a_fix_that_comes_late_lands_with_the_next_key() {
+        let mut session = Session::new(Learned::default());
+        for c in "teh d".chars() {
+            session.push(c, ALL);
+        }
+        assert_eq!(session.pending(), Some(diff("teh d", "the d")));
+        session.commit();
+        assert_eq!(session.pending(), None);
     }
 
     #[test]
@@ -1099,37 +1284,10 @@ mod tests {
         assert_eq!(typed(&mut session, "it;s ;other "), "it's ;other ");
     }
 
-    #[test]
-    fn rethinks_a_fix_once_the_words_after_it_are_typed() {
-        let mut session = Session::new(Learned::default());
-        assert_eq!(
-            typed(&mut session, "a small neurtal network can help."),
-            "A small neural network can help."
-        );
-    }
-
-    #[test]
-    fn fixes_a_wrong_first_letter_when_the_sentence_is_sure() {
-        let mut session = Session::new(Learned::default());
-        assert_eq!(
-            typed(&mut session, "I got it brom the shop and it is nt bad."),
-            "I got it from the shop and it is not bad."
-        );
-    }
-
-    #[test]
-    fn moves_a_space_typed_one_letter_early() {
-        let mut session = Session::new(Learned::default());
-        assert_eq!(
-            typed(&mut session, "we can merge it into main a dmake a release "),
-            "we can merge it into main and make a release "
-        );
-    }
-
     fn pause(session: &mut Session) -> String {
-        if session.settle(ALL).is_some() {
-            session.commit();
-        }
+        session.check(ALL);
+        session.take_offer();
+        session.commit();
         session.line.clone()
     }
 
@@ -1137,12 +1295,30 @@ mod tests {
     fn puts_a_slipped_space_back_and_keeps_it_there() {
         for (slipped, wanted) in [
             (
+                "we can merge it into main a dmake a release ",
+                "we can merge it into main and make a release ",
+            ),
+            (
+                "a small neurtal network can help ",
+                "a small neural network can help ",
+            ),
+            (
+                "I got it brom the shop and it is nt bad.",
+                "I got it from the shop and it is not bad.",
+            ),
+            (
                 "are there any food sources fort hese vitamins ",
                 "are there any food sources for these vitamins ",
             ),
             (
                 "i am looking forn ew sunglasses ",
                 "I am looking for new sunglasses ",
+            ),
+            ("the best wayt o prepare it ", "the best way to prepare it "),
+            ("How ever it is an other day ", "However it is another day "),
+            (
+                "try a bigger model,m but slowly ",
+                "try a bigger model, but slowly ",
             ),
             (
                 "what i sthe largest mountain in the world ",
@@ -1160,31 +1336,8 @@ mod tests {
         let mut session = Session::new(Learned::default());
         typed(&mut session, "a small neurtal network can hel");
         assert_eq!(pause(&mut session), "a small neural network can hel");
-        assert_eq!(session.settle(ALL), None);
-    }
-
-    #[test]
-    fn checks_the_last_word_and_the_sentence_on_enter() {
-        for (line, wanted) in [
-            ("he have a crazy idae", "he has a crazy idea"),
-            ("we should go home", "we should go home"),
-        ] {
-            let mut session = Session::new(Learned::default());
-            let mut screen: Vec<char> = typed(&mut session, line).chars().collect();
-            if let Some(fix) = session.finish(ALL) {
-                screen.truncate(screen.len() - fix.erase);
-                screen.extend(fix.text.chars());
-            }
-            assert_eq!(screen.into_iter().collect::<String>(), session.line);
-            assert_eq!(session.line, wanted);
-        }
-    }
-
-    #[test]
-    fn leaves_a_search_box_alone_on_enter() {
-        let mut session = Session::new(Learned::default());
-        typed(&mut session, "githb");
-        assert_eq!(session.finish(ALL), None);
+        session.check(ALL);
+        assert!(session.offer().is_none());
     }
 
     #[test]
@@ -1232,36 +1385,21 @@ mod tests {
     fn a_fix_taken_back_stays_that_way() {
         let mut session = Session::new(Learned::default());
         assert_eq!(typed(&mut session, "teh "), "the ");
-        assert!(session.undo_fix().is_some());
+        session.undo_fix();
+        assert_eq!(session.pending(), Some(diff("the ", "teh ")));
+        session.commit();
         typed(&mut session, "dog ran ");
         assert_eq!(pause(&mut session), "teh dog ran ");
     }
 
     #[test]
-    fn checks_the_sentence_again_when_it_ends() {
+    fn a_word_typed_again_after_its_fix_is_left_alone() {
         let mut session = Session::new(Learned::default());
-        assert_eq!(
-            typed(&mut session, "I want to go their."),
-            "I want to go there."
-        );
-    }
-
-    #[test]
-    fn backspace_takes_a_fix_back_and_twice_makes_the_word_yours() {
-        let mut session = Session::new(Learned::default());
-        for _ in 0..2 {
-            session.reset();
-            assert_eq!(typed(&mut session, "teh "), "the ");
-            assert_eq!(session.last_fix(), Some("teh"));
-            assert_eq!(
-                session.backspace(),
-                Some(Fix {
-                    erase: 2,
-                    text: "eh".into()
-                })
-            );
+        assert_eq!(typed(&mut session, "teh "), "the ");
+        for _ in 0..4 {
+            session.backspace();
         }
-        session.reset();
+        assert_eq!(session.pending(), None);
         assert_eq!(typed(&mut session, "teh "), "teh ");
     }
 
@@ -1272,7 +1410,7 @@ mod tests {
             session.reset();
             assert_eq!(typed(&mut session, "ort "), "ort ");
             for _ in 0..4 {
-                assert_eq!(session.backspace(), None);
+                session.backspace();
             }
             assert_eq!(typed(&mut session, "or "), "or ");
         }
@@ -1299,8 +1437,8 @@ mod tests {
             !done.is_empty() && done.iter().all(|w| w.starts_with("th")),
             "{done:?}"
         );
-        let fix = session.accept(0, 3).unwrap();
-        assert!(fix.erase <= 2 && fix.text.ends_with(' '), "{fix:?}");
+        session.accept(0, 3);
+        assert_eq!(session.line, format!("{} ", done[0]));
         assert_eq!(session.typed_word(), "");
         session.reset();
         typed(&mut session, "thank ");
