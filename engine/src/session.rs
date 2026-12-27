@@ -210,14 +210,13 @@ const TYPO_WEIGHT: f32 = 4.5;
 
 const WORD_BONUS: f32 = 4.5;
 
-const INSTANT_TYPO: f32 = 4.5;
+const INSTANT_TYPO: f32 = 5.5;
 
-const EASE: f32 = 0.5;
-const INSTANT_BONUS: f32 = 4.0;
+const INSTANT_BONUS: f32 = 3.5;
 
 const UNKNOWN: f32 = -14.0;
 
-const UNKNOWN_LETTER: f32 = -1.0;
+const UNKNOWN_LETTER: f32 = -1.3;
 
 struct Decision {
     from: usize,
@@ -709,6 +708,10 @@ impl Session {
         self.lexicon.english(word).is_none() && self.lexicon.romanized(word).is_some()
     }
 
+    fn common_foreign(&self, word: &str) -> bool {
+        self.foreign(word) && self.lexicon.commonly_romanized(word)
+    }
+
     fn instant(
         &mut self,
         left: &str,
@@ -823,13 +826,8 @@ impl Session {
             .map(|p| fit(&p.words.iter().map(String::as_str).collect::<Vec<_>>()))
             .collect();
         let (margin, _) = care.bar();
-        let (score, phrase) = self.clearest(
-            fits,
-            phrases,
-            slots,
-            (INSTANT_TYPO, INSTANT_BONUS),
-            margin - EASE,
-        )?;
+        let (score, phrase) =
+            self.clearest(fits, phrases, slots, (INSTANT_TYPO, INSTANT_BONUS), margin)?;
         if score - as_is < margin {
             return None;
         }
@@ -877,10 +875,7 @@ impl Session {
         let spot = self.spot(left, typed)?;
         let next = words(right).into_iter().next().unwrap_or_default();
         let prev = last_word(left.trim_end()).to_lowercase();
-        if self.foreign(&next)
-            || self.foreign(&prev)
-            || self.foreign(&spot.word) && self.lexicon.commonly_romanized(&spot.word)
-        {
+        if self.foreign(&next) || self.foreign(&prev) || self.common_foreign(&spot.word) {
             return None;
         }
         let (word, before) = (&spot.word, &spot.before);
@@ -1170,7 +1165,10 @@ impl Session {
                 let name = old != "I"
                     && old.starts_with(char::is_uppercase)
                     && !sentence[..edit.start].trim().is_empty();
-                edit.sure >= care.grammar_bar() && !name && !self.keeps(&old.to_lowercase())
+                edit.sure >= care.grammar_bar()
+                    && !name
+                    && !self.keeps(&old.to_lowercase())
+                    && !self.common_foreign(&old.to_lowercase())
             })
             .map(|edit| (edit.start, edit.end, edit.text))
             .collect()
